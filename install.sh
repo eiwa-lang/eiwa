@@ -65,7 +65,8 @@ curl -fsSL "$URL" -o "$TMP_DIR/$TARBALL"
 curl -fsSL "$URL.sha256" -o "$TMP_DIR/$TARBALL.sha256"
 
 EXPECTED="$(awk '{print $1}' "$TMP_DIR/$TARBALL.sha256")"
-ACTUAL="$( (command -v shasum >/dev/null 2>&1 && shasum -a 256 "$TMP_DIR/$TARBALL") || sha256sum "$TMP_DIR/$TARBALL" | awk '{print $1}')"
+ACTUAL="$( (command -v sha256sum >/dev/null 2>&1 && sha256sum "$TMP_DIR/$TARBALL") || shasum -a 256 "$TMP_DIR/$TARBALL")"
+ACTUAL="${ACTUAL%% *}"
 if [ "$EXPECTED" != "$ACTUAL" ]; then
   die "Eiwa installer: checksum mismatch for $TARBALL"
 fi
