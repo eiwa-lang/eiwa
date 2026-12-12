@@ -107,3 +107,74 @@ Eiwa has **NO implementation inheritance** (`class`, `open`, `abstract`, and `ov
 6. **Task Status Tracking:** Refer to [docs/roadmap.md](docs/roadmap.md) for the historic roadmap, completed phases, and pending features.
 7. **Composition Type System:** NEVER use `class`, `open`, `abstract`, or `override`. Always use `type`, `contract`, `skill`, `object`, and `implement`.
 
+---
+
+## 🚀 Compiler Engineering Strategy & Agent Skills
+
+This project uses a coordinated engineering skill set to guide performance work and long-term self-hosting. These are engineering references, not permission to override Eiwa's existing language semantics, ADRs, or implementation constraints.
+
+### Current Strategic Priorities
+
+1. **Compile-time performance (current priority):** optimize compiler build time, user-program compilation latency, incremental compilation, throughput, and peak memory.
+2. **Generated-program performance:** preserve and improve native runtime performance independently of compiler speed.
+3. **Language design:** keep abstractions expressive while controlling compile-time complexity, allocations, binary size, and runtime representation.
+4. **Self-hosting (long-term):** progressively implement the compiler in Eiwa, with a staged and reproducible bootstrap.
+
+### Cross-language Engineering Principles
+
+- **Go:** fast compile/edit/test loop, simple compiler phases, efficient dependency tracking, incremental work, and predictable tooling.
+- **Rust:** explicit representation and ownership reasoning where appropriate, zero-cost abstractions, data locality, and careful specialization/code-size trade-offs.
+- **Kotlin:** expressive type and API design, value-oriented abstractions, and ergonomic features with explicit boxing/allocation analysis.
+- **LLVM:** correct and optimization-friendly IR, target-aware lowering, optimization remarks, and measured pass pipelines.
+
+Do not copy another language's implementation blindly. Eiwa's semantics, current architecture, Zig 0.16.0 compatibility, and measured workloads take precedence.
+
+### Skill Discovery and Usage
+
+Skills are stored under `.agents/skills/`. Read the relevant `SKILL.md` before substantial work in that area. Use `eiwa-orchestrator` for cross-cutting changes, then load only the relevant specialist skills.
+
+- `eiwa-orchestrator`: coordinate architecture and cross-cutting engineering decisions.
+- `eiwa-compile-time`: compiler build/compile latency, incremental compilation, profiling, and memory.
+- `eiwa-llvm-backend`: LLVM IR, pass pipelines, target lowering, and generated machine code.
+- `eiwa-runtime-performance`: runtime representation, memory layout, allocations, and execution.
+- `eiwa-language-design`: semantics, types, abstractions, and feature trade-offs.
+- `eiwa-benchmarking`: reproducible benchmarks, profiling, and regression detection.
+- `eiwa-self-hosting`: bootstrap design and migration to an Eiwa-implemented compiler.
+
+### Mandatory Performance Workflow
+
+For every substantial performance change:
+
+1. Identify the affected phase and whether the target is compiler performance or generated-program performance.
+2. Read the relevant architecture and ADR documentation before changing established design.
+3. Establish a reproducible baseline and state a falsifiable hypothesis.
+4. Profile before optimizing; do not guess at bottlenecks.
+5. Make the smallest effective change.
+6. Run correctness tests and relevant performance benchmarks.
+7. Report before/after wall time, median and spread, peak memory where relevant, and trade-offs.
+8. Inspect LLVM IR/optimization remarks/assembly when backend behavior is affected.
+
+Keep these metrics distinct:
+- Zig compiler build time;
+- Eiwa source clean compile time;
+- incremental compile time;
+- compiler peak RSS and allocation volume;
+- LLVM optimization/codegen time;
+- generated executable latency/throughput;
+- binary size.
+
+### Self-Hosting Guardrail
+
+Do not begin a wholesale rewrite prematurely. First stabilize language semantics, module/package behavior, diagnostics, standard-library foundations, compiler tests, deterministic output, and LLVM integration boundaries. Plan Stage 0/1/2 bootstrap and reproducibility checks before moving release builds to the self-hosted compiler.
+
+### Conflict Resolution
+
+When guidance conflicts, follow this order:
+
+1. Eiwa language semantics and explicit standard-library declarations.
+2. Existing accepted ADRs and documented architecture.
+3. Correctness, safety, and Zig 0.16.0 compatibility.
+4. This compiler engineering strategy and the specialist skills.
+5. General conventions from Kotlin, Rust, Go, or LLVM examples.
+
+If an ADR or current implementation appears to block a major performance improvement, explain the conflict and propose an ADR rather than silently bypassing the decision.
