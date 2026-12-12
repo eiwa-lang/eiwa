@@ -12,6 +12,7 @@ A benchmark is an experiment, not a demo. Ensure the measurement answers one que
 - Compile-speed harness: `scripts/bench-compile.sh [trials] [project-dir ...]`. It uses a throwaway `EIWA_CACHE_DIR` per scenario, copies sources to a temp dir (never edits a tracked file), and reports cold/edit/warm/check as median[min-max] plus peak RSS. Extend it instead of writing a parallel harness.
 - Reference workloads: `cli/`, the synthetic 1000-type project, and the real apps at `~/Projects/avenun/{avenun-web-ei,avenun-api-ei}` (passed as args). Their pinned baseline lives in `docs/perf-plan-incremental-cache.md` §Baseline 2026-12-12.
 - Record format (name, purpose, revision, command, environment, cache state, trials, median/spread, baseline/candidate, correctness, interpretation) is applied there — reuse it for new entries.
+- Correctness gate before accepting any perf number: `scripts/guardrails.sh` (Zig tests, full native suite, JIT-vs-AOT parity, deterministic deps object).
 - Process: `AGENTS.md` §Mandatory Performance Workflow. Do not pin suite sizes or test counts (the suite grows); name the command (`./bin/eiwac test`).
 
 

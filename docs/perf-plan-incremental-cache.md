@@ -29,6 +29,20 @@ opt/codegen time, generated binary size. No performance change may bypass
 language semantics or accepted ADRs; if an ADR blocks a major win, propose a
 new ADR instead of silently working around it.
 
+## Guardrails (run before and after every A4/A6 change)
+
+`scripts/guardrails.sh [--skip-build] [--skip-native]` — full run ~3 min:
+
+- `zig build` + `zig build test` (24 Zig unit tests);
+- full native suite (`eiwac test`): **1037 tests**, 9 expected XFAIL (~2.5 min);
+- JIT vs AOT parity on 11 runnable samples (stdout + stderr + exit code);
+- determinism: two cold caches produce **byte-identical** deps object files.
+
+Baseline 2026-12-12 on `perf/compiler-speed`: `ALL 1037 TESTS PASSED`, 11/11
+parity, deps object identical. The final binary is *not* byte-identical across
+cold caches (linker UUID) — the object bytes are the determinism gate; revisit
+at the self-hosting reproducibility gate (ADR 78).
+
 ---
 
 ## Status Tracker
@@ -80,8 +94,8 @@ benchmark; it is independent code, so it can land before or after A4.1.
 
 1. `git checkout perf/compiler-speed && zig build`
 2. Working tree **clean** (baseline, `scripts/bench-compile.sh`, `compiler-speed.md`, ADR 78 and the skills committed on `perf/compiler-speed`).
-3. Guardrail: full `./bin/eiwac test` suite green + `zig build test`.
-4. Continue from **A4** (below).
+3. Guardrail: `scripts/guardrails.sh` green.
+4. Continue from **A4.0** (thread-safety + per-unit arena, below).
 
 ---
 
@@ -151,8 +165,8 @@ whose declaration surface changed are re-emitted, and independent modules are
 emitted in parallel.
 
 **Acceptance criteria (both A4 and A6):**
-- `zig build test` and the full `./bin/eiwac test` suite pass; JIT-vs-AOT output parity
-  on `samples/` smoke programs.
+- `scripts/guardrails.sh` passes (Zig tests, full native suite, JIT-vs-AOT
+  parity, deterministic deps object).
 - cold **and** edit medians measured over ≥3 trials; gain must exceed the
   observed spread (currently ±0.05s on avenun).
 - peak RSS not regressed; binary size unchanged if IR/backend changed.
@@ -309,3 +323,8 @@ link floor measured ~0.1s); revisit only if Linux benchmarks show otherwise.
   it bites.
 - `temp_llvm.o` name is now unique per pid (A2) — concurrent `eiwac` builds
   in the same directory no longer collide.
+- Two doc samples no longer compile and are excluded from the parity list:
+  `samples/composition.ei` (`serialize(): String` vs the current
+  `Serializable`/`SerdeValue` contract) and `samples/companion_sample.ei`
+  (`type File` conflicts with the transitively imported `fs_File`). Fix as a
+  separate change, not as part of A4.

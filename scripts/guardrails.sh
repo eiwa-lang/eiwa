@@ -1,0 +1,100 @@
+#!/bin/sh
+# Correctness guardrails for compiler/emission changes.
+# See compiler-speed.md (A4.0) and docs/perf-plan-incremental-cache.md.
+#
+#   1. zig build                    (skip with --skip-build)
+#   2. zig build test               (Zig unit tests)
+#   3. eiwac test                   (full native suite; skip with --skip-native)
+#   4. JIT vs AOT parity            (stdout+stderr+exit code, fixed sample list)
+#   5. determinism                  (two cold builds -> identical deps object)
+#
+# Usage: scripts/guardrails.sh [--skip-build] [--skip-native]
+# Full run takes ~2 minutes (the native suite dominates).
+set -eu
+LC_ALL=C
+export LC_ALL
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+eiwac="$root/bin/eiwac"
+skip_build=0
+skip_native=0
+for arg in "$@"; do
+    case "$arg" in
+        --skip-build) skip_build=1 ;;
+        --skip-native) skip_native=1 ;;
+        *) echo "unknown arg: $arg" >&2; exit 2 ;;
+    esac
+done
+[ -x "$eiwac" ] || { echo "missing $eiwac (run: zig build)" >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failed=0
+pass() { printf '  ok    %s\n' "$1"; }
+fail() { printf '  FAIL  %s\n' "$1"; failed=1; }
+
+if [ "$skip_build" -eq 0 ]; then
+    printf '== zig build\n'
+    ( cd "$root" && zig build )
+fi
+
+printf '== zig build test\n'
+( cd "$root" && zig build test )
+
+if [ "$skip_native" -eq 0 ]; then
+    printf '== eiwac test (full native suite)\n'
+    if ( cd "$root" && "$eiwac" test > "$work/native.log" 2>&1 ); then
+        tail -1 "$work/native.log" | sed 's/^/  /'
+    else
+        fail "native suite"
+        tail -20 "$work/native.log" | sed 's/^/    /'
+    fi
+fi
+
+# Samples with deterministic output that actually run (library-only samples and
+# two stale ones — composition.ei, companion_sample.ei — are excluded).
+printf '== JIT vs AOT parity\n'
+for name in arrays_and_loops enum_sample exception_sample money_sample map_sample \
+            generic_methods_sample lambda_sample body_fields_sample init_sample main noop; do
+    src="$root/samples/$name.ei"
+    cache="$work/cache.parity.$name"
+    rm -rf "$cache"
+    rc_jit=0; rc_aot=0
+    ( cd "$root" && EIWA_CACHE_DIR="$cache" "$eiwac" run "$src" ) \
+        > "$work/$name.jit" 2>&1 || rc_jit=$?
+    ( cd "$root" && EIWA_CACHE_DIR="$cache" "$eiwac" run --aot "$src" ) \
+        > "$work/$name.aot" 2>&1 || rc_aot=$?
+    if [ "$rc_jit" -eq "$rc_aot" ] && cmp -s "$work/$name.jit" "$work/$name.aot"; then
+        pass "$name"
+    else
+        fail "$name (exit $rc_jit/$rc_aot)"
+        diff "$work/$name.jit" "$work/$name.aot" | head -8 | sed 's/^/    /'
+    fi
+done
+
+printf '== determinism (deps object bytes)\n'
+printf 'init {\n    print("hi")\n}\n' > "$work/hello.ei"
+for n in a b; do
+    rm -rf "$work/det.$n"
+    ( cd "$root" && EIWA_CACHE_DIR="$work/det.$n" \
+        "$eiwac" build -o "$work/det.$n.bin" "$work/hello.ei" > /dev/null 2>&1 )
+done
+objs_a=$(cd "$work/det.a/objects" 2>/dev/null && shasum * | sort)
+objs_b=$(cd "$work/det.b/objects" 2>/dev/null && shasum * | sort)
+if [ -n "$objs_a" ] && [ "$objs_a" = "$objs_b" ]; then
+    pass "deps object identical across cold caches"
+else
+    fail "deps object differs across cold caches"
+    printf '    A: %s\n    B: %s\n' "$objs_a" "$objs_b"
+fi
+if cmp -s "$work/det.a.bin" "$work/det.b.bin"; then
+    pass "binary identical"
+else
+    printf '  info  binary bytes differ (linker UUID); objects are the gate\n'
+fi
+
+if [ "$failed" -ne 0 ]; then
+    echo "GUARDRAILS FAILED"
+    exit 1
+fi
+echo "ALL GUARDRAILS PASSED"

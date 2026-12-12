@@ -10,7 +10,7 @@ Baseline, profile, and design detail: `docs/perf-plan-incremental-cache.md`
 
 ## Tasks
 - [ ] 1. Re-run baseline as a regression gate: `scripts/bench-compile.sh 3 <project>` → Verify: numbers within ±0.05s of the recorded baseline.
-- [ ] 2. A4.0 thread-safety: make `expression.last_failed_lookup`, `global_*_ast_ptr` and `union_descriptor_names` + lambda counter `threadlocal`; per-emitter arena; `LLVMInitialize*` behind `std.once` → Verify: `zig build test`, full `./bin/eiwac test` suite green (count grows — don't pin it).
+- [ ] 2. A4.0 thread-safety: make `expression.last_failed_lookup`, `global_*_ast_ptr` and `union_descriptor_names` + lambda counter `threadlocal`; per-emitter arena; `LLVMInitialize*` behind `std.once` → Verify: `scripts/guardrails.sh` green.
 - [ ] 3. Ship deps‖entry parallel emission on top of A4.0 (two threads, one object each, same link) → Verify: bench cold −30%+, `hello`/`arrays_and_loops` output identical JIT vs AOT.
 - [ ] 4. A4.1 N-way sequential: partition the entry unit per source module, emit each, link N objects; fix ownership/collisions per the A3.10 checklist → Verify: full `./bin/eiwac test` suite green + bench edit not regressed.
 - [ ] 5. A4.2 parallel unit emission on `min(cores, units)` threads → Verify: bench edit drops toward max(unit); repeated runs stable.
@@ -20,7 +20,7 @@ Baseline, profile, and design detail: `docs/perf-plan-incremental-cache.md`
 
 ## Done When
 - [ ] `avenun-web-ei` edit median ≤0.6s and cold ≤1.5s on the reference machine.
-- [ ] Full `eiwac test` suite green (not a fixed count), `zig build test`, JIT-vs-AOT parity, deterministic objects.
+- [ ] `scripts/guardrails.sh` green (Zig tests, full native suite, JIT-vs-AOT parity, deterministic deps object).
 - [ ] Peak RSS ≤ baseline (704MB); no binary-size regression if LLVM output changed.
 
 ## Notes
