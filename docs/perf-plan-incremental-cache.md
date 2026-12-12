@@ -9,6 +9,26 @@
 `eiwa run` / `eiwa build` warm ≈ Go: **~0.01s when unchanged** (cache hit),
 **link-floor (~0.2-0.3s) when only the entry module changed** (Phase A2+).
 
+## Engineering skills & workflow
+
+Work on this plan follows the compiler engineering strategy in
+[AGENTS.md](../AGENTS.md) and the specialist skills in `.agents/skills/`:
+
+- `eiwa-compile-time` — phase-level metrics, query granularity, acceptance
+  criteria (parse / symbols / typecheck / interface extraction / lowering /
+  LLVM module are the candidate query units for A4).
+- `eiwa-benchmarking` — hypothesis first, pinned environment, median + spread,
+  raw results versioned; gains smaller than noise are not accepted.
+- `eiwa-llvm-backend` — load when touching IR construction, the pass pipeline
+  or lowering (A6, `EIWA_OPT_PIPELINE`, verify/codegen split).
+- `eiwa-orchestrator` — sequencing across A4/A6/A5.
+
+Metrics kept distinct: `zig build` compiler time (tracked separately, not in
+this harness), clean project compile, incremental compile, peak RSS, LLVM
+opt/codegen time, generated binary size. No performance change may bypass
+language semantics or accepted ADRs; if an ADR blocks a major win, propose a
+new ADR instead of silently working around it.
+
 ---
 
 ## Status Tracker
@@ -20,12 +40,15 @@
 | A1 | Cache infra: sha256 key (closure sources + eiwac binary + flags), `~/.eiwa/cache/bin`, `EIWA_CACHE_DIR`, `--no-cache` | ✅ done | `perf/incremental-cache` | |
 | A2 | Split `emitNativeBinary` into `emitObjectFile(module) → .o` + `linkObjects([.o]) → bin` | ✅ done | `perf/incremental-cache` (736b03b) | temp object unique per pid |
 | A3 | Two-unit split emission: deps unit (std + `--module-path` deps, cached object) × entry unit (project code, always emitted) | ✅ **done** | `perf/incremental-cache` (0ad2430) | see sub-tasks below |
-| A4 | N-way per-module object cache (granular relink) | ⬜ pending | | **revisited** — 2-units já é default (ver nota); N-way só se benchmark justificar |
+| A4 | N-way per-module object cache (granular relink + parallel emission) | 🟨 in progress | `perf/compiler-speed` | promoted: baseline below shows the entry unit re-emitting 17.6k lines per edit; plan in "A4 implementation plan" |
 | A5 | (optional) Serialized type-check cache for std/deps modules; export-data-based invalidation (comment-only changes don't rebuild dependents) | ⬜ pending | | measure first |
+| A6 | IR-build micro-optimizations (emitter hotpaths, Zig-side) | 🟨 planned | `perf/compiler-speed` | ~50% of the edit loop is `emitModule`; see "A6" |
 
-**Current focus:** A4 — avaliar se N-way granular vale a pena vs o split 2-units já
-entregue. O split **já é o caminho default** para `eiwac build` e `run --aot`
-(qualquer compilação host com cache usa deps.o + entry.o).
+**Current focus:** A4 — N-way per-module emission, parallelized and cached per
+module, plus the thread-safety/per-unit-allocator prerequisite (A4.0). A6
+(Zig-side IR-build micro-opt) is a time-boxed spike on top of the same
+benchmark; it is independent code, so it can land before or after A4.1.
+
 
 ### A3 sub-tasks
 
@@ -75,24 +98,136 @@ entregue. O split **já é o caminho default** para `eiwac build` e `run --aot`
 Warm-breakdown after A3 (what A5 still attacks): frontend+typecheck ~0.15s,
 coroutines ~0.05s, entry `emitModule` + LLVM codegen ~0.05s, `cc` link ~0.1s.
 
+### Baseline 2026-12-12 (benchmark record)
+
+Follows the `.agents/skills/eiwa-benchmarking` record format; metrics tracked
+per `.agents/skills/eiwa-compile-time`.
+
+- **Purpose:** locate the gap to Go's edit loop and size A4/A6.
+- **Command:** `scripts/bench-compile.sh 3 <project>` (throwaway `EIWA_CACHE_DIR`
+  per scenario; sources copied to a temp dir — no tracked file is edited).
+- **Environment:** macOS 26.5 / Apple Silicon (arm64), Zig 0.16.0, LLVM 21
+  (Homebrew), `eiwac` ReleaseSafe, host CPU tuning on, `cc` = Apple clang 21.
+- **Cache state:** `cold` = empty cache dir; `edit` = one line appended to the
+  entry module; `warm` = identical rebuild (binary cache hit); `check` =
+  type-check only.
+- **Trials:** 3 per scenario; median `[min-max]`; peak RSS from `/usr/bin/time -l`.
+- **Revision:** `perf/compiler-speed`, baseline `a3703e1` + benchmark harness.
+
+| Target | cold | edit | warm | `check` | RSS (cold) |
+|--------|------|------|------|---------|-----------|
+| hello (2 lines) | 0.65[0.64-0.66] | 0.16[0.16-0.17] | 0.01 | 0.03 | 91MB |
+| `cli/` (1.3k lines) | 0.72[0.71-0.74] | 0.23[0.23-0.25] | 0.01 | 0.04 | 115MB |
+| synthetic 1000 types (~10k lines, 1 file) | 1.40[1.37-1.42] | 0.87[0.87-0.91] | 0.01 | 0.07 | 378MB |
+| **`avenun-web-ei`** (17.6k lines, 59 files + 4 git deps) | **3.24[3.22-3.35]** | **2.03[2.01-2.04]** | 0.03 | 0.41 | **704MB** |
+| **`avenun-api-ei`** | **2.82[2.80-2.84]** | **1.64[1.61-1.66]** | 0.03 | 0.39 | 549MB |
+
+Go reference for a 17k-line / ~60-file program: cold ~0.5-1.0s (stdlib
+precompiled and cached), edit-one-package ~0.3-0.6s (only that package +
+dependents + link). So the **edit loop is 3-6x off**, and it grows with the
+project because every edit re-emits *all* project code in one entry unit.
+Peak RSS is also a regression risk to watch (A4 per-unit arenas should cut it).
+
+Phase profile of one `avenun-web-ei` edit build (sampled, ~2.0s total):
+
+| Phase | Share | Where |
+|-------|-------|-------|
+| frontend + typecheck | ~19% | `core_validate`, `infer*` |
+| IR build (Zig emitter) | ~30% | `emitModule` → `emitFunctionBody` / `expression.emitExpression` |
+| LLVM machine codegen | ~40% | `LLVMTargetMachineEmitToFile` (O0) |
+| verify / mem2reg / link | ~11% | `LLVMVerifyModule`, `mem2reg`, `cc` |
+
+Consequences:
+- `check` (0.41s) excludes only ~80% of the loop → typecheck is *not* the
+  bottleneck (A5 stays deferred).
+- Nothing Zig-side can beat LLVM codegen: the win must come from **not
+  recompiling unchanged modules** (A4 cache) and from **emitting modules in
+  parallel** (A4 threads). A6 only shaves the 30% IR slice.
+
+**Hypothesis (A4):** partitioning the entry unit per source module and caching
+each object (invalidated by a declaration-surface digest) reduces the avenun
+edit loop from ~2.0s to ≤0.6s, because only the edited module and any module
+whose declaration surface changed are re-emitted, and independent modules are
+emitted in parallel.
+
+**Acceptance criteria (both A4 and A6):**
+- `zig build test` and `./bin/eiwac test` (95/95) pass; JIT-vs-AOT output parity
+  on `samples/` smoke programs.
+- cold **and** edit medians measured over ≥3 trials; gain must exceed the
+  observed spread (currently ±0.05s on avenun).
+- peak RSS not regressed; binary size unchanged if IR/backend changed.
+- deterministic output: two builds of the same sources produce the same deps
+  object hash.
+
+
 ---
 
-## A4 — N-way per-module (revisited)
+## A4 — N-way per-module (revisited twice)
 
-O split 2-units **já é default** (todo `eiwac build`/`run --aot` host usa deps.o +
-entry.o). A4 granular (um `.o` por módulo) traria ganho marginal: o entry unit
-re-emite TODO o código do projeto a cada mudança, mas o código do projeto é
-pequeno comparado a deps+std (que ficam cacheados). O custo real restante no
-dev-loop é **frontend + typecheck** (~0.15s, atacado pela A5), não a emissão.
+Original conclusion (small projects): 2-units already default, N-way "marginal".
+**Superseded by the 2026-12-12 baseline**: on a real project
+(`avenun-web-ei`, 17.6k lines / 59 files) the edit loop is 1.95s, and every
+edit re-emits *all* project modules into the entry unit. That is why the loop
+grows with the project while Go's stays flat. A4 (N-way) is back on.
 
-**Decisão A4:** N-way **adiado**. Fazer só se o projeto crescer o suficiente
-para o entry unit dominar o tempo (medir: `time eiwac build --no-cache` num
-projeto grande). A A5 (cache de typecheck) tem prioridade — é o próximo
-gargalo fixo.
+### A4 implementation plan (branch `perf/compiler-speed`)
+
+Design:
+
+1. **Unit = one source module** (one AST root in `registry.ordered_modules`).
+   The root module (the entry file's module) also owns `main`/`init`,
+   `llvm.global_ctors`, argv/exception runtime globals — exactly the gates A3
+   already implemented for the current entry unit (`unit_is_entry`).
+2. **Ownership**: a unit defines its own functions/types/methods/vtables and
+   declares everything else extern. Monomorphized pool types (`classes_ast`)
+   stay owned by the root unit (A3 decision E unchanged); other units declare
+   them extern.
+3. **Parallel emission**: N emitters, one per unit, on
+   `min(cpu_count, N)` threads; then one `cc` link of N objects.
+   Wall time ≈ max(unit) instead of sum(unit). Unit IR build + codegen is
+   ~24ms/module on avenun → ~0.4s wall instead of ~1.4s.
+4. **Per-unit object cache**: `~/.eiwa/cache/objects/<program-sig>/<unit>.o`.
+   `unit_hash = H(module source ‖ declaration-surface digest ‖ compiler ‖
+   target ‖ flags)`, where the declaration-surface digest serializes every
+   module's top-level names/types/signatures **with function and `init` bodies
+   blanked**. Body-only edits then invalidate only that module; signature
+   edits conservatively invalidate all units (Go pre-1.20 behaviour, fine).
+   The root unit also keys on the monomorphization pool signature (A3.10-⑧).
+5. **Link step unchanged**: one `cc` call with N objects (link floor ~0.1s).
+
+Prerequisites / staging (each step independently testable):
+
+| Step | Work | Guardrail |
+|------|------|-----------|
+| A4.0 | Emitter thread-safety: `expression.last_failed_lookup`, `global_*_ast_ptr`, `union_descriptor_names` and the lambda counter become `threadlocal`; per-emitter (or per-thread) arena instead of the shared `init.arena`; `LLVMInitialize*` behind `std.once`. Ship **deps‖entry parallel** on top — cold build −30-40% with the A3 code already in place. | bench + full suite |
+| A4.1 | Partition entry into N units, emit **sequentially**, link N objects. No cache yet. This is where symbol-collision bugs surface — reuse the A3.10 checklist (`lambda_anon_N`, helper `.N` renames, derived std methods, `seen_types` clones, vtables) and force per-unit `internal` linkage for generated symbols. | `eiwac test` 95/95, JIT-vs-AOT parity, bench |
+| A4.2 | Emit units in parallel (worker pool). | same + race-sensitive samples |
+| A4.3 | Per-unit object cache + declaration-surface digest; keep the existing whole-program binary cache as the outer layer (unchanged: a warm program still costs ~0.01s). | bench: edit loop should drop to unit time + link (~0.2s) |
+| A4.4 | Root unit owns pool determinism check: pool edit invalidates root only. | determinism test (build twice, compare deps hash) |
+
+Expected: avenun edit **1.95s → ~0.4-0.5s**, cold **3.1s → ~1.2-1.5s**
+(typecheck 0.37s + parallel units + link). That is Go territory.
+
+### A6 — IR-build micro-optimizations (time-boxed, independent)
+
+The Zig emitter is ~30% of the edit loop. None of these change codegen
+output; each is merged only if it wins >5% on the benchmark.
+
+| # | Candidate | Why |
+|---|-----------|-----|
+| A6.1 | Instruction name strings (`LLVMBuild*(..., "name")`) → `""` unless `EIWA_DUMP_IR*` is set | LLVM interns a name per instruction; IR dumps are debug-only |
+| A6.2 | `isLibFunction` linear scan per emitted function → early return when `libs`/`lib_declarations` are empty, else a `StringHashMap` | called once per function body |
+| A6.3 | `"{s}_{s}"` method names via `std.fmt.allocPrint` → `bufPrint` on a stack buffer, dupe only when stored | one heap alloc per method |
+| A6.4 | `findVtableGlobal` linear scan over vtables per dispatch → name-keyed index built in the vtable pass | O(vtables) per call site |
+| A6.5 | `recordSymbolName` / `fname` dupes → pool strings in one arena | allocation churn |
+| A6.6 | Skip `LLVMVerifyModule` outside debug builds (`EIWA_VERIFY=1` to force) | measured 3-7%; safety trade-off — decide last |
+
+Measurement protocol: `scripts/bench-compile.sh 2 <project>` before/after,
+plus the 95-test suite; one candidate per commit.
 
 ### A5 — Cache de typecheck (medido, ADIADO)
 
-Medido no `example/home` (entry source changed, `EIWA_TIMING`):
+Previously measured on `example/home` (entry source changed):
 
 | Fase | Tempo | % |
 |------|-------|---|
@@ -101,11 +236,10 @@ Medido no `example/home` (entry source changed, `EIWA_TIMING`):
 | emit + link (entry emit + LLVM codegen + `cc` link) | 211ms | 78% |
 | **Total** | **~272ms** | |
 
-**Conclusão:** o typecheck não é o gargalo (18%). O A5 (serializar typecheck de
-std/deps) economizaria ~49ms → 0,27s → 0,22s, com risco alto (serializar AST +
-symbols inter-module). **ADIADO.** O piso real é emit+link (~210ms), dominado
-pelo link (~100ms) e o entry codegen. Se o projeto crescer e o entry unit
-dominar, reavaliar N-way (A4) antes do A5.
+**Conclusão (mantida):** typecheck é 19% do loop (0.37s de 1.95s no avenun).
+A5 só economiza isso, com risco alto (serializar AST + symbols). Fica atrás de
+A4/A6.
+
 
 ---
 
@@ -166,6 +300,10 @@ link floor measured ~0.1s); revisit only if Linux benchmarks show otherwise.
 
 ## Known limitations / follow-ups
 
+- Benchmark harness: `scripts/bench-compile.sh [rounds] [project-dir ...]`
+  (throwaway cache per scenario; reports cold/edit/warm/check). Run it before
+  and after every A4/A6 change. `avenun-web-ei` and `avenun-api-ei` are the
+  two real projects currently used as reference.
 - `argv[0]` seen by the program under `run --aot` is the cached binary path,
   not the entry file basename (JIT shows the basename). Cosmetic; revisit if
   it bites.
