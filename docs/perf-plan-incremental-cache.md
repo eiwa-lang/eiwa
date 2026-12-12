@@ -80,7 +80,7 @@ benchmark; it is independent code, so it can land before or after A4.1.
 
 1. `git checkout perf/incremental-cache && zig build`
 2. Working tree **clean** (A3 + docs committed: `53215fd`, `736b03b`, `0ad2430`; user commits `a99bfc0`).
-3. Guardrail: `./bin/eiwac test` (95/95, ~57s) + `zig build test`.
+3. Guardrail: full `./bin/eiwac test` suite green + `zig build test`.
 4. Continue from **A4** (below).
 
 ---
@@ -151,7 +151,7 @@ whose declaration surface changed are re-emitted, and independent modules are
 emitted in parallel.
 
 **Acceptance criteria (both A4 and A6):**
-- `zig build test` and `./bin/eiwac test` (95/95) pass; JIT-vs-AOT output parity
+- `zig build test` and the full `./bin/eiwac test` suite pass; JIT-vs-AOT output parity
   on `samples/` smoke programs.
 - cold **and** edit medians measured over ≥3 trials; gain must exceed the
   observed spread (currently ±0.05s on avenun).
@@ -200,7 +200,7 @@ Prerequisites / staging (each step independently testable):
 | Step | Work | Guardrail |
 |------|------|-----------|
 | A4.0 | Emitter thread-safety: `expression.last_failed_lookup`, `global_*_ast_ptr`, `union_descriptor_names` and the lambda counter become `threadlocal`; per-emitter (or per-thread) arena instead of the shared `init.arena`; `LLVMInitialize*` behind `std.once`. Ship **deps‖entry parallel** on top — cold build −30-40% with the A3 code already in place. | bench + full suite |
-| A4.1 | Partition entry into N units, emit **sequentially**, link N objects. No cache yet. This is where symbol-collision bugs surface — reuse the A3.10 checklist (`lambda_anon_N`, helper `.N` renames, derived std methods, `seen_types` clones, vtables) and force per-unit `internal` linkage for generated symbols. | `eiwac test` 95/95, JIT-vs-AOT parity, bench |
+| A4.1 | Partition entry into N units, emit **sequentially**, link N objects. No cache yet. This is where symbol-collision bugs surface — reuse the A3.10 checklist (`lambda_anon_N`, helper `.N` renames, derived std methods, `seen_types` clones, vtables) and force per-unit `internal` linkage for generated symbols. | full `eiwac test` suite, JIT-vs-AOT parity, bench |
 | A4.2 | Emit units in parallel (worker pool). | same + race-sensitive samples |
 | A4.3 | Per-unit object cache + declaration-surface digest; keep the existing whole-program binary cache as the outer layer (unchanged: a warm program still costs ~0.01s). | bench: edit loop should drop to unit time + link (~0.2s) |
 | A4.4 | Root unit owns pool determinism check: pool edit invalidates root only. | determinism test (build twice, compare deps hash) |
@@ -223,7 +223,7 @@ output; each is merged only if it wins >5% on the benchmark.
 | A6.6 | Skip `LLVMVerifyModule` outside debug builds (`EIWA_VERIFY=1` to force) | measured 3-7%; safety trade-off — decide last |
 
 Measurement protocol: `scripts/bench-compile.sh 2 <project>` before/after,
-plus the 95-test suite; one candidate per commit.
+plus the full `eiwac test` suite; one candidate per commit.
 
 ### A5 — Cache de typecheck (medido, ADIADO)
 
@@ -269,7 +269,7 @@ export-data hashing is A5.
 ### C. JIT (MCJIT) — retained for now, not for `eiwa run`
 
 - `eiwa run` (projects): AOT cache path (build-if-stale + spawn). **Done (A0).**
-- `eiwac test`: still JIT — it is the 95-test guardrail; migrating it to AOT
+- `eiwac test`: still JIT — it is the correctness guardrail; migrating it to AOT
   is a separate decision after A3 proves the native path.
 - `eiwac run file.ei` (standalone scripts): still JIT (fast for tiny files,
   no project context).

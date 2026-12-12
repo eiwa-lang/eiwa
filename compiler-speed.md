@@ -10,9 +10,9 @@ Baseline, profile, and design detail: `docs/perf-plan-incremental-cache.md`
 
 ## Tasks
 - [ ] 1. Re-run baseline as a regression gate: `scripts/bench-compile.sh 3 <project>` → Verify: numbers within ±0.05s of the recorded baseline.
-- [ ] 2. A4.0 thread-safety: make `expression.last_failed_lookup`, `global_*_ast_ptr` and `union_descriptor_names` + lambda counter `threadlocal`; per-emitter arena; `LLVMInitialize*` behind `std.once` → Verify: `zig build test`, `./bin/eiwac test` 95/95.
+- [ ] 2. A4.0 thread-safety: make `expression.last_failed_lookup`, `global_*_ast_ptr` and `union_descriptor_names` + lambda counter `threadlocal`; per-emitter arena; `LLVMInitialize*` behind `std.once` → Verify: `zig build test`, full `./bin/eiwac test` suite green (count grows — don't pin it).
 - [ ] 3. Ship deps‖entry parallel emission on top of A4.0 (two threads, one object each, same link) → Verify: bench cold −30%+, `hello`/`arrays_and_loops` output identical JIT vs AOT.
-- [ ] 4. A4.1 N-way sequential: partition the entry unit per source module, emit each, link N objects; fix ownership/collisions per the A3.10 checklist → Verify: `./bin/eiwac test` 95/95 + bench edit not regressed.
+- [ ] 4. A4.1 N-way sequential: partition the entry unit per source module, emit each, link N objects; fix ownership/collisions per the A3.10 checklist → Verify: full `./bin/eiwac test` suite green + bench edit not regressed.
 - [ ] 5. A4.2 parallel unit emission on `min(cores, units)` threads → Verify: bench edit drops toward max(unit); repeated runs stable.
 - [ ] 6. A4.3 per-unit object cache: key = module source ‖ declaration-surface digest (bodies blanked) ‖ compiler ‖ target ‖ flags; root unit also keys on pool signature → Verify: edit one body re-emits one object; signature edit re-emits all.
 - [ ] 7. A4.4 determinism + memory: two builds of the same sources produce the same object hashes; peak RSS not above baseline → Verify: `rss` column in bench, hash compare.
@@ -20,7 +20,7 @@ Baseline, profile, and design detail: `docs/perf-plan-incremental-cache.md`
 
 ## Done When
 - [ ] `avenun-web-ei` edit median ≤0.6s and cold ≤1.5s on the reference machine.
-- [ ] 95/95 native tests, `zig build test`, JIT-vs-AOT parity, deterministic objects.
+- [ ] Full `eiwac test` suite green (not a fixed count), `zig build test`, JIT-vs-AOT parity, deterministic objects.
 - [ ] Peak RSS ≤ baseline (704MB); no binary-size regression if LLVM output changed.
 
 ## Notes
