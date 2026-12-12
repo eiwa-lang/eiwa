@@ -435,6 +435,55 @@ fn execCachedBinary(io: std.Io, alloc: std.mem.Allocator, bin_path: []const u8, 
     }
 }
 
+/// Deps-unit emission for the split path (ADR 58 / ADR 78 A4.0). Runs on a
+/// worker thread while the entry unit is emitted on the main thread: the two
+/// units are independent LLVM modules over a read-only AST. Uses its own arena
+/// (the process arena is not safe to share) and writes the object to a temp
+/// path; the main thread owns all `std.Io` (rename/delete).
+const DepsEmitJob = struct {
+    gpa: std.mem.Allocator,
+    filename: []const u8,
+    is_release: bool,
+    cli_c_flags: []const []const u8,
+    registry: *type_checker.ModuleRegistry,
+    target_info: target_mod.TargetInfo,
+    contracts_ast: *std.StringHashMap(*ast.ASTNode),
+    classes_ast: *std.StringHashMap(*ast.ASTNode),
+    objects_ast: *std.StringHashMap(*ast.ASTNode),
+    unions_ast: *std.StringHashMap(*ast.ASTNode),
+    modules: *std.AutoHashMap(*ast.ASTNode, void),
+    ast_root: *ast.ASTNode,
+    tmp_path: []const u8,
+    err: ?anyerror = null,
+
+    fn run(job: *DepsEmitJob) void {
+        emit(job) catch |e| {
+            job.err = e;
+        };
+    }
+
+    fn emit(job: *DepsEmitJob) !void {
+        var arena = std.heap.ArenaAllocator.init(job.gpa);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+
+        const deps_emitter = try alloc.create(llvm_emitter.LLVMEmitter);
+        deps_emitter.* = try llvm_emitter.LLVMEmitter.init(alloc, job.filename, job.is_release);
+        defer deps_emitter.deinit(); // LLVM handles are not arena-managed
+        deps_emitter.contracts_ast = job.contracts_ast;
+        deps_emitter.classes_ast = job.classes_ast;
+        deps_emitter.objects_ast = job.objects_ast;
+        deps_emitter.unions_ast = job.unions_ast;
+        deps_emitter.cli_c_flags = job.cli_c_flags;
+        deps_emitter.registry = job.registry;
+        deps_emitter.target_info = job.target_info;
+        deps_emitter.unit_modules = job.modules;
+        deps_emitter.unit_is_entry = false;
+        try deps_emitter.emitModule(job.ast_root);
+        try deps_emitter.emitObjectFile(job.tmp_path);
+    }
+};
+
 fn run(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
 
@@ -1201,35 +1250,56 @@ fn run(init: std.process.Init) !void {
 
         if (deps_obj_path) |deps_obj| {
             const obj_ext = if (target_info.os_tag == .windows) "obj" else "o";
-            // Ensure the deps object (emit only on cache miss).
+
+            // Emit the deps unit on a worker thread while this thread emits the
+            // entry unit: independent LLVM modules, read-only AST. Emit only on
+            // cache miss. Failure to spawn falls back to inline emission.
+            var deps_job: DepsEmitJob = undefined;
+            var deps_needed = false;
+            var deps_thread: ?std.Thread = null;
             if (!fileExists(io, deps_obj)) {
-                const deps_emitter = try allocator.create(llvm_emitter.LLVMEmitter);
-                deps_emitter.* = try llvm_emitter.LLVMEmitter.init(allocator, filename, is_release);
-                deps_emitter.contracts_ast = &global_contracts_ast;
-                deps_emitter.classes_ast = &global_classes_ast;
-                deps_emitter.objects_ast = &global_objects_ast;
-                deps_emitter.unions_ast = &global_unions_ast;
-                deps_emitter.cli_c_flags = cli_c_flags.items;
-                deps_emitter.registry = &registry;
-                deps_emitter.target_info = target_info;
-                deps_emitter.unit_modules = &dep_module_set;
-                deps_emitter.unit_is_entry = false;
-                try deps_emitter.emitModule(ast_root);
-                const dtmp = try std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ deps_obj, getProcessId() });
-                try deps_emitter.emitObjectFile(dtmp);
-                std.Io.Dir.renameAbsolute(dtmp, deps_obj, io) catch {
-                    std.Io.Dir.cwd().deleteFile(io, dtmp) catch {};
-                    if (!fileExists(io, deps_obj)) return error.CacheStoreFailed;
+                deps_needed = true;
+                deps_job = .{
+                    .gpa = init.gpa,
+                    .filename = filename,
+                    .is_release = is_release,
+                    .cli_c_flags = cli_c_flags.items,
+                    .registry = &registry,
+                    .target_info = target_info,
+                    .contracts_ast = &global_contracts_ast,
+                    .classes_ast = &global_classes_ast,
+                    .objects_ast = &global_objects_ast,
+                    .unions_ast = &global_unions_ast,
+                    .modules = &dep_module_set,
+                    .ast_root = ast_root,
+                    .tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ deps_obj, getProcessId() }),
                 };
+                deps_thread = std.Thread.spawn(.{}, DepsEmitJob.run, .{&deps_job}) catch null;
             }
 
             // Entry object: emitted every build, then linked with the deps object.
             emitter.unit_modules = &entry_module_set;
             emitter.unit_is_entry = true;
-            try emitter.emitModule(ast_root);
+            var entry_err: ?anyerror = null;
+            emitter.emitModule(ast_root) catch |e| {
+                entry_err = e;
+            };
             const etmp = try std.fmt.allocPrint(allocator, "{s}.entry.{d}.{s}", .{ deps_obj, getProcessId(), obj_ext });
-            try emitter.emitObjectFile(etmp);
+            if (entry_err == null) emitter.emitObjectFile(etmp) catch |e| {
+                entry_err = e;
+            };
             defer std.Io.Dir.cwd().deleteFile(io, etmp) catch {};
+
+            if (deps_needed) {
+                if (deps_thread) |t| t.join() else deps_job.run();
+                if (deps_job.err) |e| return e;
+                std.Io.Dir.renameAbsolute(deps_job.tmp_path, deps_obj, io) catch {
+                    std.Io.Dir.cwd().deleteFile(io, deps_job.tmp_path) catch {};
+                    if (!fileExists(io, deps_obj)) return error.CacheStoreFailed;
+                };
+            }
+            if (entry_err) |e| return e;
+
             const out_path = if (is_build) final_bin.? else aot_tmp.?;
             const objs = [_][]const u8{ deps_obj, etmp };
             try emitter.linkObjects(&objs, out_path, io);

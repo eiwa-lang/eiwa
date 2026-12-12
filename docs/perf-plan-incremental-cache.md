@@ -213,7 +213,7 @@ Prerequisites / staging (each step independently testable):
 
 | Step | Work | Guardrail |
 |------|------|-----------|
-| A4.0 | Emitter thread-safety: `expression.last_failed_lookup`, `global_*_ast_ptr`, `union_descriptor_names` and the lambda counter become `threadlocal`; per-emitter (or per-thread) arena instead of the shared `init.arena`; `LLVMInitialize*` behind `std.once`. Ship **deps‖entry parallel** on top — cold build −30-40% with the A3 code already in place. | bench + full suite |
+| A4.0 | ✅ **done** — emitter state `threadlocal` (`verbose`, `last_failed_lookup`, `global_*_ast_ptr`, lambda counter, `union_descriptor_names`, `loop_stack`, `try_stack`), one-time LLVM init (atomic guard; Zig 0.16 has no `std.Thread.Mutex`), per-thread arena for the deps unit, deps‖entry emitted concurrently. | bench + guardrails |
 | A4.1 | Partition entry into N units, emit **sequentially**, link N objects. No cache yet. This is where symbol-collision bugs surface — reuse the A3.10 checklist (`lambda_anon_N`, helper `.N` renames, derived std methods, `seen_types` clones, vtables) and force per-unit `internal` linkage for generated symbols. | full `eiwac test` suite, JIT-vs-AOT parity, bench |
 | A4.2 | Emit units in parallel (worker pool). | same + race-sensitive samples |
 | A4.3 | Per-unit object cache + declaration-surface digest; keep the existing whole-program binary cache as the outer layer (unchanged: a warm program still costs ~0.01s). | bench: edit loop should drop to unit time + link (~0.2s) |
@@ -221,6 +221,29 @@ Prerequisites / staging (each step independently testable):
 
 Expected: avenun edit **2.03s → ~0.4-0.5s**, cold **3.24s → ~1.2-1.5s**
 (typecheck 0.41s + parallel units + link). That is Go territory.
+
+#### A4.0 result (2026-12-12, provisional)
+
+`scripts/bench-compile.sh 3`, cold builds (deps cache miss):
+
+| Target | before | after | Δ |
+|--------|--------|-------|---|
+| hello | 0.65 | 0.63 | −3% (entry is tiny) |
+| `cli/` | 0.72 | 0.69 | −4% |
+| synthetic 1000 types | 1.40 | 0.99 | **−29%** |
+| `avenun-web-ei` | 3.24 | 2.64 | **−19%** |
+| `avenun-api-ei` | 2.82 | 2.40 | **−15%** |
+
+The gain is `min(deps, entry)` overlap: the deps unit is ~0.4-0.6s, so it only
+pays off when the entry unit is bigger. The `edit` column in that run is not
+trustworthy — another `eiwac test` suite was saturating the machine by then;
+the edit path skips the worker entirely (deps object hit), so it must stay
+unchanged. Re-measure on a quiet machine.
+
+Peak RSS on cold small builds rises because both units' LLVM state is alive at
+once (hello 91→175MB, cli 115→194MB); unchanged on avenun (704MB) and api
+(548MB), where the entry unit dominates. One-time cost on a deps cache miss;
+A4.3's per-unit arenas should bring it down.
 
 ### A6 — IR-build micro-optimizations (time-boxed, independent)
 
