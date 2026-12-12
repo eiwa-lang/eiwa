@@ -1548,6 +1548,6 @@ O ganho do ADR 58 veio de *não reemitir o que não mudou*; A4 estende o mesmo p
 - O cache por módulo depende de o digest de declarações ser estável e independente de ordem — precisa de teste de determinismo.
 - Nenhuma mudança de semântica da linguagem; nenhum atalho em typecheck/null-safety (regra do AGENTS.md).
 
-**Critérios de aceite:** edit ≤0.6s e cold ≤1.5s no `avenun-web-ei`; RSS ≤ baseline (704MB); suíte completa `./bin/eiwac test`, `zig build test` e paridade JIT↔AOT verdes; `scripts/bench-compile.sh` antes/depois com mediana e spread.
+**Critérios de aceite:** edit ≤0.6s e cold ≤1.5s no `avenun-web-ei`; RSS ≤ baseline corrigido (838MB — o número original de 704MB vinha de uma sonda com cache quente); suíte completa `./bin/eiwac test`, `zig build test` e paridade JIT↔AOT verdes; `scripts/bench-compile.sh` antes/depois com mediana e spread. O A4.0 mediu +8% de pico (902MB); o A4.3 (arenas por unidade) precisa trazer isso de volta.
 
 

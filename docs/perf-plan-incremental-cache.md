@@ -125,16 +125,18 @@ per `.agents/skills/eiwa-compile-time`.
 - **Cache state:** `cold` = empty cache dir; `edit` = one line appended to the
   entry module; `warm` = identical rebuild (binary cache hit); `check` =
   type-check only.
-- **Trials:** 3 per scenario; median `[min-max]`; peak RSS from `/usr/bin/time -l`.
+- **Trials:** 3 per scenario; median `[min-max]`; peak RSS from `/usr/bin/time -l`
+  (the RSS probe originally ran without `EIWA_CACHE_DIR`, i.e. against the
+  default cache — the values below are the corrected cold measurements).
 - **Revision:** `perf/compiler-speed`, baseline `a3703e1` + benchmark harness.
 
 | Target | cold | edit | warm | `check` | RSS (cold) |
 |--------|------|------|------|---------|-----------|
-| hello (2 lines) | 0.65[0.64-0.66] | 0.16[0.16-0.17] | 0.01 | 0.03 | 91MB |
-| `cli/` (1.3k lines) | 0.72[0.71-0.74] | 0.23[0.23-0.25] | 0.01 | 0.04 | 115MB |
+| hello (2 lines) | 0.65[0.64-0.66] | 0.16[0.16-0.17] | 0.01 | 0.03 | 173MB |
+| `cli/` (1.3k lines) | 0.72[0.71-0.74] | 0.23[0.23-0.25] | 0.01 | 0.04 | 187MB |
 | synthetic 1000 types (~10k lines, 1 file) | 1.40[1.37-1.42] | 0.87[0.87-0.91] | 0.01 | 0.07 | 378MB |
-| **`avenun-web-ei`** (17.6k lines, 59 files + 4 git deps) | **3.24[3.22-3.35]** | **2.03[2.01-2.04]** | 0.03 | 0.41 | **704MB** |
-| **`avenun-api-ei`** | **2.82[2.80-2.84]** | **1.64[1.61-1.66]** | 0.03 | 0.39 | 549MB |
+| **`avenun-web-ei`** (17.6k lines, 59 files + 4 git deps) | **3.24[3.22-3.35]** | **2.03[2.01-2.04]** | 0.03 | 0.41 | **838MB** |
+| **`avenun-api-ei`** | **2.82[2.80-2.84]** | **1.64[1.61-1.66]** | 0.03 | 0.39 | 692MB |
 
 Go reference for a 17k-line / ~60-file program: cold ~0.5-1.0s (stdlib
 precompiled and cached), edit-one-package ~0.3-0.6s (only that package +
@@ -222,28 +224,21 @@ Prerequisites / staging (each step independently testable):
 Expected: avenun edit **2.03s → ~0.4-0.5s**, cold **3.24s → ~1.2-1.5s**
 (typecheck 0.41s + parallel units + link). That is Go territory.
 
-#### A4.0 result (2026-12-12, provisional)
+#### A4.0 result (2026-12-12)
 
-`scripts/bench-compile.sh 3`, cold builds (deps cache miss):
+Interleaved A/B on `avenun-web-ei` (same machine window, 3 cold builds each,
+fresh cache): old 3.15 / 3.88 / 3.69s vs new 2.33 / 3.09 / 3.32s — paired
+gains −0.37 to −0.82s, i.e. **~−20%** in cold builds. Peak RSS 838 -> 902MB
+(**+8%**): both units are alive during codegen.
 
-| Target | before | after | Δ |
-|--------|--------|-------|---|
-| hello | 0.65 | 0.63 | −3% (entry is tiny) |
-| `cli/` | 0.72 | 0.69 | −4% |
-| synthetic 1000 types | 1.40 | 0.99 | **−29%** |
-| `avenun-web-ei` | 3.24 | 2.64 | **−19%** |
-| `avenun-api-ei` | 2.82 | 2.40 | **−15%** |
-
-The gain is `min(deps, entry)` overlap: the deps unit is ~0.4-0.6s, so it only
-pays off when the entry unit is bigger. The `edit` column in that run is not
-trustworthy — another `eiwac test` suite was saturating the machine by then;
-the edit path skips the worker entirely (deps object hit), so it must stay
-unchanged. Re-measure on a quiet machine.
-
-Peak RSS on cold small builds rises because both units' LLVM state is alive at
-once (hello 91→175MB, cli 115→194MB); unchanged on avenun (704MB) and api
-(548MB), where the entry unit dominates. One-time cost on a deps cache miss;
-A4.3's per-unit arenas should bring it down.
+- The win is `min(deps, entry)`, so it only exists when the entry unit is big.
+  Small projects are gated (entry < 128 KiB ⇒ sequential) and keep the old
+  time and peak exactly (hello 0.64s/174MB, cli 0.70s/194MB). Without the gate
+  they would pay peak for ~0 gain.
+- `edit` is unchanged by construction (deps cache hit ⇒ no worker).
+- Benchmark noise on this machine is high (±15%); the paired A/B is the
+  evidence, not absolute numbers. The `rss` column in the harness used to
+  probe with the default cache (wrong); it now uses the scenario cache.
 
 ### A6 — IR-build micro-optimizations (time-boxed, independent)
 

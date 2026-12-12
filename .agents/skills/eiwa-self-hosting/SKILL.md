@@ -7,11 +7,13 @@ description: Plan and execute a safe staged transition to an Eiwa compiler imple
 
 Long-term goal: the Eiwa compiler is implemented in Eiwa. Do not jeopardize the current compiler or current compile-time performance to reach the milestone prematurely.
 
+Project state, ranked gaps and the current de-risking step live in `docs/self-hosting-readiness.md` — read it first, and update it when a gate closes or the stage label changes.
+
 ## Current state (verify, don't assume)
 
 - The compiler passes (lexer, parser, type checker, LLVM emitter, driver) are Zig; `eiwac` is the compiler binary.
 - Already written in Eiwa: the developer CLI (`cli/src/main.ei`), the LSP (`lsp/src/*.ei`), the standard library (`src/std/`) and the coroutine scheduler (`src/std/coroutines.ei`).
-- The only backend is LLVM through the LLVM C API (ADR 48); a self-hosted compiler reaches it via the same `lib`/`@Header`/`@Alias` FFI the stdlib already uses for libc, Boehm GC and curl.
+- The only backend is LLVM through the LLVM C API (ADR 48); a self-hosted compiler reaches it via the same `lib`/`@Header`/`@Alias` FFI the stdlib already uses for libc, Boehm GC and curl. **C API mechanics, lifetimes, determinism and the port slice order live in `.agents/skills/eiwa-llvm-c-api/SKILL.md` — load it with this skill.**
 - Determinism is load-bearing: cache keys (ADR 58/78) and bootstrap equivalence depend on it. Any nondeterminism in emission must be explained before Stage 1/Stage 2 comparison is meaningful.
 - Phase history lives in `docs/roadmap.md`; treat it as history, not a promise — verify the code.
 - Process: `AGENTS.md` §Mandatory Performance Workflow; ADRs in `docs/decisions.md` are normative.

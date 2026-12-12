@@ -75,7 +75,7 @@ scenario() {
         check=$(timed "$check_bin" check "$entry")
     fi
     rm -rf "$work/cache.$label"
-    rss=$(peak_rss "$@")
+    rss=$(EIWA_CACHE_DIR="$work/cache.$label" peak_rss "$@")
     printf '%-22s cold %-16s edit %-16s warm %-16s check %-6s rss %sMB\n' \
         "$label" "$(stats "$work/t.$label.cold")" "$(stats "$work/t.$label.edit")" \
         "$(stats "$work/t.$label.warm")" "$check" "${rss:-?}"

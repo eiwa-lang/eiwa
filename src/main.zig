@@ -1228,14 +1228,20 @@ fn run(init: std.process.Init) !void {
     if (split_eligible) {
         var dep_module_set = std.AutoHashMap(*ast.ASTNode, void).init(arena.allocator());
         var entry_module_set = std.AutoHashMap(*ast.ASTNode, void).init(arena.allocator());
+        var entry_source_bytes: usize = 0;
         for (registry.ordered_modules.items) |path| {
             const mod = registry.modules.get(path).?;
             if (isDepModulePath(arena.allocator(), path, module_paths.items) catch false) {
                 try dep_module_set.put(mod.ast_root, {});
             } else {
                 try entry_module_set.put(mod.ast_root, {});
+                entry_source_bytes += mod.source.len;
             }
         }
+        // Overlap deps||entry only when the entry unit is big enough to hide the
+        // deps emit; below that the win is ~0 while both LLVM modules stay alive
+        // and a thread is spawned for nothing. 128 KiB is ~1.5k lines of Eiwa.
+        const overlap_deps = entry_source_bytes >= 128 * 1024;
 
         var deps_obj_path: ?[]const u8 = null;
         if (dep_module_set.count() > 0 and entry_module_set.count() > 0) {
@@ -1274,7 +1280,7 @@ fn run(init: std.process.Init) !void {
                     .ast_root = ast_root,
                     .tmp_path = try std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ deps_obj, getProcessId() }),
                 };
-                deps_thread = std.Thread.spawn(.{}, DepsEmitJob.run, .{&deps_job}) catch null;
+                if (overlap_deps) deps_thread = std.Thread.spawn(.{}, DepsEmitJob.run, .{&deps_job}) catch null;
             }
 
             // Entry object: emitted every build, then linked with the deps object.

@@ -41,7 +41,7 @@ zig build test
 # 4. Compile an Eiwa program to a static native binary
 ./bin/eiwac build samples/path_to_file.ei
 
-# 5. Run the native Eiwa test suite (executes `test "name" {}` blocks)
+# 5. Run the native Eiwa test suite (`samples/tests/*_test.ei`, executes `test "name" {}` blocks)
 ./bin/eiwac test
 ```
 
@@ -52,16 +52,20 @@ zig build test
 ## 🏛️ Codebase Map & Entry Points
 * [src/main.zig](src/main.zig): CLI entry point. Parses commands (`run`, `build`, `test`) and drives the pipeline.
 * [src/frontend/lexer.zig](src/frontend/lexer.zig): Tokenizer. Converts source into token streams.
-* [src/frontend/parser.zig](src/frontend/parser.zig): Recursive Descent Parser. Generates the AST.
+* [src/frontend/parser/](src/frontend/parser/): Recursive Descent Parser (`core.zig`, `declaration.zig`, `expression.zig`, `statement.zig`). Generates the AST.
 * [src/core/ast.zig](src/core/ast.zig): Defines AST data structures (`ASTNode`, `TokenType`). Tracks positions (`line`, `column`).
-* [src/core/types.zig](src/core/types.zig): Type Checker and Scope Resolver. Resolves types, desugars operators (`+` to `.plus()`), and manages symbols.
-* [src/core/coroutines.zig](src/core/coroutines.zig): Suspend detection pass (`@Suspend` seeds + transitive closure).
-* [src/core/coroutines_transform.zig](src/core/coroutines_transform.zig): Stackless AST transform — rewrites `task {}`/`.await()`/sleep/yield into generated `Continuation` state machines + `Scheduler` calls.
-* [src/backend/llvm_emitter/](src/backend/llvm_emitter/): The LLVM IR backend (core.zig, expression.zig, statement.zig) — the **only** backend.
+* [src/core/type_system.zig](src/core/type_system.zig): Type declarations, symbols, scope resolution, and operator desugaring (`+` to `.plus()`).
+* [src/core/type_checker/](src/core/type_checker/): Inference and validation (`infer_*.zig`), cloning, and monomorphization.
+* [src/core/coroutines_transform.zig](src/core/coroutines_transform.zig): Stackless coroutine entry/orchestration — rewrites `task {}`/`.await()`/sleep/yield into generated `Continuation` state machines + `Scheduler` calls.
+* [src/core/coroutine_engine.zig](src/core/coroutine_engine.zig): State-machine lowering and suspend detection (`containsTrueSuspend`/`containsSuspendMarker`).
+* [coroutine_captures.zig](src/core/coroutine_captures.zig), [coroutine_ctx.zig](src/core/coroutine_ctx.zig), [coroutine_syntax.zig](src/core/coroutine_syntax.zig): Capture analysis, transform context, and suspend/name helpers for the coroutine pass.
+* [src/core/diagnostics.zig](src/core/diagnostics.zig): Centralized diagnostics and ICE rendering (ADR 49).
+* [src/backend/llvm_emitter/](src/backend/llvm_emitter/): The LLVM IR backend (core.zig, expression.zig, statement.zig, types.zig, c_bindings.zig) — the **only** backend, LLVM 21 through the C API.
 * [src/runtime/third_party/](src/runtime/third_party/): Vendored C libraries and Eiwa C wrappers. Each library's `lib` block points `@Header` directly at its own wrapper.
 * [src/std/](src/std/): The Eiwa Standard Library package (written in Eiwa). Includes `std/core.ei`, `std/coroutines.ei` (Scheduler + StackTask), `std/time.ei`.
 * [samples/](samples/): Example scripts and syntax tests.
-* [tests/](tests/): Automated toolchain test cases.
+* [samples/tests/](samples/tests/): Automated toolchain test cases (`*_test.ei`, run by `./bin/eiwac test`).
+* [cli/src/](cli/src/) and [lsp/src/](lsp/src/): The developer CLI and the language server — both written in Eiwa.
 
 ---
 
@@ -100,7 +104,7 @@ Eiwa has **NO implementation inheritance** (`class`, `open`, `abstract`, and `ov
 
 ## ⚠️ Critical Rules & Gotchas for LLMs
 1. **Zig Version:** Ensure compatibility with Zig `0.16.0`. Do not use deprecated API structures from older versions.
-2. **Type Checking First:** Never generate code bypassing validations. All semantic checks, Null Safety, and Type Enforcements must happen in `src/core/types.zig` before the LLVM emitter.
+2. **Type Checking First:** Never generate code bypassing validations. All semantic checks, Null Safety, and Type Enforcements must happen in `src/core/type_system.zig` / `src/core/type_checker/` before the LLVM emitter.
 3. **Boehm GC Integration:** Emitted allocations must go through the active heap allocator (`getHeapAllocFn`/`getHeapReallocFn`, GC_malloc-first when `prefer_gc_alloc`) — zeroed + GC-managed. Do not use raw malloc/free.
 4. **Name Mangling:** Types, objects, skills, contracts, functions, and standard library methods use Name Mangling (e.g., `system_Int` instead of raw `Int`) in the LLVM backend to avoid naming collisions.
 5. **No Placeholders:** When writing Eiwa examples or test cases, write complete, working assertions.
@@ -136,6 +140,7 @@ Skills are stored under `.agents/skills/`. Read the relevant `SKILL.md` before s
 - `eiwa-orchestrator`: coordinate architecture and cross-cutting engineering decisions.
 - `eiwa-compile-time`: compiler build/compile latency, incremental compilation, profiling, and memory.
 - `eiwa-llvm-backend`: LLVM IR, pass pipelines, target lowering, and generated machine code.
+- `eiwa-llvm-c-api`: LLVM 21 C API mechanics — API surface, opaque pointers, lifetimes, emission, determinism, Zig→Eiwa FFI porting. Load with `eiwa-self-hosting` or `eiwa-llvm-backend`.
 - `eiwa-runtime-performance`: runtime representation, memory layout, allocations, and execution.
 - `eiwa-language-design`: semantics, types, abstractions, and feature trade-offs.
 - `eiwa-benchmarking`: reproducible benchmarks, profiling, and regression detection.

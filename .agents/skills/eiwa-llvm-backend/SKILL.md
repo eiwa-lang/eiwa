@@ -5,7 +5,7 @@ description: Improve Eiwa's LLVM IR generation, pass pipeline, target-aware lowe
 
 # Eiwa LLVM Backend Engineering
 
-Eiwa targets LLVM. Generate IR that accurately expresses Eiwa semantics and gives LLVM enough information to optimize safely.
+Eiwa targets LLVM. Generate IR that accurately expresses Eiwa semantics and gives LLVM enough information to optimize safely. C API mechanics (opaque pointers, lifetimes, target emission, determinism, FFI porting) live in `eiwa-llvm-c-api` — load it for any change that touches `c_bindings.zig` or a `LLVM*` call.
 
 ## Eiwa repo anchors
 
