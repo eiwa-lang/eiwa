@@ -16,8 +16,8 @@ The Eiwa compiler backend (`eiwac`) follows a classic multi-pass architecture:
 ### Lexer (`lexer.zig`)
 Converts raw source code strings into a stream of tokens. It handles keyword recognition, operators, literals (Strings, Ints, Bools, Null), and tracks exact line/column positions for rich error reporting.
 
-### Parser (`parser.zig`)
-A Recursive Descent Parser that consumes tokens and builds an Abstract Syntax Tree (AST). 
+### Parser (`parser/core.zig`)
+A Recursive Descent Parser that consumes tokens and builds an Abstract Syntax Tree (AST), split across `core.zig` (driver + program/module), `declaration.zig` (types, contracts, skills, objects, `init`, `test` blocks), `statement.zig` and `expression.zig` (precedence climbing).
 - Implements statement parsing (variables, conditionals, loops).
 - Implements expression parsing based on precedence (assignments, equality, math, method calls, property access).
 - Generates data structures defined in `ast.zig`.
@@ -60,12 +60,24 @@ Eiwa's concurrency model is **cooperative stackless coroutines** (Kotlin-style `
 Eiwa compiles directly to **LLVM IR** via the LLVM C API, delivering instant feedback loops during development and extreme performance in production.
 
 ### 3.1. LLVM IR Emitter (`src/backend/llvm_emitter/`)
-The primary backend, wired to the LLVM C API from Zig (LLVM 21).
-- **Development (`run`/`test`)**: the resolved AST is lowered to LLVM IR in memory and executed through a JIT engine (OrcJIT) — no intermediate files on disk, sub-second feedback loops.
-- **Production (`build --release`)**: the same IR goes through LLVM's aggressive optimization pipeline (`-O3`), producing a standalone native binary with a remarkably low footprint.
+The primary backend (and the only one since ADR 48), wired to the LLVM C API from Zig (LLVM 21).
+- **Scripts (`eiwac run file.ei`) / `eiwac test`**: the resolved AST is lowered to LLVM IR in memory and executed through a JIT engine (OrcJIT) — no intermediate files on disk.
+- **Projects (`eiwa run` → `eiwac run --aot`)**: build-if-stale into the binary cache, then `exec` the cached native binary.
+- **`build`**: the IR is emitted to an object file and linked into a native binary (`cc`, or `zig cc` when cross-compiling, ADR 57). Dev builds run only `mem2reg`; `--release` runs the full `default<O3>` pipeline (ADR 46).
 - Native FFI to system libraries (Boehm GC, libcurl, libpq, POSIX) via LLVM extern declarations.
 
 **Runtime representation of the composition model:** every `type` instance starts with an `EiwaTypeDescriptor*` header. The descriptor points to an impl table with one `{contract, vtable}` entry per implemented contract. Contract-typed values are plain `void*`; method calls on them dispatch dynamically via `eiwa_find_vtable(desc, &Contract_contract)[index]`. Concrete receivers always use direct static calls — dynamic dispatch is only paid where contracts are actually used. The same machinery powers `is` checks, smart casts, and `catch` matching against the `Throwable` contract.
 
+### 3.2. Incremental Pipeline & Cache (ADR 58, ADR 78)
+The resolved AST is not always lowered as a single module. `main.zig` picks one of three paths:
+
+1. **Binary cache hit** (`~/.eiwa/cache/bin/<sha256>`): the key hashes the whole import closure's sources, the `eiwac` executable itself (which embeds the stdlib), target, codegen flags and the monomorphization pool signature. A hit copies the cached binary and skips the backend entirely (~0.01–0.03s).
+2. **Split emission (default for host builds)**: two units — **deps** (std + `--module-path` dependencies, cached as `~/.eiwa/cache/objects/<hash>.o`) and **entry** (project code, re-emitted every build) — linked together by one `cc` call. Symbol ownership between units follows a fixed protocol: shared mutable runtime state, GC ctor and `main` belong to the entry unit; helpers/lambdas are `internal`; types, functions and vtables are defined by the owning unit and `extern` elsewhere; every unit pre-declares the complete vtable set (for `is` checks).
+3. **Single module** (`--no-cache`, or non-GC/cross targets): the legacy whole-program path.
+
+`eiwac check` runs only the frontend and type checker (no LLVM), for editors/CI.
+
+**Planned (ADR 78):** generalize the two units to **one unit per source module**, emitted in parallel and cached per module (invalidated by a digest of the declaration surface with bodies blanked), which makes the edit loop flat instead of linear in project size. The emitter's thread-safety prerequisites (`threadlocal` globals, per-unit arena, `std.once` LLVM init) land first and also unlock deps‖entry parallelism.
+
 ### Build System (`main.zig`)
-Orchestrates the whole flow, choosing the backend pipeline from CLI arguments (`run`/`test` use the JIT, `build --release` emits an optimized native binary).
+Orchestrates the flow: `check` (frontend + typecheck only), `run` (JIT for scripts, AOT cache for projects), `test` (native test runner; parallel child processes), `build` (object + link). It also owns the cache keys, the split-unit orchestration and `--target` cross-compilation.

@@ -816,6 +816,7 @@ Permite aos desenvolvedores distribuir binários estáticos portáveis para qual
 **Razão:**
 - **Go-like warm dev loop**: a maioria dos dev-loops altera só o código do projeto; o deps.o cacheado torna o rebuild dominado pelo link (~0.1s) + entry emit (~0.1s) + typecheck (~0.05s) = **~0.27s**.
 - **Dois units em vez de N (A4)**: as unidades deps×entry capturam ~90% do ganho (deps dominam o código emitido e mudam raramente) com superfície de link mínima. N-way por módulo fica adiado (reavaliar se o projeto crescer).
+  > **Revisado pelo ADR 78 (2026-12):** a medição num projeto de 17.6k linhas mostrou o *entry unit* dominando o loop de edição (2.03s), então N-way por módulo passou a ser o caminho.
 - **A5 (cache de typecheck) medido e adiado**: typecheck = ~49ms (18%) do rebuild; serializar AST+symbols inter-module não justifica o risco para ~0.05s. Piso real = emit+link (~210ms).
 - **`internal` em vez de `linkonce_odr`**: helpers/lambdas nunca cruzam unidades — `internal` é mais simples e permite dead-strip. `linkonce_odr` voltaria a ser necessário se A4 (N-way) for implementado.
 
@@ -1514,4 +1515,36 @@ suíte completa **936 PASSED** + `zig build test` verde.
 4. `skill`/`contract` fora.
 
 **Razão:** Cobre o caso real (validar invariantes, derivar estado, `require`) sem o custo do interleave total Kotlin (fields + inits intercalados) — follow-up se um caso exigir.
+
+## ADR 78: Emissão incremental por módulo (A4) — unidades paralelas e cache granular
+**Status:** Aceito / Em implementação (branch `perf/compiler-speed`)
+**Data:** Dezembro 2026
+**Referência:** `../compiler-speed.md` (backlog), `docs/perf-plan-incremental-cache.md` (baseline + plano), ADR 58 (cache binário + split deps/entry)
+
+**Contexto:**
+1. O ADR 58 entregou o binary cache full-program e o split em **duas** unidades (`deps.o` cacheado + `entry.o` reemitido), derrubando o rebuild de ~2.8s para ~0.27s no `example/home`.
+2. Medição de 2026-12-12 num projeto real (`avenun-web-ei`: 17.6k linhas, 59 módulos + 4 deps git): cold **3.24s**, edit de uma linha **2.03s**, `check` **0.41s**, pico **704MB** de RSS. (`avenun-api-ei`: 2.82s / 1.64s / 0.39s / 549MB.)
+3. O motivo do edit ser caro: o entry unit reemite **todo** o código do projeto a cada mudança. Perfil do loop: typecheck 19%, construção de IR no Zig 30%, codegen LLVM 40%, verify/`mem2reg`/link 11%. O custo cresce linear com o projeto.
+4. Go no mesmo porte fica em 0.3–0.6s porque (a) cacheia por pacote e (b) compila pacotes independentes em paralelo. O ADR 58 havia adiado N-way ("projeto pequeno"); a medição atual o justifica.
+5. O A5 (cache de typecheck) foi medido em 19% do loop e continua adiado — não é o gargalo.
+
+**Decisão:**
+1. **Unidade de compilação = módulo-fonte** (um AST root do `registry`), não o projeto. O módulo raiz herda os privilégios do antigo entry unit: `main`/`init`, `llvm.global_ctors`, argv e globais de exceção. Os gates de ownership do ADR 58 são generalizados de 2 para N unidades.
+2. **Ownership:** cada unidade define seus próprios símbolos (funções, tipos, métodos, vtables) e declara os demais como `extern`. O pool de monomorfização (`classes_ast`) continua pertencendo ao módulo raiz; as outras unidades o referenciam `extern`. O protocolo de vtables do ADR 58 §4 (conjunto completo pré-declarado em toda unidade) é mantido.
+3. **Cache por unidade:** `~/.eiwa/cache/objects/<program-sig>/<module>.o`. Chave = fonte do módulo ‖ **digest da superfície de declarações** (nomes/tipos/assinaturas com corpos de função e `init` em branco) ‖ compilador ‖ target ‖ flags. Edição de corpo invalida **uma** unidade; edição de assinatura invalida todas (comportamento Go pré-1.20). O binary cache full-program do ADR 58 permanece como camada externa (hit ainda custa ~0.01–0.03s).
+4. **Paralelismo:** unidades independentes são emitidas em `min(núcleos, unidades)` threads, com um contexto/módulo LLVM por unidade; o link é uma única invocação do `cc` com N objetos (piso de link ~0.1s).
+5. **Pré-requisito de thread-safety:** o estado global mutável do emitter (`last_failed_lookup`, `global_*_ast_ptr`, `union_descriptor_names`, contador de lambdas) passa a `threadlocal`; alocação por unidade (arena liberada ao final da emissão, o que também deve reduzir o pico de RSS); `LLVMInitialize*` sob `std.once`. Isso habilita deps‖entry em paralelo **antes** do N-way (entrega isolada de ~30–40% no cold).
+6. **Fallback:** o split deps+entry continua alcançável por flag enquanto o N-way é validado; `--no-cache` preserva o caminho de módulo único.
+
+**Razão:**
+O ganho do ADR 58 veio de *não reemitir o que não mudou*; A4 estende o mesmo princípio a tudo aquilo que muda com frequência (o código do projeto) e adiciona o eixo que o Go usa e o split de 2 unidades não permitia: paralelismo entre módulos independentes. N-way também é o único caminho para que o loop de edição fique **plano** em relação ao tamanho do projeto, em vez de linear. A chave por superfície de declarações evita o custo de reemitir consumidores quando só o corpo mudou, sem exigir serialização de typecheck (A5).
+
+**Consequências e riscos:**
+- Colisões de símbolo entre unidades são o risco principal (`lambda_anon_N`, helpers renomeados `.N`, métodos derivados de skills, clones do pool, stubs). O mapa de casos já encontrados está em `docs/perf-plan-incremental-cache.md` §A3.10 e vira checklist do A4.1.
+- Mitigação: emitir N-way **sequencialmente** primeiro (link de N objetos, sem threads e sem cache), com suíte 95/95 + paridade JIT↔AOT + determinismo (dois builds → mesmos hashes) antes de ligar paralelismo e cache.
+- O cache por módulo depende de o digest de declarações ser estável e independente de ordem — precisa de teste de determinismo.
+- Nenhuma mudança de semântica da linguagem; nenhum atalho em typecheck/null-safety (regra do AGENTS.md).
+
+**Critérios de aceite:** edit ≤0.6s e cold ≤1.5s no `avenun-web-ei`; RSS ≤ baseline (704MB); suíte 95/95, `zig build test` e paridade JIT↔AOT verdes; `scripts/bench-compile.sh` antes/depois com mediana e spread.
+
 
