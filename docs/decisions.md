@@ -21,7 +21,7 @@ Este documento registra as decisões arquiteturais estruturais tomadas durante o
 **Razão:** Prevenção total de SegFaults por Null Pointers. O Transpilador emite macros ternárias em C que verificam a nulidade antes do acesso, garantindo a segurança de memória em tempo de execução ditada estaticamente.
 
 ## ADR 04: Memory Management via Boehm GC
-**Data:** Fase 14 (Aprovado, Implementação Pendente)
+**Data:** Fase 14 (Aprovado; implementado no emissor LLVM — ver ADR 46/48)
 **Contexto:** O Eiwa gera código C que usa `malloc` extensivamente para construir strings nativas e instanciar classes. No entanto, não geramos chamadas `free()`, causando vazamentos crônicos de memória (*Memory Leaks*).
 **Decisão:** Em vez de poluir o código C final com milhares de rotinas de *Reference Counting* injetadas pelo TypeChecker, adotaremos a integração com o **Boehm-Demers-Weiser Conservative Garbage Collector** (Mesma arquitetura do compilador Crystal).
 **Razão:** Máximo pragmatismo. Apenas trocamos `malloc` por `GC_MALLOC` no emissor C e linkamos a biblioteca `-lgc`. O coletor de lixo atua perfeitamente em background com impacto estrutural quase zero na arquitetura do nosso AST/TypeChecker.
@@ -91,6 +91,7 @@ Este documento registra as decisões arquiteturais estruturais tomadas durante o
 **Razão:** Traz robustez extrema para o sistema de tipos. Elimina a necessidade de parsing de strings "ad-hoc" no verificador semântico e resolve de forma elegante e escalável a manipulação de classes genéricas com qualquer número de parâmetros (não mais limitados a 1 ou 2 argumentos genéricos). As otimizações de compatibilidade com os nomes de arquivos mangled (como `Opt` e `?`) foram mapeadas perfeitamente para manter a integridade total do backend.
 
 ## ADR 15: Herança de Classe por Embutimento de Structs e Ponteiros de Função
+> **⚠️ SUPERSEDED pelo ADR 25 (Fase 41):** herança (`class`, `open`, `abstract`, `override`) foi **removida**. O modelo atual é composição (`type`/`contract`/`skill`). Histórico mantido.
 **Data:** Fase 30
 **Contexto:** O Eiwa necessita de suporte a herança de classes para permitir polimorfismo dinâmico e implementar o tratamento estruturado de Exceções (Phase 19). Precisamos de uma arquitetura que ofereça polimorfismo mantendo a performance de uma linguagem nativa compilada e que se adapte de forma direta tanto no C Transpiler quanto no futuro LLVM Backend.
 **Decisão:** Adotar herança de classe única baseada em embutimento de structs em C (onde a struct da classe pai é o primeiro campo da struct da classe filha) combinado com despacho dinâmico via ponteiros de função embutidos na struct. Toda classe marcada como `open` ou que possui herança terá seus ponteiros de métodos dinâmicos instanciados nas structs e remapeados nos construtores das subclasses.
@@ -472,6 +473,7 @@ Entrega um padrão de domínio financeiro moderno, conciso e seguro para a lingu
 
 ## ADR 46: Emissor Nativo LLVM C-API In-Memory (Compilação Ultra-Rápida & Execution Engine JIT)
 **Status:** Aprovado / Em Implementação
+> **⚠️ Parcialmente superseded (ADR 48):** o backend C (`c_transpiler`, `--backend=c`) foi **removido** — LLVM é o único backend. O restante deste ADR (IR in-memory, OrcJIT, `mem2reg` em dev vs `-O3` em release) continua válido.
 **Data:** Julho 2026
 
 **Contexto:**
@@ -819,6 +821,7 @@ Permite aos desenvolvedores distribuir binários estáticos portáveis para qual
   > **Revisado pelo ADR 78 (2026-12):** a medição num projeto de 17.6k linhas mostrou o *entry unit* dominando o loop de edição (2.03s), então N-way por módulo passou a ser o caminho.
 - **A5 (cache de typecheck) medido e adiado**: typecheck = ~49ms (18%) do rebuild; serializar AST+symbols inter-module não justifica o risco para ~0.05s. Piso real = emit+link (~210ms).
 - **`internal` em vez de `linkonce_odr`**: helpers/lambdas nunca cruzam unidades — `internal` é mais simples e permite dead-strip. `linkonce_odr` voltaria a ser necessário se A4 (N-way) for implementado.
+  > **Resolvido no ADR 78:** o N-way mantém as instâncias do pool de monomorfização no módulo raiz (as demais unidades referenciam `extern`), então `internal` segue suficiente e `linkonce_odr` continua desnecessário.
 
 ---
 
@@ -1541,10 +1544,10 @@ O ganho do ADR 58 veio de *não reemitir o que não mudou*; A4 estende o mesmo p
 
 **Consequências e riscos:**
 - Colisões de símbolo entre unidades são o risco principal (`lambda_anon_N`, helpers renomeados `.N`, métodos derivados de skills, clones do pool, stubs). O mapa de casos já encontrados está em `docs/perf-plan-incremental-cache.md` §A3.10 e vira checklist do A4.1.
-- Mitigação: emitir N-way **sequencialmente** primeiro (link de N objetos, sem threads e sem cache), com suíte 95/95 + paridade JIT↔AOT + determinismo (dois builds → mesmos hashes) antes de ligar paralelismo e cache.
+- Mitigação: emitir N-way **sequencialmente** primeiro (link de N objetos, sem threads e sem cache), com a suíte completa (`./bin/eiwac test`) + paridade JIT↔AOT + determinismo (dois builds → mesmos hashes) antes de ligar paralelismo e cache.
 - O cache por módulo depende de o digest de declarações ser estável e independente de ordem — precisa de teste de determinismo.
 - Nenhuma mudança de semântica da linguagem; nenhum atalho em typecheck/null-safety (regra do AGENTS.md).
 
-**Critérios de aceite:** edit ≤0.6s e cold ≤1.5s no `avenun-web-ei`; RSS ≤ baseline (704MB); suíte 95/95, `zig build test` e paridade JIT↔AOT verdes; `scripts/bench-compile.sh` antes/depois com mediana e spread.
+**Critérios de aceite:** edit ≤0.6s e cold ≤1.5s no `avenun-web-ei`; RSS ≤ baseline (704MB); suíte completa `./bin/eiwac test`, `zig build test` e paridade JIT↔AOT verdes; `scripts/bench-compile.sh` antes/depois com mediana e spread.
 
 

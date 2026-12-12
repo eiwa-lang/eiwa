@@ -78,8 +78,8 @@ benchmark; it is independent code, so it can land before or after A4.1.
 
 ### Resume checklist (next session)
 
-1. `git checkout perf/incremental-cache && zig build`
-2. Working tree **clean** (A3 + docs committed: `53215fd`, `736b03b`, `0ad2430`; user commits `a99bfc0`).
+1. `git checkout perf/compiler-speed && zig build`
+2. Working tree **clean** (baseline, `scripts/bench-compile.sh`, `compiler-speed.md`, ADR 78 and the skills committed on `perf/compiler-speed`).
 3. Guardrail: full `./bin/eiwac test` suite green + `zig build test`.
 4. Continue from **A4** (below).
 
@@ -166,7 +166,7 @@ emitted in parallel.
 
 Original conclusion (small projects): 2-units already default, N-way "marginal".
 **Superseded by the 2026-12-12 baseline**: on a real project
-(`avenun-web-ei`, 17.6k lines / 59 files) the edit loop is 1.95s, and every
+(`avenun-web-ei`, 17.6k lines / 59 files) the edit loop is 2.03s, and every
 edit re-emits *all* project modules into the entry unit. That is why the loop
 grows with the project while Go's stays flat. A4 (N-way) is back on.
 
@@ -205,8 +205,8 @@ Prerequisites / staging (each step independently testable):
 | A4.3 | Per-unit object cache + declaration-surface digest; keep the existing whole-program binary cache as the outer layer (unchanged: a warm program still costs ~0.01s). | bench: edit loop should drop to unit time + link (~0.2s) |
 | A4.4 | Root unit owns pool determinism check: pool edit invalidates root only. | determinism test (build twice, compare deps hash) |
 
-Expected: avenun edit **1.95s → ~0.4-0.5s**, cold **3.1s → ~1.2-1.5s**
-(typecheck 0.37s + parallel units + link). That is Go territory.
+Expected: avenun edit **2.03s → ~0.4-0.5s**, cold **3.24s → ~1.2-1.5s**
+(typecheck 0.41s + parallel units + link). That is Go territory.
 
 ### A6 — IR-build micro-optimizations (time-boxed, independent)
 
@@ -236,7 +236,7 @@ Previously measured on `example/home` (entry source changed):
 | emit + link (entry emit + LLVM codegen + `cc` link) | 211ms | 78% |
 | **Total** | **~272ms** | |
 
-**Conclusão (mantida):** typecheck é 19% do loop (0.37s de 1.95s no avenun).
+**Conclusão (mantida):** typecheck é ~19% do loop (0.41s de 2.03s no avenun).
 A5 só economiza isso, com risco alto (serializar AST + symbols). Fica atrás de
 A4/A6.
 
@@ -286,10 +286,10 @@ referenced.
 
 ### E. Monomorphized generics & coroutine trampolines
 
-~~`linkonce_odr`~~ → **implemented as: entry-unit ownership.** Pool types
-(`classes_ast`) are defined only by the entry unit; dep units reference them
-extern. No duplicates → no ODR merging needed. (If A4 goes N-way per-module,
-this decision must be revisited — `linkonce_odr` becomes necessary again.)
+~~`linkonce_odr`~~ → **implemented as: root-unit ownership.** Pool types
+(`classes_ast`) are defined only by the entry/root unit; other units reference
+them extern. No duplicates → no ODR merging needed. ADR 78 keeps this for
+N-way (root module owns the pool), so `linkonce_odr` stays unnecessary.
 
 ### Linker strategy
 
@@ -300,7 +300,7 @@ link floor measured ~0.1s); revisit only if Linux benchmarks show otherwise.
 
 ## Known limitations / follow-ups
 
-- Benchmark harness: `scripts/bench-compile.sh [rounds] [project-dir ...]`
+- Benchmark harness: `scripts/bench-compile.sh [trials] [project-dir ...]`
   (throwaway cache per scenario; reports cold/edit/warm/check). Run it before
   and after every A4/A6 change. `avenun-web-ei` and `avenun-api-ei` are the
   two real projects currently used as reference.
