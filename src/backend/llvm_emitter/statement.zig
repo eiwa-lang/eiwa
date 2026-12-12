@@ -75,7 +75,7 @@ const LoopStack = struct {
     }
 };
 
-var loop_stack = LoopStack{};
+threadlocal var loop_stack = LoopStack{};
 
 fn countFuncMatches(entries: anytype, func: llvm.LLVMValueRef) usize {
     var n: usize = 0;
@@ -146,7 +146,7 @@ const TryStack = struct {
     }
 };
 
-var try_stack = TryStack{};
+threadlocal var try_stack = TryStack{};
 
 pub fn tryPush(func: llvm.LLVMValueRef) anyerror!void {
     try try_stack.push(func);

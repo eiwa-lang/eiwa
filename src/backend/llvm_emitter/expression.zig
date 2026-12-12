@@ -21,7 +21,7 @@ const llvm = c_bindings.llvm;
 /// Failed member lookup for the stub reporter (points at user code).
 /// Single-threaded use only. Name borrows from the AST.
 pub const FailedLookup = struct { name: []const u8, line: usize, column: usize };
-pub var last_failed_lookup: ?FailedLookup = null;
+pub threadlocal var last_failed_lookup: ?FailedLookup = null;
 
 fn isCoreAutoContract(name: []const u8) bool {
     var short_name = name;
@@ -330,15 +330,15 @@ fn collectCapturesLLVM(
 }
 
 /// Global contracts AST pointer set during emitModule for contract vtable lookups.
-pub var global_contracts_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
-pub var global_classes_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
-pub var global_objects_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
+pub threadlocal var global_contracts_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
+pub threadlocal var global_classes_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
+pub threadlocal var global_objects_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
 /// Closed-union table for fat-pointer lowering and `is` identity.
-pub var global_unions_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
+pub threadlocal var global_unions_ast_ptr: ?*std.StringHashMap(*ast.ASTNode) = null;
 
 /// Returns a monotonically increasing counter for unique lambda naming.
 /// Uses a file-level variable (safe: single-threaded compilation).
-var lambda_counter_val: usize = 0;
+threadlocal var lambda_counter_val: usize = 0;
 fn lambdaCounter() usize {
     const c = lambda_counter_val;
     lambda_counter_val += 1;
@@ -5909,7 +5909,7 @@ pub fn concreteCNameForVtable(rt: *const ts.EiwaType) ?[]const u8 {
 /// Per-type identity global `{Canonical}_descriptor`. Lookup-or-create; the
 /// address is the identity compared by `is`/`when`. `core_String` spellings
 /// normalize to `String` so both sides of a member share one global.
-pub var union_descriptor_names = std.StringHashMap(void).init(std.heap.page_allocator);
+pub threadlocal var union_descriptor_names = std.StringHashMap(void).init(std.heap.page_allocator);
 
 pub fn unionDescriptor(
     ctx: llvm.LLVMContextRef,
