@@ -16,6 +16,16 @@ Long-term goal: the Eiwa compiler is implemented in Eiwa. Do not jeopardize the 
 - Phase history lives in `docs/roadmap.md`; treat it as history, not a promise — verify the code.
 - Process: `AGENTS.md` §Mandatory Performance Workflow; ADRs in `docs/decisions.md` are normative.
 
+## Anchor policy across stages
+
+The file paths in this skill and in `eiwa-compile-time` / `eiwa-llvm-backend` describe the **Stage 0 (Zig) tree**. They are wrong by definition once a pass lands in Eiwa, so:
+
+- Anchor on what survives porting: **symbol names** (`emitModule`, `emitObjectFile`, `linkObjects`, `unitOwns`, `getHeapAllocFn`), **CLI surface** (`eiwac check|build|test`), **env vars** (`EIWA_*`), **ADRs**. Paths are hints, never contracts.
+- The single map is `docs/architecture.md`. A self-hosted tree updates that file, not five skills.
+- Never cite a path without checking it exists (`git ls-files <path>`, or grep the symbol). If the path is gone, follow the symbol.
+- **Stage bump** (one PR, checklist): update `docs/architecture.md`, the anchors in the `eiwa-*` skills, the ADR status in `docs/decisions.md`, and the Stage 0/1 label in this section.
+
+
 
 ## Readiness gates
 
@@ -29,7 +39,8 @@ Before substantial self-hosted implementation, establish:
 - broad parser/typechecker/codegen test suites;
 - golden tests and end-to-end fixtures;
 - a documented LLVM integration boundary;
-- a reproducible build process.
+- a reproducible build process;
+- a **stage-bump procedure**: one PR that updates `docs/architecture.md`, the `eiwa-*` skill anchors, the ADR status in `docs/decisions.md` and the Stage 0/1 label (so no doc keeps describing the old tree).
 
 ## Staged bootstrap model
 

@@ -9,6 +9,8 @@ Current highest-priority skill. Optimize how quickly Eiwa compiles, without sile
 
 ## Eiwa repo anchors (facts, not guesses)
 
+Stage 0 tree (Zig). Paths are hints: if one is gone, follow the symbol (`eiwa-self-hosting` §Anchor policy).
+
 - Phase owners: lexer `src/frontend/lexer.zig`; parser `src/frontend/parser/{core,declaration,expression,statement}.zig`; type checker `src/core/type_checker/`; emitter `src/backend/llvm_emitter/{core,expression,statement}.zig`; driver/cache `src/main.zig`.
 - Cost centers: `LLVMEmitter.emitModule` (IR build), `emitObjectFile` (verify → `optimizeModule` → `LLVMTargetMachineEmitToFile`), `linkObjects` (`cc`), `computeProgramCacheKey`.
 - Modes that already exist: `mem2reg` at `LLVMCodeGenLevelNone` for dev, `default<O3>` with `--release`; override with `EIWA_OPT_PIPELINE`, dump IR with `EIWA_DUMP_IR` / `EIWA_DUMP_IR_PRE`, `EIWA_LLVM_VERBOSE=1` for emitter diagnostics.

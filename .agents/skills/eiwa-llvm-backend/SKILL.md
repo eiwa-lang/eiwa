@@ -9,6 +9,8 @@ Eiwa targets LLVM. Generate IR that accurately expresses Eiwa semantics and give
 
 ## Eiwa repo anchors
 
+Stage 0 tree (Zig). Symbols outlive paths: if a file moved, follow the symbol (`eiwa-self-hosting` §Anchor policy).
+
 - Emitter: `src/backend/llvm_emitter/core.zig` (module/prologue/passes/stubs/ownership), `expression.zig` (calls, dispatch, coercions), `statement.zig` (locals/allocas, control flow), `types.zig` (LLVM type mapping). Foreign `lib` bindings (the stdlib ones live in `src/std/`) carry `@Header`/`@Alias`.
 - Runtime contract with AGENTS.md: never free/alloc raw — use `getHeapAllocFn`/`getHeapReallocFn` (GC-first when `prefer_gc_alloc`, zeroed).
 - Representation is normative in ADR 47 (contract values are `{data, vtable}` fat pointers, one vtable per `(type, contract)`), ADR 73 (union identity by `{Type}_descriptor`), ADR 48 (stackless coroutines — no C runtime), ADR 58 §4 (split-unit ownership and the whole-program vtable pre-declaration protocol), ADR 78 (planned per-module units).
