@@ -6,8 +6,8 @@ contract Drawable {
     fun draw()
 }
 
-contract Serializable {
-    fun serialize(): String
+contract Describable {
+    fun describe(): String
 }
 
 // A skill requires contracts but does NOT implement them.
@@ -43,12 +43,12 @@ object Logger {
 }
 
 // A type owns state, implements contracts (:) and composes skills (+).
-type Button(val label: String): Drawable, Serializable + Shadow + Clickable + Hoverable {
+type Button(val label: String): Drawable, Describable + Shadow + Clickable + Hoverable {
     implement fun draw() {
         print("drawing button: $label")
     }
 
-    implement fun serialize(): String {
+    implement fun describe(): String {
         return "Button($label)"
     }
 }
@@ -73,7 +73,7 @@ init {
     button.hover()    // from Hoverable
 
     // Contract methods
-    Logger.info(button.serialize())
+    Logger.info(button.describe())
 
     // Polymorphism through contracts
     val d: Drawable = button

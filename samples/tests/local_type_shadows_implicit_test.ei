@@ -1,0 +1,12 @@
+import { assert } from "std.core"
+
+type File(val path: String) {
+    fun label(): String {
+        return "local:" + this.path
+    }
+}
+
+test "local type File shadows the implicit std symbol" {
+    val f = File("x")
+    assert(f.label() == "local:x")
+}

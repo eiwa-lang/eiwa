@@ -1047,17 +1047,24 @@ fn core_injectImplicitImports(self: *TypeChecker, node: *ASTNode) anyerror!void 
     node.data.program.statements = new_stmts;
 }
 
-/// Reports a clear error when a local declaration's name is already bound (via
-/// an import) to a *different* symbol — the classic confusion where a user type
-/// named `Node` silently resolves to `std.collections.Node`, producing a
-/// misleading "Unresolved property" error far from the real cause. Returns
-/// error.TypeError after reporting when a collision is found.
-fn reportTypeNameCollision(self: *TypeChecker, stmt: *ASTNode, kind: []const u8, name: []const u8, prospective_c_name: []const u8) !void {
+pub fn isPublicOrAliasTarget(tc: *TypeChecker, name: []const u8) bool {
+    if (tc.local_symbols.contains(name)) return true;
+    var it = tc.alias_map.iterator();
+    while (it.next()) |e| {
+        if (!tc.local_symbols.contains(e.key_ptr.*)) continue;
+        if (std.mem.eql(u8, e.value_ptr.*, name)) return true;
+    }
+    return false;
+}
+
+pub fn isStdModule(self: *TypeChecker) bool {
+    const basename = std.fs.path.basename(self.filename);
+    return infer_decl_mod.std_modules.get(basename) != null;
+}
+
+fn dropShadowedAlias(self: *TypeChecker, name: []const u8, prospective_c_name: []const u8) void {
     if (self.alias_map.get(name)) |aliased| {
-        if (!std.mem.eql(u8, aliased, prospective_c_name)) {
-            self.reportError(stmt.line, stmt.column, "TypeError: {s} '{s}' conflicts with an imported declaration ('{s}'). Rename it to avoid ambiguity.", .{ kind, name, aliased });
-            return error.TypeError;
-        }
+        if (!std.mem.eql(u8, aliased, prospective_c_name)) _ = self.alias_map.remove(name);
     }
 }
 
@@ -1127,14 +1134,21 @@ fn core_declareTypes(self: *TypeChecker, node: *ASTNode) anyerror!void {
                         while (lib_ast_it.next()) |entry| {
                             try self.libs_ast.put(entry.key_ptr.*, entry.value_ptr.*);
                         }
+                        const destructured_import = stmt.data.import_stmt.destructured.len > 0;
                         var alias_it = m.checker.alias_map.iterator();
                         while (alias_it.next()) |entry| {
+                            if (destructured_import) continue;
+                            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
+                            if (!isStdModule(self) and !isPublicOrAliasTarget(m.checker, entry.key_ptr.*)) continue;
                             if (!self.alias_map.contains(entry.key_ptr.*)) {
                                 try self.alias_map.put(entry.key_ptr.*, entry.value_ptr.*);
                             }
                         }
                         var sym_it = m.checker.global_scope.symbols.iterator();
                         while (sym_it.next()) |entry| {
+                            if (destructured_import) continue;
+                            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
+                            if (!isStdModule(self) and !isPublicOrAliasTarget(m.checker, entry.key_ptr.*)) continue;
                             if (self.global_scope.symbols.get(entry.key_ptr.*) == null) {
                                 const sym = entry.value_ptr.*;
                                 if (sym.variable) |vs| {
@@ -1286,7 +1300,7 @@ fn core_declareTypes(self: *TypeChecker, node: *ASTNode) anyerror!void {
                         try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ prefix, c.name })
                     else
                         c.name;
-                    try reportTypeNameCollision(self, stmt, "Type", c.name, prospective);
+                    dropShadowedAlias(self, c.name, prospective);
                     if (self.module_prefix) |prefix| {
                         c.resolved_c_name = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ prefix, c.name });
                         if (!std.mem.eql(u8, c.name, "Int") and !std.mem.eql(u8, c.name, "Bool") and !std.mem.eql(u8, c.name, "Pointer")) {
@@ -1389,15 +1403,14 @@ fn core_declareTypes(self: *TypeChecker, node: *ASTNode) anyerror!void {
                         }
                     }
 
+                    dropShadowedAlias(self, o_name, actual_c_name);
                     const obj_type = try self.allocator.create(EiwaType);
                     obj_type.* = .{ .Custom = actual_c_name };
                     try self.objects_ast.put(actual_c_name, stmt);
                     try self.local_symbols.put(o_name, {});
-                    if (self.global_scope.lookupVariable(o_name) == null) {
-                        _ = self.global_scope.define(o_name, obj_type, false, false) catch {};
-                        if (!std.mem.eql(u8, o_name, actual_c_name)) {
-                            _ = self.global_scope.define(actual_c_name, obj_type, false, false) catch {};
-                        }
+                    _ = self.global_scope.define(o_name, obj_type, false, false) catch {};
+                    if (!std.mem.eql(u8, o_name, actual_c_name)) {
+                        _ = self.global_scope.define(actual_c_name, obj_type, false, false) catch {};
                     }
                 }
             } else if (stmt.data == .enum_decl) {
@@ -1411,15 +1424,14 @@ fn core_declareTypes(self: *TypeChecker, node: *ASTNode) anyerror!void {
                     }
                 }
                 const actual_c_name = ed.resolved_c_name.?;
+                dropShadowedAlias(self, ed.name, actual_c_name);
                 const enum_type = try self.allocator.create(EiwaType);
                 enum_type.* = .{ .Custom = actual_c_name };
                 try self.enums_ast.put(actual_c_name, stmt);
                 try self.local_symbols.put(ed.name, {});
-                if (self.global_scope.lookupVariable(ed.name) == null) {
-                    _ = self.global_scope.define(ed.name, enum_type, false, false) catch {};
-                    if (!std.mem.eql(u8, ed.name, actual_c_name)) {
-                        _ = self.global_scope.define(actual_c_name, enum_type, false, false) catch {};
-                    }
+                _ = self.global_scope.define(ed.name, enum_type, false, false) catch {};
+                if (!std.mem.eql(u8, ed.name, actual_c_name)) {
+                    _ = self.global_scope.define(actual_c_name, enum_type, false, false) catch {};
                 }
             } else if (stmt.data == .union_decl) {
                 var ud = &stmt.data.union_decl;
@@ -1432,15 +1444,14 @@ fn core_declareTypes(self: *TypeChecker, node: *ASTNode) anyerror!void {
                     }
                 }
                 const actual_c_name = ud.resolved_c_name.?;
+                dropShadowedAlias(self, ud.name, actual_c_name);
                 const union_type = try self.allocator.create(EiwaType);
                 union_type.* = .{ .Custom = actual_c_name };
                 try self.unions_ast.put(actual_c_name, stmt);
                 try self.local_symbols.put(ud.name, {});
-                if (self.global_scope.lookupVariable(ud.name) == null) {
-                    _ = self.global_scope.define(ud.name, union_type, false, false) catch {};
-                    if (!std.mem.eql(u8, ud.name, actual_c_name)) {
-                        _ = self.global_scope.define(actual_c_name, union_type, false, false) catch {};
-                    }
+                _ = self.global_scope.define(ud.name, union_type, false, false) catch {};
+                if (!std.mem.eql(u8, ud.name, actual_c_name)) {
+                    _ = self.global_scope.define(actual_c_name, union_type, false, false) catch {};
                 }
             }
         }
