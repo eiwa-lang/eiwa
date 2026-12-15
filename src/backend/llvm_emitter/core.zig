@@ -85,7 +85,6 @@ fn stripCorePrefixes(allocator: std.mem.Allocator, name: []const u8) ?[]const u8
 /// When true, the LLVM emitter prints diagnostic logs (per-function emit
 /// errors, PropertyNotFound debugging, stub fallbacks). Defaults to false so
 /// normal builds stay quiet; enable with `EIWA_LLVM_VERBOSE=1`.
-/// Per-thread: each emitter unit may run on its own thread (ADR 78).
 pub threadlocal var verbose: bool = false;
 
 /// True when the host `eiwac` binary itself links libgc (build option set by
@@ -105,14 +104,12 @@ pub var prefer_gc_alloc: bool = false;
 /// retention). Kill switch: EIWA_GC_ATOMIC=0 restores plain GC_malloc.
 pub var prefer_gc_atomic: bool = true;
 
-/// One-time LLVM target/pass initialization. `LLVMInitialize*` mutates
-/// process-global state, so serialize it: two emitter units may start on
-/// different threads (ADR 78). 0 = not started, 1 = in progress, 2 = done.
-var llvm_init_state = std.atomic.Value(u8).init(0);
+const LlvmInitState = enum(u8) { idle, busy, done };
+var llvm_init_state = std.atomic.Value(u8).init(@intFromEnum(LlvmInitState.idle));
 
 fn initLlvmOnce() void {
-    if (llvm_init_state.load(.acquire) == 2) return;
-    if (llvm_init_state.cmpxchgStrong(0, 1, .acquire, .monotonic) == null) {
+    if (llvm_init_state.load(.acquire) == @intFromEnum(LlvmInitState.done)) return;
+    if (llvm_init_state.cmpxchgStrong(@intFromEnum(LlvmInitState.idle), @intFromEnum(LlvmInitState.busy), .acquire, .monotonic) == null) {
         llvm.LLVMLinkInMCJIT();
         _ = llvm.LLVMInitializeAllTargets();
         _ = llvm.LLVMInitializeAllTargetInfos();
@@ -123,9 +120,9 @@ fn initLlvmOnce() void {
         _ = llvm.LLVMInitializeNativeAsmPrinter();
         _ = llvm.LLVMInitializeNativeAsmParser();
         _ = llvm.LLVMInitializeNativeDisassembler();
-        llvm_init_state.store(2, .release);
+        llvm_init_state.store(@intFromEnum(LlvmInitState.done), .release);
     } else {
-        while (llvm_init_state.load(.acquire) != 2) std.atomic.spinLoopHint();
+        while (llvm_init_state.load(.acquire) != @intFromEnum(LlvmInitState.done)) std.atomic.spinLoopHint();
     }
 }
 

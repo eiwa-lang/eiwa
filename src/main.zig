@@ -435,11 +435,6 @@ fn execCachedBinary(io: std.Io, alloc: std.mem.Allocator, bin_path: []const u8, 
     }
 }
 
-/// Deps-unit emission for the split path (ADR 58 / ADR 78 A4.0). Runs on a
-/// worker thread while the entry unit is emitted on the main thread: the two
-/// units are independent LLVM modules over a read-only AST. Uses its own arena
-/// (the process arena is not safe to share) and writes the object to a temp
-/// path; the main thread owns all `std.Io` (rename/delete).
 const DepsEmitJob = struct {
     gpa: std.mem.Allocator,
     filename: []const u8,
@@ -469,7 +464,7 @@ const DepsEmitJob = struct {
 
         const deps_emitter = try alloc.create(llvm_emitter.LLVMEmitter);
         deps_emitter.* = try llvm_emitter.LLVMEmitter.init(alloc, job.filename, job.is_release);
-        defer deps_emitter.deinit(); // LLVM handles are not arena-managed
+        defer deps_emitter.deinit();
         deps_emitter.contracts_ast = job.contracts_ast;
         deps_emitter.classes_ast = job.classes_ast;
         deps_emitter.objects_ast = job.objects_ast;
@@ -1238,9 +1233,6 @@ fn run(init: std.process.Init) !void {
                 entry_source_bytes += mod.source.len;
             }
         }
-        // Overlap deps||entry only when the entry unit is big enough to hide the
-        // deps emit; below that the win is ~0 while both LLVM modules stay alive
-        // and a thread is spawned for nothing. 128 KiB is ~1.5k lines of Eiwa.
         const overlap_deps = entry_source_bytes >= 128 * 1024;
 
         var deps_obj_path: ?[]const u8 = null;
@@ -1257,9 +1249,6 @@ fn run(init: std.process.Init) !void {
         if (deps_obj_path) |deps_obj| {
             const obj_ext = if (target_info.os_tag == .windows) "obj" else "o";
 
-            // Emit the deps unit on a worker thread while this thread emits the
-            // entry unit: independent LLVM modules, read-only AST. Emit only on
-            // cache miss. Failure to spawn falls back to inline emission.
             var deps_job: DepsEmitJob = undefined;
             var deps_needed = false;
             var deps_thread: ?std.Thread = null;
