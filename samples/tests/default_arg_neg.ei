@@ -1,0 +1,5 @@
+type DefaultArgNeg(val label: String = "ok") {
+    fun name(): String {
+        return this.label
+    }
+}

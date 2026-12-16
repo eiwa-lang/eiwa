@@ -1,0 +1,4 @@
+import { DefaultArgNeg } from "default_arg_neg"
+
+type DefaultArgResp(val status: Int, val negotiation: DefaultArgNeg = DefaultArgNeg()) {
+}

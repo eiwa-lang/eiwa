@@ -1,0 +1,8 @@
+import { assert } from "std.core"
+import { DefaultArgEngine } from "default_arg_engine"
+
+test "omitted default constructor imported by another module resolves" {
+    val result = DefaultArgEngine().execute()
+    assert(result.status == 0)
+    assert(result.negotiation.name() == "ok")
+}

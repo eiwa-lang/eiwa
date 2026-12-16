@@ -1,0 +1,7 @@
+import { DefaultArgResp } from "default_arg_resp"
+
+type DefaultArgEngine() {
+    fun execute(): DefaultArgResp {
+        return DefaultArgResp(0)
+    }
+}
