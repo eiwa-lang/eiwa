@@ -1,5 +1,0 @@
-import { File } from "std.fs"
-
-fun helperTag(): String {
-    return "helper"
-}

@@ -192,14 +192,12 @@ pub fn inferImportStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
         // itself (ADR 26) — transitively imported symbols do not leak.
         var it = tc.global_scope.symbols.iterator();
         while (it.next()) |entry| {
-            if (!core.isPublicOrAliasTarget(tc, entry.key_ptr.*)) continue;
-            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
+            if (!tc.local_symbols.contains(entry.key_ptr.*)) continue;
             try self.global_scope.symbols.put(entry.key_ptr.*, try copySymbol(self, entry.value_ptr.*));
         }
         var alias_it = tc.alias_map.iterator();
         while (alias_it.next()) |entry| {
             if (!tc.local_symbols.contains(entry.key_ptr.*)) continue;
-            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
             try self.alias_map.put(entry.key_ptr.*, entry.value_ptr.*);
         }
         var gen_fn_it = tc.generic_functions_ast.iterator();
@@ -233,10 +231,6 @@ pub fn inferImportStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
         }
     } else {
         for (i.destructured) |sym| {
-            if (self.local_symbols.contains(sym)) {
-                self.reportError(node.line, node.column, "TypeError: Imported name '{s}' conflicts with a declaration in this module. Alias the import or rename the declaration.", .{sym});
-                return error.TypeError;
-            }
             var found = false;
 
             if (tc.alias_map.get(sym)) |aliased_name| {
@@ -445,16 +439,12 @@ pub fn inferImportStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
         // sibling classes (e.g. List.mut() returns MutableList) can resolve them.
         var alias_it2 = tc.alias_map.iterator();
         while (alias_it2.next()) |entry| {
-            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
-            if (!core.isStdModule(self) and !tc.local_symbols.contains(entry.key_ptr.*)) continue;
             if (!self.alias_map.contains(entry.key_ptr.*)) {
                 try self.alias_map.put(entry.key_ptr.*, entry.value_ptr.*);
             }
         }
         var sym_it = tc.global_scope.symbols.iterator();
         while (sym_it.next()) |entry| {
-            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
-            if (!core.isStdModule(self) and !core.isPublicOrAliasTarget(tc, entry.key_ptr.*)) continue;
             if (!self.global_scope.symbols.contains(entry.key_ptr.*)) {
                 try self.global_scope.symbols.put(entry.key_ptr.*, try copySymbol(self, entry.value_ptr.*));
             }

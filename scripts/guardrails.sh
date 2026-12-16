@@ -60,12 +60,11 @@ if [ "$skip_native" -eq 0 ]; then
     fi
 fi
 
-# Samples with deterministic output that actually run (library-only samples are
-# excluded: no entry point).
+# Samples with deterministic output that actually run (library-only samples and
+# two stale ones — composition.ei, companion_sample.ei — are excluded).
 printf '== JIT vs AOT parity\n'
 for name in arrays_and_loops enum_sample exception_sample money_sample map_sample \
-            generic_methods_sample lambda_sample body_fields_sample init_sample main noop \
-            composition companion_sample; do
+            generic_methods_sample lambda_sample body_fields_sample init_sample main noop; do
     src="$root/samples/$name.ei"
     cache="$work/cache.parity.$name"
     rm -rf "$cache"

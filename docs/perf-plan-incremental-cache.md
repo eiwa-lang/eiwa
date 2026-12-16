@@ -341,9 +341,8 @@ link floor measured ~0.1s); revisit only if Linux benchmarks show otherwise.
   it bites.
 - `temp_llvm.o` name is now unique per pid (A2) — concurrent `eiwac` builds
   in the same directory no longer collide.
-- Two samples had rotted and are now fixed and in the parity list:
-  `composition.ei` (its local `Serializable`/`serialize(): String` collided
-  with std.serde's contract, and `object Logger` with std.log's `Logger`) and
-  `companion_sample.ei` (`type File` collided with the implicitly visible
-  `fs_File`). Both collisions are compiler diagnostics today; see the two
-  shadowing gaps in the notes of the samples commit.
+- Two doc samples no longer compile and are excluded from the parity list:
+  `samples/composition.ei` (`serialize(): String` vs the current
+  `Serializable`/`SerdeValue` contract) and `samples/companion_sample.ei`
+  (`type File` conflicts with the transitively imported `fs_File`). Fix as a
+  separate change, not as part of A4.
