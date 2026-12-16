@@ -28,9 +28,9 @@ if [ "$#" -gt 0 ] && [ "$1" -ge 1 ] 2>/dev/null; then trials=$1; shift; fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# Wall clock of one command; empty output means it failed.
 timed() {
-    { /usr/bin/time -p "$@" >/dev/null; } 2>&1 | awk '/^real/{print $2}'
+    { /usr/bin/time -p "$@" >/dev/null; } 2>"$work/time.err" || return 1
+    awk '/^real/{print $2}' "$work/time.err"
 }
 
 # Peak RSS in MB (macOS `time -l`); empty when the platform can't report it.
@@ -65,7 +65,7 @@ scenario() {
         t=$(EIWA_CACHE_DIR="$work/cache.$label" timed "$@")
         [ -n "$t" ] || { echo "$label: edit build failed" >&2; return 1; }
         echo "$t" >> "$work/t.$label.edit"
-        t=$(EIWA_CACHE_DIR="$work/cache.$label" timed "$@")
+        t=$(EIWA_CACHE_DIR="$work/cache.$label" timed "$@") || { echo "$label: warm build failed" >&2; return 1; }
         echo "$t" >> "$work/t.$label.warm"
         r=$((r + 1))
     done

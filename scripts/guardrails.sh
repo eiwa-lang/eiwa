@@ -16,6 +16,7 @@ export LC_ALL
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 eiwac="$root/bin/eiwac"
+eiwa="$root/bin/eiwa"
 skip_build=0
 skip_native=0
 for arg in "$@"; do
@@ -100,6 +101,16 @@ if cmp -s "$work/det.a.bin" "$work/det.b.bin"; then
     pass "binary identical"
 else
     printf '  info  binary bytes differ (linker UUID); objects are the gate\n'
+fi
+
+if [ -n "${EIWA_GUARD_PROJECT:-}" ]; then
+    printf '== guard project (check): %s\n' "$EIWA_GUARD_PROJECT"
+    if [ -x "$eiwa" ] && ( cd "$EIWA_GUARD_PROJECT" && EIWAC="$eiwac" "$eiwa" check > "$work/proj.log" 2>&1 ); then
+        tail -1 "$work/proj.log" | sed 's/^/  /'
+    else
+        fail "guard project check"
+        tail -20 "$work/proj.log" | sed 's/^/    /' 2>/dev/null || true
+    fi
 fi
 
 if [ "$failed" -ne 0 ]; then
