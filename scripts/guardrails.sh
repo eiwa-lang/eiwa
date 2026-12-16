@@ -47,7 +47,11 @@ if [ "$skip_native" -eq 0 ]; then
         tail -1 "$work/native.log" | sed 's/^/  /'
     else
         failing=$(awk '/^--- .* ---$/{if(f!=""&&!xf&&bad)print f; f=$2; xf=0; bad=0; next} /^\[XFAIL\]/{xf=1} /^\*\[FAIL\]/{bad=1} END{if(f!=""&&!xf&&bad)print f}' "$work/native.log" | sort -u)
-        if [ "$failing" = "http_test.ei" ] && ! curl -sS -m 5 -o /dev/null https://httpbin.org/get 2>/dev/null; then
+        http_sec=$(awk -v t="http_test.ei" '$0=="--- " t " ---"{show=1; next} /^--- .* ---$/{show=0} show{print}' "$work/native.log")
+        if [ "$failing" = "http_test.ei" ] && command -v curl >/dev/null 2>&1 && \
+           printf '%s\n' "$http_sec" | grep -q "Assertion failed" && \
+           ! printf '%s\n' "$http_sec" | grep -qE "error:|terminated" && \
+           ! curl -sS -m 5 -o /dev/null https://httpbin.org/get 2>/dev/null; then
             printf '  skip  http_test.ei (httpbin.org unreachable)\n'
         else
             fail "native suite"
