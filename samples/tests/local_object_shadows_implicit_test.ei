@@ -1,0 +1,11 @@
+import { assert } from "std.core"
+
+object Logger {
+    fun info(message: String): String {
+        return "local:" + message
+    }
+}
+
+test "local object Logger shadows std.log.Logger" {
+    assert(Logger.info("x") == "local:x")
+}
