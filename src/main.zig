@@ -496,6 +496,7 @@ const UnitEmitJob = struct {
     ast_root: *ast.ASTNode,
     root_mod: *ast.ASTNode,
     program_argv: []const []const u8,
+    shared_symbols: ?*llvm_emitter.SharedSymbols = null,
     tmp_path: []const u8,
     err: ?anyerror = null,
 
@@ -521,11 +522,12 @@ const UnitEmitJob = struct {
         e.registry = job.registry;
         e.target_info = job.target_info;
         e.program_argv = job.program_argv;
+        e.shared_symbols = job.shared_symbols;
         var mod_set = std.AutoHashMap(*ast.ASTNode, void).init(alloc);
         try mod_set.put(job.root_mod, {});
         e.unit_modules = &mod_set;
         e.unit_is_entry = true;
-        e.unit_is_root = job.root_mod == job.ast_root;
+        e.unit_is_root = false;
         e.unit_dep_modules = job.dep_modules;
         try e.emitModule(job.ast_root);
         try e.emitObjectFile(job.tmp_path);
@@ -616,6 +618,7 @@ fn run(init: std.process.Init) !void {
 
     const io = init.io;
     eiwa_home.io = io;
+    _ = eiwa_home.resolve(allocator);
 
     var cli_c_flags = ArrayList([]const u8).init(allocator);
     defer cli_c_flags.deinit();
@@ -1338,8 +1341,7 @@ fn run(init: std.process.Init) !void {
             const multi_unit = entry_roots.items.len > 1;
 
             const finish_deps = struct {
-                fn go(job: *DepsEmitJob, thread: ?std.Thread, needed: bool, path: []const u8, io2: std.Io) !void {
-                    if (!needed) return;
+                fn go(job: *DepsEmitJob, thread: ?std.Thread, path: []const u8, io2: std.Io) !void {
                     if (thread) |t| t.join() else job.run();
                     if (job.err) |e| return e;
                     std.Io.Dir.renameAbsolute(job.tmp_path, path, io2) catch {
@@ -1356,6 +1358,9 @@ fn run(init: std.process.Init) !void {
             }
             var entry_err: ?anyerror = null;
             if (multi_unit) {
+                var shared_symbols: llvm_emitter.SharedSymbols = undefined;
+                shared_symbols.init();
+                emitter.shared_symbols = &shared_symbols;
                 var root_set = std.AutoHashMap(*ast.ASTNode, void).init(allocator);
                 try root_set.put(ast_root, {});
                 emitter.unit_modules = &root_set;
@@ -1365,13 +1370,6 @@ fn run(init: std.process.Init) !void {
                 emitter.emitModule(ast_root) catch |e| {
                     entry_err = e;
                 };
-                if (entry_err == null) {
-                    const rtmp = try std.fmt.allocPrint(allocator, "{s}.entry.{d}.0.{s}", .{ deps_obj, getProcessId(), obj_ext });
-                    emitter.emitObjectFile(rtmp) catch |e| {
-                        entry_err = e;
-                    };
-                    if (entry_err == null) try unit_objs.append(rtmp) else std.Io.Dir.cwd().deleteFile(io, rtmp) catch {};
-                }
                 if (entry_err == null) {
                     const jobs = try allocator.alloc(*UnitEmitJob, entry_roots.items.len - 1);
                     for (entry_roots.items[1..], 0..) |root_mod, ji| {
@@ -1392,6 +1390,7 @@ fn run(init: std.process.Init) !void {
                             .ast_root = ast_root,
                             .root_mod = root_mod,
                             .program_argv = emitter.program_argv,
+                            .shared_symbols = &shared_symbols,
                             .tmp_path = try std.fmt.allocPrint(allocator, "{s}.entry.{d}.{d}.{s}", .{ deps_obj, getProcessId(), ji + 1, obj_ext }),
                         };
                         jobs[ji] = job;
@@ -1406,7 +1405,7 @@ fn run(init: std.process.Init) !void {
                             }
                         }
                     };
-                    const n_workers = @min(jobs.len, std.Thread.getCpuCount() catch 1);
+                    const n_workers = @min(jobs.len, @min(std.Thread.getCpuCount() catch 1, 4));
                     const threads = try allocator.alloc(std.Thread, n_workers - 1);
                     var spawned: usize = 0;
                     for (threads) |*t| {
@@ -1423,6 +1422,13 @@ fn run(init: std.process.Init) !void {
                         }
                         try unit_objs.append(job.tmp_path);
                     }
+                }
+                if (entry_err == null) {
+                    const rtmp = try std.fmt.allocPrint(allocator, "{s}.entry.{d}.0.{s}", .{ deps_obj, getProcessId(), obj_ext });
+                    emitter.emitObjectFile(rtmp) catch |e| {
+                        entry_err = e;
+                    };
+                    if (entry_err == null) try unit_objs.append(rtmp) else std.Io.Dir.cwd().deleteFile(io, rtmp) catch {};
                 }
             } else {
                 emitter.unit_modules = &entry_module_set;
@@ -1442,7 +1448,7 @@ fn run(init: std.process.Init) !void {
             }
 
             if (deps_needed) {
-                try finish_deps(&deps_job, deps_thread, deps_needed, deps_obj, io);
+                try finish_deps(&deps_job, deps_thread, deps_obj, io);
             }
             if (entry_err) |e| return e;
 

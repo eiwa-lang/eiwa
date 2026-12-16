@@ -15,6 +15,24 @@ const llvm = c_bindings.llvm;
 const diagnostics = @import("../../core/diagnostics.zig");
 const windows_sjlj = @import("windows_sjlj.zig");
 
+pub const SharedSymbols = struct {
+    lock: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
+    names: std.StringHashMap([]const u8),
+
+    pub fn init(self: *SharedSymbols) void {
+        self.* = .{ .names = std.StringHashMap([]const u8).init(std.heap.page_allocator) };
+    }
+
+    fn add(self: *SharedSymbols, mangled: []const u8, pretty: []const u8) void {
+        while (self.lock.swap(true, .acquire)) std.atomic.spinLoopHint();
+        defer self.lock.store(false, .release);
+        if (self.names.contains(mangled)) return;
+        const k = std.heap.page_allocator.dupe(u8, mangled) catch return;
+        const v = std.heap.page_allocator.dupe(u8, pretty) catch return;
+        self.names.put(k, v) catch return;
+    }
+};
+
 pub const StructInfo = struct {
     struct_type: llvm.LLVMTypeRef,
     field_names: [][]const u8,
@@ -308,10 +326,10 @@ pub const LLVMEmitter = struct {
     /// the set; all other modules are declared extern. null = legacy
     /// whole-program single-module emission.
     unit_modules: ?*std.AutoHashMap(*ast.ASTNode, void) = null,
-    /// The entry unit additionally owns: program entry shim, argv support,
-    /// GC ctor, runtime globals (exception stack, eiwa_argc/argv), object/enum
-    /// initializers, top-level statements and the test runner.
     unit_is_entry: bool = true,
+    /// The root unit owns: program entry shim, argv support, GC ctor, runtime
+    /// globals (exception stack, eiwa_argc/argv), object/enum initializers,
+    /// top-level statements, the test runner and the main symbol table.
     unit_is_root: bool = true,
     unit_dep_modules: ?*std.AutoHashMap(*ast.ASTNode, void) = null,
     /// Lazily-built index: underscore-delimited token -> names in `functions`
@@ -324,6 +342,7 @@ pub const LLVMEmitter = struct {
     /// Any entry fails the build at the end of Pass 2.
     stubbed_functions: std.StringHashMap(StubInfo),
     symbol_names: std.StringHashMap([]const u8),
+    shared_symbols: ?*SharedSymbols = null,
 
     pub fn init(allocator: std.mem.Allocator, module_name: []const u8, is_release: bool) !LLVMEmitter {
         initLlvmOnce();
@@ -741,7 +760,9 @@ pub const LLVMEmitter = struct {
         defer module_type_names.deinit();
         var type_first_owner = std.StringHashMap(*ast.ASTNode).init(self.allocator);
         defer type_first_owner.deinit();
-        for (modules.items) |m| {
+        var type_owner_score = std.StringHashMap(u64).init(self.allocator);
+        defer type_owner_score.deinit();
+        for (modules.items, 0..) |m, mi| {
             if (m.data != .program) continue;
             for (m.data.program.statements) |stmt| {
                 if (stmt.data != .type_decl) continue;
@@ -752,7 +773,12 @@ pub const LLVMEmitter = struct {
                 if (self.unit_dep_modules) |deps| {
                     if (deps.contains(m)) continue;
                 }
-                if (!type_first_owner.contains(nm)) try type_first_owner.put(nm, m);
+                const score = std.hash.Wyhash.hash(@as(u64, mi), nm);
+                const best = type_owner_score.get(nm);
+                if (best == null or score < best.?) {
+                    try type_owner_score.put(nm, score);
+                    try type_first_owner.put(nm, m);
+                }
             }
         }
 
@@ -5232,6 +5258,7 @@ pub const LLVMEmitter = struct {
         const owned_key = try self.allocator.dupe(u8, fname);
         errdefer self.allocator.free(owned_key);
         try self.symbol_names.put(owned_key, pretty);
+        if (self.shared_symbols) |shared| shared.add(fname, pretty);
     }
 
     fn symbolPrettyName(self: *LLVMEmitter, func_node: *ast.ASTNode, fname: []const u8) ![]const u8 {
@@ -5265,7 +5292,8 @@ pub const LLVMEmitter = struct {
     fn emitSymbolTable(self: *LLVMEmitter, mod: llvm.LLVMModuleRef, split: bool, is_entry: bool, is_root: bool) !void {
         var names = ArrayList([]const u8).init(self.allocator);
         defer names.deinit();
-        var kit = self.symbol_names.keyIterator();
+        const src_map = if (self.shared_symbols) |shared| &shared.names else &self.symbol_names;
+        var kit = src_map.keyIterator();
         while (kit.next()) |k| try names.append(k.*);
         std.mem.sort([]const u8, names.items, {}, struct {
             fn lessThan(_: void, a: []const u8, b: []const u8) bool {
@@ -5275,7 +5303,7 @@ pub const LLVMEmitter = struct {
         var buf = ArrayList(u8).init(self.allocator);
         defer buf.deinit();
         for (names.items) |mangled| {
-            const pretty = self.symbol_names.get(mangled) orelse continue;
+            const pretty = src_map.get(mangled) orelse continue;
             if (std.mem.indexOfAny(u8, mangled, " \n\r") != null) continue;
             if (std.mem.indexOfAny(u8, pretty, "\n\r") != null) continue;
             try buf.appendSlice(mangled);
