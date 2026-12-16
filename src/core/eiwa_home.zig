@@ -7,6 +7,8 @@ const build_options = @import("build_options");
 pub var io: ?std.Io = null;
 
 var resolved: ?[]const u8 = null;
+const ResolveState = enum(u8) { idle, busy, done };
+var resolve_state = std.atomic.Value(u8).init(@intFromEnum(ResolveState.idle));
 
 /// Resolves the eiwa source home directory (the directory containing
 /// `std/`, `runtime/`, `backend/`, ...). Priority:
@@ -16,8 +18,14 @@ var resolved: ?[]const u8 = null;
 ///      (`bin/eiwac` inside the repo), so the released binary is portable
 ///   3. compile-time fallback baked by `build.zig`
 pub fn resolve(allocator: std.mem.Allocator) []const u8 {
-    if (resolved) |home| return home;
-    resolved = compute(allocator) catch build_options.eiwa_home;
+    _ = allocator;
+    if (resolve_state.load(.acquire) == @intFromEnum(ResolveState.done)) return resolved.?;
+    if (resolve_state.cmpxchgStrong(@intFromEnum(ResolveState.idle), @intFromEnum(ResolveState.busy), .acquire, .monotonic) == null) {
+        resolved = compute(std.heap.page_allocator) catch build_options.eiwa_home;
+        resolve_state.store(@intFromEnum(ResolveState.done), .release);
+        return resolved.?;
+    }
+    while (resolve_state.load(.acquire) != @intFromEnum(ResolveState.done)) std.atomic.spinLoopHint();
     return resolved.?;
 }
 
