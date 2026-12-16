@@ -105,11 +105,11 @@ else
 fi
 
 if [ -n "${EIWA_GUARD_PROJECT:-}" ]; then
-    printf '== guard project (check): %s\n' "$EIWA_GUARD_PROJECT"
-    if [ -x "$eiwa" ] && ( cd "$EIWA_GUARD_PROJECT" && EIWAC="$eiwac" "$eiwa" check > "$work/proj.log" 2>&1 ); then
+    printf '== guard project (build): %s\n' "$EIWA_GUARD_PROJECT"
+    if [ -x "$eiwa" ] && ( cd "$EIWA_GUARD_PROJECT" && EIWAC="$eiwac" "$eiwa" build -o "$work/guard_proj_bin" > "$work/proj.log" 2>&1 ); then
         tail -1 "$work/proj.log" | sed 's/^/  /'
     else
-        fail "guard project check"
+        fail "guard project build"
         tail -20 "$work/proj.log" | sed 's/^/    /' 2>/dev/null || true
     fi
 fi

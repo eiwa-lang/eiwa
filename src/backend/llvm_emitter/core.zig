@@ -15,24 +15,6 @@ const llvm = c_bindings.llvm;
 const diagnostics = @import("../../core/diagnostics.zig");
 const windows_sjlj = @import("windows_sjlj.zig");
 
-pub const SharedSymbols = struct {
-    lock: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
-    names: std.StringHashMap([]const u8),
-
-    pub fn init(self: *SharedSymbols) void {
-        self.* = .{ .names = std.StringHashMap([]const u8).init(std.heap.page_allocator) };
-    }
-
-    fn add(self: *SharedSymbols, mangled: []const u8, pretty: []const u8) void {
-        while (self.lock.swap(true, .acquire)) std.atomic.spinLoopHint();
-        defer self.lock.store(false, .release);
-        if (self.names.contains(mangled)) return;
-        const k = std.heap.page_allocator.dupe(u8, mangled) catch return;
-        const v = std.heap.page_allocator.dupe(u8, pretty) catch return;
-        self.names.put(k, v) catch return;
-    }
-};
-
 pub const StructInfo = struct {
     struct_type: llvm.LLVMTypeRef,
     field_names: [][]const u8,
@@ -326,12 +308,10 @@ pub const LLVMEmitter = struct {
     /// the set; all other modules are declared extern. null = legacy
     /// whole-program single-module emission.
     unit_modules: ?*std.AutoHashMap(*ast.ASTNode, void) = null,
+    /// The entry unit additionally owns: program entry shim, argv support,
+    /// GC ctor, runtime globals (exception stack, eiwa_argc/argv), object/enum
+    /// initializers, top-level statements and the test runner.
     unit_is_entry: bool = true,
-    /// The root unit owns: program entry shim, argv support, GC ctor, runtime
-    /// globals (exception stack, eiwa_argc/argv), object/enum initializers,
-    /// top-level statements, the test runner and the main symbol table.
-    unit_is_root: bool = true,
-    unit_dep_modules: ?*std.AutoHashMap(*ast.ASTNode, void) = null,
     /// Lazily-built index: underscore-delimited token -> names in `functions`
     /// containing that token as a component. Lets the "related mangled
     /// variants" lookups (markReachable, vtable pass) scan a small candidate
@@ -342,7 +322,6 @@ pub const LLVMEmitter = struct {
     /// Any entry fails the build at the end of Pass 2.
     stubbed_functions: std.StringHashMap(StubInfo),
     symbol_names: std.StringHashMap([]const u8),
-    shared_symbols: ?*SharedSymbols = null,
 
     pub fn init(allocator: std.mem.Allocator, module_name: []const u8, is_release: bool) !LLVMEmitter {
         initLlvmOnce();
@@ -487,7 +466,6 @@ pub const LLVMEmitter = struct {
         const mod = self.module orelse return error.ModuleAlreadyDisposed;
         const split = self.unit_modules != null;
         const is_entry = self.unit_is_entry;
-        const is_root = self.unit_is_root;
 
         if (self.target_info) |ti| {
             const triple_z = try self.allocator.dupeZ(u8, ti.triple);
@@ -581,7 +559,8 @@ pub const LLVMEmitter = struct {
         // (plain main, eiwa_test_main) without touching each one.
         // The JIT path does NOT rely on this (MCJIT never runs global ctors);
         // executeJIT calls GC_init and GC_allow_register_threads from the host side.
-        if (!split or is_root) {
+        // Split mode: only the entry unit defines the ctors (it owns main).
+        if (!split or is_entry) {
             var ctor_entry_fields = [_]llvm.LLVMTypeRef{ i32_type, ptr_type, ptr_type };
             const ctor_entry_type = llvm.LLVMStructTypeInContext(self.context, &ctor_entry_fields, 3, 0);
             var ctor_entries: [2]llvm.LLVMValueRef = undefined;
@@ -756,32 +735,6 @@ pub const LLVMEmitter = struct {
             }
         }
 
-        var module_type_names = std.StringHashMap(void).init(self.allocator);
-        defer module_type_names.deinit();
-        var type_first_owner = std.StringHashMap(*ast.ASTNode).init(self.allocator);
-        defer type_first_owner.deinit();
-        var type_owner_score = std.StringHashMap(u64).init(self.allocator);
-        defer type_owner_score.deinit();
-        for (modules.items, 0..) |m, mi| {
-            if (m.data != .program) continue;
-            for (m.data.program.statements) |stmt| {
-                if (stmt.data != .type_decl) continue;
-                const t = stmt.data.type_decl;
-                const nm = t.resolved_c_name orelse t.name;
-                try module_type_names.put(nm, {});
-                if (!is_entry) continue;
-                if (self.unit_dep_modules) |deps| {
-                    if (deps.contains(m)) continue;
-                }
-                const score = std.hash.Wyhash.hash(@as(u64, mi), nm);
-                const best = type_owner_score.get(nm);
-                if (best == null or score < best.?) {
-                    try type_owner_score.put(nm, score);
-                    try type_first_owner.put(nm, m);
-                }
-            }
-        }
-
         // Pass 1a: Declare all user-defined types (structs & constructors) & enums
         // Split mode: monomorphized clones appear in several modules' statement
         // lists; LLVMAddFunction re-adds under a `.N` rename, and two units
@@ -798,11 +751,11 @@ pub const LLVMEmitter = struct {
                 if (stmt.data == .type_decl) {
                     const t = stmt.data.type_decl;
                     const t_c_name = t.resolved_c_name orelse t.name;
+                    // First declaration wins (monomorphized clones can appear
+                    // in several modules; matches split-mode semantics).
                     if (defined_types.contains(t_c_name)) continue;
-                    const owner_m = if (is_entry) (type_first_owner.get(t_c_name) orelse m) else m;
-                    const own_t = self.unitOwns(owner_m);
                     const dep_owned = split and is_entry and dep_owned_types.contains(t_c_name);
-                    const should_define = own_t and !dep_owned;
+                    const should_define = own and !dep_owned;
                     if (should_define) try defined_types.put(t_c_name, {});
                     try self.declareType(mod, stmt);
                 } else if (stmt.data == .enum_decl) {
@@ -818,9 +771,8 @@ pub const LLVMEmitter = struct {
                     const t = c_node.data.type_decl;
                     const t_c_name = t.resolved_c_name orelse t.name;
                     if (defined_types.contains(t_c_name)) continue;
-                    if (module_type_names.contains(t_c_name)) continue;
                     const dep_owned2 = split and is_entry and dep_owned_types.contains(t_c_name);
-                    const should_define2 = (!split or is_root) and !dep_owned2;
+                    const should_define2 = (!split or is_entry) and !dep_owned2;
                     if (should_define2) try defined_types.put(t_c_name, {});
                     try self.declareType(mod, c_node);
                 }
@@ -832,13 +784,12 @@ pub const LLVMEmitter = struct {
         defer defined_bodies.deinit();
         for (modules.items) |m| {
             if (m.data != .program) continue;
+            const own2 = self.unitOwns(m);
             for (m.data.program.statements) |stmt| {
                 if (stmt.data == .type_decl) {
                     const t = stmt.data.type_decl;
                     const t_c_name = t.resolved_c_name orelse t.name;
                     if (defined_bodies.contains(t_c_name)) continue;
-                    const owner_m = if (is_entry) (type_first_owner.get(t_c_name) orelse m) else m;
-                    const own2 = self.unitOwns(owner_m);
                     const dep_owned = split and is_entry and dep_owned_types.contains(t_c_name);
                     const should_define = own2 and !dep_owned;
                     if (should_define) {
@@ -856,9 +807,8 @@ pub const LLVMEmitter = struct {
                     const t = c_node.data.type_decl;
                     const t_c_name = t.resolved_c_name orelse t.name;
                     if (defined_bodies.contains(t_c_name)) continue;
-                    if (module_type_names.contains(t_c_name)) continue;
                     const dep_owned = split and is_entry and dep_owned_types.contains(t_c_name);
-                    const should_define = (!split or is_root) and !dep_owned;
+                    const should_define = (!split or is_entry) and !dep_owned;
                     if (should_define) {
                         try defined_bodies.put(t_c_name, {});
                         try self.emitCtorBody(mod, c_node);
@@ -1093,6 +1043,7 @@ pub const LLVMEmitter = struct {
 
         for (modules.items) |m| {
             if (m.data != .program) continue;
+            const own_m = self.unitOwns(m);
             for (m.data.program.statements) |stmt| {
                 if (stmt.data == .type_decl) {
                     const t = stmt.data.type_decl;
@@ -1100,8 +1051,7 @@ pub const LLVMEmitter = struct {
                     const type_c_name = t.resolved_c_name orelse t.name;
                     if (seen_vtable_types.contains(type_c_name)) continue;
                     try seen_vtable_types.put(type_c_name, {});
-                    const owner_m = if (is_entry) (type_first_owner.get(type_c_name) orelse m) else m;
-                    const own_vt = !split or (self.unitOwns(owner_m) and !(split and is_entry and dep_owned_types.contains(type_c_name)));
+                    const own_vt = !split or own_m;
                     try type_nodes_to_emit.append(.{ .node = stmt, .own = own_vt });
                 }
             }
@@ -1116,7 +1066,7 @@ pub const LLVMEmitter = struct {
                     const type_c_name = t.resolved_c_name orelse t.name;
                     if (seen_vtable_types.contains(type_c_name)) continue;
                     try seen_vtable_types.put(type_c_name, {});
-                    const own_vt = !split or is_root;
+                    const own_vt = !split or is_entry;
                     try type_nodes_to_emit.append(.{ .node = c_node, .own = own_vt });
                 }
             }
@@ -1494,7 +1444,8 @@ pub const LLVMEmitter = struct {
                 }
             }
         }
-        if ((!split or is_root)) {
+        // Monomorphized pool methods belong to the entry unit in split mode.
+        if ((!split or is_entry)) {
             if (self.classes_ast) |ca| {
                 var c_it = ca.iterator();
                 while (c_it.next()) |entry| {
@@ -1557,7 +1508,7 @@ pub const LLVMEmitter = struct {
         // Pass 4: Test runner (only when is_test_mode == true).
         // Emit each `test "name" { ... }` block as `void eiwa_test_N()` and
         // generate a synthetic main() that calls each and prints [PASS].
-        if (self.is_test_mode and (!split or is_root)) {
+        if (self.is_test_mode) {
             var test_funcs = ArrayList(llvm.LLVMValueRef).init(self.allocator);
             defer test_funcs.deinit();
             var test_names_list = ArrayList([]const u8).init(self.allocator);
@@ -1884,7 +1835,6 @@ pub const LLVMEmitter = struct {
                         if (dep_owned_types.contains(fn_name_s) or dep_owned_fns.contains(fn_name_s)) {
                             continue;
                         }
-                        if (!is_root and !owned_names.contains(fn_name_s)) continue;
                     }
                     self.emitFunctionStub(mod, fn_name_s) catch {};
                 }
@@ -1898,11 +1848,11 @@ pub const LLVMEmitter = struct {
         self.makeHelpersInternal(mod);
         // Split mode: program entry (argv support + main shim) lives only in
         // the entry unit.
-        if (!split or is_root) {
+        if (!split or is_entry) {
             try self.emitArgvSupport(mod);
             try self.emitEntryShim(mod, &modules);
         }
-        try self.emitSymbolTable(mod, split, is_entry, is_root);
+        try self.emitSymbolTable(mod, split, is_entry);
         self.keepFramePointers(mod);
     }
 
@@ -5258,7 +5208,6 @@ pub const LLVMEmitter = struct {
         const owned_key = try self.allocator.dupe(u8, fname);
         errdefer self.allocator.free(owned_key);
         try self.symbol_names.put(owned_key, pretty);
-        if (self.shared_symbols) |shared| shared.add(fname, pretty);
     }
 
     fn symbolPrettyName(self: *LLVMEmitter, func_node: *ast.ASTNode, fname: []const u8) ![]const u8 {
@@ -5289,11 +5238,10 @@ pub const LLVMEmitter = struct {
     }
 
     /// One table per linked object; the crash handler consults both.
-    fn emitSymbolTable(self: *LLVMEmitter, mod: llvm.LLVMModuleRef, split: bool, is_entry: bool, is_root: bool) !void {
+    fn emitSymbolTable(self: *LLVMEmitter, mod: llvm.LLVMModuleRef, split: bool, is_entry: bool) !void {
         var names = ArrayList([]const u8).init(self.allocator);
         defer names.deinit();
-        const src_map = if (self.shared_symbols) |shared| &shared.names else &self.symbol_names;
-        var kit = src_map.keyIterator();
+        var kit = self.symbol_names.keyIterator();
         while (kit.next()) |k| try names.append(k.*);
         std.mem.sort([]const u8, names.items, {}, struct {
             fn lessThan(_: void, a: []const u8, b: []const u8) bool {
@@ -5303,7 +5251,7 @@ pub const LLVMEmitter = struct {
         var buf = ArrayList(u8).init(self.allocator);
         defer buf.deinit();
         for (names.items) |mangled| {
-            const pretty = src_map.get(mangled) orelse continue;
+            const pretty = self.symbol_names.get(mangled) orelse continue;
             if (std.mem.indexOfAny(u8, mangled, " \n\r") != null) continue;
             if (std.mem.indexOfAny(u8, pretty, "\n\r") != null) continue;
             try buf.appendSlice(mangled);
@@ -5315,9 +5263,9 @@ pub const LLVMEmitter = struct {
         if (!split) {
             try self.emitTableGlobal(mod, "eiwa_symbol_table", buf.items);
             try self.emitTableGlobal(mod, "eiwa_symbol_table_deps", null);
-        } else if (is_entry and is_root) {
+        } else if (is_entry) {
             try self.emitTableGlobal(mod, "eiwa_symbol_table", buf.items);
-        } else if (!is_entry) {
+        } else {
             try self.emitTableGlobal(mod, "eiwa_symbol_table_deps", buf.items);
         }
     }
