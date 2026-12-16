@@ -446,7 +446,6 @@ pub fn inferImportStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
         var alias_it2 = tc.alias_map.iterator();
         while (alias_it2.next()) |entry| {
             if (self.local_symbols.contains(entry.key_ptr.*)) continue;
-            if (!core.isStdModule(self) and !tc.local_symbols.contains(entry.key_ptr.*)) continue;
             if (!self.alias_map.contains(entry.key_ptr.*)) {
                 try self.alias_map.put(entry.key_ptr.*, entry.value_ptr.*);
             }
@@ -454,7 +453,6 @@ pub fn inferImportStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
         var sym_it = tc.global_scope.symbols.iterator();
         while (sym_it.next()) |entry| {
             if (self.local_symbols.contains(entry.key_ptr.*)) continue;
-            if (!core.isStdModule(self) and !core.isPublicOrAliasTarget(tc, entry.key_ptr.*)) continue;
             if (!self.global_scope.symbols.contains(entry.key_ptr.*)) {
                 try self.global_scope.symbols.put(entry.key_ptr.*, try copySymbol(self, entry.value_ptr.*));
             }
