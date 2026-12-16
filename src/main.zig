@@ -534,6 +534,76 @@ const UnitEmitJob = struct {
     }
 };
 
+
+fn skipBracedBody(src: []const u8, start: usize) usize {
+    var i = start;
+    var depth: usize = 0;
+    while (i < src.len) {
+        const c = src[i];
+        if (c == '"') {
+            i += 1;
+            while (i < src.len) : (i += 1) {
+                if (src[i] == '\\') { i += 1; continue; }
+                if (src[i] == '"') { i += 1; break; }
+            }
+            continue;
+        }
+        if (c == '/' and i + 1 < src.len and src[i + 1] == '/') {
+            while (i < src.len and src[i] != '\n') : (i += 1) {}
+            continue;
+        }
+        if (c == '{') depth += 1;
+        if (c == '}') {
+            depth -= 1;
+            if (depth == 0) return i + 1;
+        }
+        i += 1;
+    }
+    return src.len;
+}
+
+fn declarationSurfaceDigest(src: []const u8) ![32]u8 {
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    var i: usize = 0;
+    var last: usize = 0;
+    var pending_body = false;
+    while (i < src.len) {
+        const c = src[i];
+        if (c == '"') {
+            i += 1;
+            while (i < src.len) : (i += 1) {
+                if (src[i] == '\\') { i += 1; continue; }
+                if (src[i] == '"') { i += 1; break; }
+            }
+            continue;
+        }
+        if (c == '/' and i + 1 < src.len and src[i + 1] == '/') {
+            while (i < src.len and src[i] != '\n') : (i += 1) {}
+            continue;
+        }
+        if (std.ascii.isAlphabetic(c) or c == '_') {
+            const start = i;
+            while (i < src.len and (std.ascii.isAlphanumeric(src[i]) or src[i] == '_')) : (i += 1) {}
+            const word = src[start..i];
+            if (std.mem.eql(u8, word, "fun") or std.mem.eql(u8, word, "init") or std.mem.eql(u8, word, "test")) pending_body = true;
+            continue;
+        }
+        if (c == '{' and pending_body) {
+            pending_body = false;
+            h.update(src[last..i]);
+            i = skipBracedBody(src, i);
+            last = i;
+            continue;
+        }
+        if (c == ';') pending_body = false;
+        i += 1;
+    }
+    h.update(src[last..]);
+    var out: [32]u8 = undefined;
+    h.final(&out);
+    return out;
+}
+
 fn run(init: std.process.Init) !void {
     const allocator = init.arena.allocator();
 
@@ -1351,12 +1421,77 @@ fn run(init: std.process.Init) !void {
                 }
             }.go;
 
+            var link_objs = ArrayList([]const u8).init(allocator);
             var unit_objs = ArrayList([]const u8).init(allocator);
             defer {
                 for (unit_objs.items) |o| std.Io.Dir.cwd().deleteFile(io, o) catch {};
                 unit_objs.deinit();
             }
             var entry_err: ?anyerror = null;
+            // shortcut: root unit is never cached and the surface digest is a
+            // textual body-stripped hash of every module (coarse invalidation);
+            // upgrade to a structured per-module digest + root cache later.
+            var unit_cache_paths = ArrayList(?[]const u8).init(allocator);
+            var unit_cache_dests = ArrayList(?[]const u8).init(allocator);
+            try unit_cache_paths.append(null);
+            try unit_cache_dests.append(null);
+            if (multi_unit) {
+                var surf_h = std.crypto.hash.sha2.Sha256.init(.{});
+                for (registry.ordered_modules.items) |mp| {
+                    const mm = registry.modules.get(mp).?;
+                    const sh = try declarationSurfaceDigest(mm.source);
+                    surf_h.update(mp);
+                    surf_h.update(&.{0});
+                    surf_h.update(&sh);
+                }
+                var surface_digest: [32]u8 = undefined;
+                surf_h.final(&surface_digest);
+                const exe_path2 = try std.process.executablePathAlloc(io, allocator);
+                const exe_bytes2 = try std.Io.Dir.cwd().readFileAlloc(io, exe_path2, allocator, .limited(64 * 1024 * 1024));
+                var pool_names = ArrayList([]const u8).init(allocator);
+                var pkit = global_classes_ast.keyIterator();
+                while (pkit.next()) |k| try pool_names.append(k.*);
+                std.mem.sort([]const u8, pool_names.items, {}, struct {
+                    fn lt(_: void, a: []const u8, b: []const u8) bool { return std.mem.order(u8, a, b) == .lt; }
+                }.lt);
+                const units_dir = cacheDir(allocator, "units");
+                if (units_dir) |ud| std.Io.Dir.cwd().createDirPath(io, ud) catch {};
+                for (entry_roots.items[1..]) |root_mod| {
+                    var mod_path: []const u8 = "";
+                    var mod_src: []const u8 = "";
+                    var mit = registry.modules.iterator();
+                    while (mit.next()) |me| {
+                        if (me.value_ptr.ast_root == root_mod) { mod_path = me.value_ptr.filename; mod_src = me.value_ptr.source; break; }
+                    }
+                    var kh = std.crypto.hash.sha2.Sha256.init(.{});
+                    kh.update(&.{@intFromBool(is_release), @intFromBool(is_test)});
+                    kh.update(target_info.triple);
+                    kh.update(exe_bytes2);
+                    kh.update(&surface_digest);
+                    for (pool_names.items) |pn| { kh.update(pn); kh.update(&.{0}); }
+                    for (cli_c_flags.items) |f| { kh.update(f); kh.update(&.{0}); }
+                    kh.update(mod_path);
+                    kh.update(&.{0});
+                    kh.update(mod_src);
+                    var kd: [32]u8 = undefined;
+                    kh.final(&kd);
+                    var hx: [64]u8 = undefined;
+                    for (kd, 0..) |b, bi| { hx[bi * 2] = std.fmt.hex_charset[b >> 4]; hx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf]; }
+                    if (units_dir) |ud| {
+                        const up = try std.fmt.allocPrint(allocator, "{s}/{s}.{s}", .{ ud, hx, obj_ext });
+                        if (fileExists(io, up)) {
+                            try unit_cache_paths.append(up);
+                            try unit_cache_dests.append(null);
+                        } else {
+                            try unit_cache_paths.append(null);
+                            try unit_cache_dests.append(up);
+                        }
+                    } else {
+                        try unit_cache_paths.append(null);
+                        try unit_cache_dests.append(null);
+                    }
+                }
+            }
             if (multi_unit) {
                 var shared_symbols: llvm_emitter.SharedSymbols = undefined;
                 shared_symbols.init();
@@ -1371,8 +1506,18 @@ fn run(init: std.process.Init) !void {
                     entry_err = e;
                 };
                 if (entry_err == null) {
-                    const jobs = try allocator.alloc(*UnitEmitJob, entry_roots.items.len - 1);
+                    var pending_roots = ArrayList(*ast.ASTNode).init(allocator);
+                    var pending_cache = ArrayList(?[]const u8).init(allocator);
                     for (entry_roots.items[1..], 0..) |root_mod, ji| {
+                        if (unit_cache_paths.items[ji + 1]) |cp| {
+                            try link_objs.append(cp);
+                            continue;
+                        }
+                        try pending_roots.append(root_mod);
+                        try pending_cache.append(unit_cache_dests.items[ji + 1]);
+                    }
+                    const jobs = try allocator.alloc(*UnitEmitJob, pending_roots.items.len);
+                    for (pending_roots.items, 0..) |root_mod, ji| {
                         const job = try allocator.create(UnitEmitJob);
                         job.* = .{
                             .gpa = init.gpa,
@@ -1414,13 +1559,23 @@ fn run(init: std.process.Init) !void {
                     }
                     Worker.run(jobs, &next_idx);
                     for (threads[0..spawned]) |t| t.join();
-                    for (jobs) |job| {
+                    for (jobs, 0..) |job, jbi| {
                         if (job.err != null) {
                             std.Io.Dir.cwd().deleteFile(io, job.tmp_path) catch {};
                             if (entry_err == null) entry_err = job.err;
                             continue;
                         }
-                        try unit_objs.append(job.tmp_path);
+                        if (pending_cache.items[jbi]) |dest| {
+                            std.Io.Dir.renameAbsolute(job.tmp_path, dest, io) catch {
+                                try unit_objs.append(job.tmp_path);
+                                try link_objs.append(job.tmp_path);
+                                continue;
+                            };
+                            try link_objs.append(dest);
+                        } else {
+                            try unit_objs.append(job.tmp_path);
+                            try link_objs.append(job.tmp_path);
+                        }
                     }
                 }
                 if (entry_err == null) {
@@ -1428,7 +1583,7 @@ fn run(init: std.process.Init) !void {
                     emitter.emitObjectFile(rtmp) catch |e| {
                         entry_err = e;
                     };
-                    if (entry_err == null) try unit_objs.append(rtmp) else std.Io.Dir.cwd().deleteFile(io, rtmp) catch {};
+                    if (entry_err == null) { try unit_objs.append(rtmp); try link_objs.append(rtmp); } else std.Io.Dir.cwd().deleteFile(io, rtmp) catch {};
                 }
             } else {
                 emitter.unit_modules = &entry_module_set;
@@ -1443,7 +1598,7 @@ fn run(init: std.process.Init) !void {
                     emitter.emitObjectFile(etmp) catch |e| {
                         entry_err = e;
                     };
-                    if (entry_err == null) try unit_objs.append(etmp) else std.Io.Dir.cwd().deleteFile(io, etmp) catch {};
+                    if (entry_err == null) { try unit_objs.append(etmp); try link_objs.append(etmp); } else std.Io.Dir.cwd().deleteFile(io, etmp) catch {};
                 }
             }
 
@@ -1453,9 +1608,9 @@ fn run(init: std.process.Init) !void {
             if (entry_err) |e| return e;
 
             const out_path = if (is_build) final_bin.? else aot_tmp.?;
-            var objs = try allocator.alloc([]const u8, 1 + unit_objs.items.len);
+            var objs = try allocator.alloc([]const u8, 1 + link_objs.items.len);
             objs[0] = deps_obj;
-            for (unit_objs.items, 0..) |o, i| objs[1 + i] = o;
+            for (link_objs.items, 0..) |o, i| objs[1 + i] = o;
             try emitter.linkObjects(objs, out_path, io);
             linked_split = true;
         }
