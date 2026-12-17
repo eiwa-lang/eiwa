@@ -366,6 +366,8 @@ pub const LLVMEmitter = struct {
     shared_symbols: ?*SharedSymbols = null,
     defer_symbol_table: bool = false,
     use_cache: bool = true,
+    compute_reachable: bool = false,
+    reachable_filter: ?*const std.StringHashMap(void) = null,
 
     pub fn init(allocator: std.mem.Allocator, module_name: []const u8, is_release: bool) !LLVMEmitter {
         initLlvmOnce();
@@ -1039,7 +1041,7 @@ pub const LLVMEmitter = struct {
         // the linker dead-strips the rest, so no reachability is computed.
         var func_index = try self.buildFuncIndex(&modules);
         defer func_index.deinit();
-        if (!split) {
+        if (!split or self.compute_reachable) {
             if (ast_root.data == .program) {
                 for (ast_root.data.program.statements) |stmt| {
                     if (stmt.data == .lib_decl) {
@@ -1289,7 +1291,7 @@ pub const LLVMEmitter = struct {
                                 (std.mem.startsWith(u8, fk, target_prefix) and fk.len > target_prefix.len and fk[target_prefix.len] == '_'))
                             {
                                 impl_fn = self.functions.get(fk);
-                                if (!split) try self.markReachable(fk, &reachable, &worklist);
+                                if (!split or self.compute_reachable) try self.markReachable(fk, &reachable, &worklist);
                                 break;
                             }
                         }
@@ -1301,7 +1303,7 @@ pub const LLVMEmitter = struct {
                                 (std.mem.startsWith(u8, fk, target_prefix) and fk.len > target_prefix.len and fk[target_prefix.len] == '_'))
                             {
                                 impl_fn = entry.value_ptr.*;
-                                if (!split) try self.markReachable(fk, &reachable, &worklist);
+                                if (!split or self.compute_reachable) try self.markReachable(fk, &reachable, &worklist);
                                 break;
                             }
                         }
@@ -1410,7 +1412,14 @@ pub const LLVMEmitter = struct {
         // drain the worklist again so the callees of those implementations
         // (e.g. getAnsiColor called from within the TextFormatter.format
         // skill) are also collected and don't degrade to stubs.
-        if (!split) try self.drainReachableWorklist(&func_index, &reachable, &worklist);
+        if (self.compute_reachable) try self.markContractImpls(&modules, &reachable, &worklist);
+        if (!split or self.compute_reachable) try self.drainReachableWorklist(&func_index, &reachable, &worklist);
+        if (self.compute_reachable) {
+            const map = try self.allocator.create(std.StringHashMap(void));
+            map.* = reachable;
+            self.reachable_filter = map;
+            reachable = std.StringHashMap(void).init(self.allocator);
+        }
 
         // Split-mode ownership sets for the stub pass below: a bodyless
         // declaration may only be stubbed by the unit that owns it (the
@@ -1433,7 +1442,10 @@ pub const LLVMEmitter = struct {
                             continue;
                         }
                         const owner_m = if (split) (func_owner.get(fname) orelse m) else m;
-                        if (own_body and owner_m == m) try owned_names.put(fname, {}) else {
+                        if (own_body and owner_m == m) {
+                            if (!is_root and self.isFilteredOut(fname)) continue;
+                            try owned_names.put(fname, {});
+                        } else {
                             try foreign_names.put(fname, {});
                             continue;
                         }
@@ -1474,7 +1486,10 @@ pub const LLVMEmitter = struct {
                                 try foreign_names.put(fname, {});
                                 continue;
                             }
-                            if (own_type) try owned_names.put(fname, {}) else {
+                            if (own_type) {
+                                if (!is_root and self.isFilteredOut(fname)) continue;
+                                try owned_names.put(fname, {});
+                            } else {
                                 try foreign_names.put(fname, {});
                                 continue;
                             }
@@ -1493,7 +1508,10 @@ pub const LLVMEmitter = struct {
                                 continue;
                             }
                             const owner_m = if (split) (func_owner.get(fname) orelse m) else m;
-                            if (own_body and owner_m == m) try owned_names.put(fname, {}) else {
+                            if (own_body and owner_m == m) {
+                                if (!is_root and self.isFilteredOut(fname)) continue;
+                                try owned_names.put(fname, {});
+                            } else {
                                 try foreign_names.put(fname, {});
                                 continue;
                             }
@@ -1514,7 +1532,10 @@ pub const LLVMEmitter = struct {
                                 continue;
                             }
                             const owner_m = if (split) (func_owner.get(fname) orelse m) else m;
-                            if (own_body and owner_m == m) try owned_names.put(fname, {}) else {
+                            if (own_body and owner_m == m) {
+                                if (!is_root and self.isFilteredOut(fname)) continue;
+                                try owned_names.put(fname, {});
+                            } else {
                                 try foreign_names.put(fname, {});
                                 continue;
                             }
@@ -1560,6 +1581,12 @@ pub const LLVMEmitter = struct {
                             const fname = m_node.data.fun_decl.resolved_c_name orelse try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ t_name, m_node.data.fun_decl.name });
                             defer if (m_node.data.fun_decl.resolved_c_name == null) self.allocator.free(fname);
                             if (split) {
+                                if (self.reachable_filter) |r| {
+                                    if (!r.contains(fname) and !r.contains(m_node.data.fun_decl.name)) {
+                                        try foreign_names.put(try self.allocator.dupe(u8, fname), {});
+                                        continue;
+                                    }
+                                }
                                 // dupe: fname is freed at iteration end.
                                 try owned_names.put(try self.allocator.dupe(u8, fname), {});
                             } else if (!reachable.contains(fname) and !reachable.contains(m_node.data.fun_decl.name)) continue;
@@ -2726,6 +2753,9 @@ pub const LLVMEmitter = struct {
         const owned = try self.allocator.dupe(u8, name);
         try reachable.put(owned, {});
         try worklist.append(owned);
+        // Constructor calls reference the type name, which is a prefix of
+        // every method of that type; do not keep all methods reachable.
+        if (self.compute_reachable and self.structs.contains(name)) return;
 
         // Mark related mangled variants: monomorphized methods and helpers
         // are named after their type (`{name}_*`, `*_{name}_*`, `*_{name}`),
@@ -2920,6 +2950,65 @@ pub const LLVMEmitter = struct {
             const fname = worklist.items[wi];
             if (func_index.get(fname)) |node| {
                 try self.collectCallees(node, reachable, worklist);
+            }
+        }
+    }
+
+    fn isFilteredOut(self: *LLVMEmitter, fname: []const u8) bool {
+        if (self.reachable_filter) |r| return !r.contains(fname);
+        return false;
+    }
+
+    fn markContractTypeImpls(
+        self: *LLVMEmitter,
+        stmt: *ast.ASTNode,
+        reachable: *std.StringHashMap(void),
+        worklist: *ArrayList([]const u8),
+        contract_names: *const std.StringHashMap(void),
+    ) !void {
+        if (stmt.data != .type_decl) return;
+        const t = stmt.data.type_decl;
+        const t_name = t.resolved_c_name orelse t.name;
+        for (t.methods) |mn| {
+            if (mn.data != .fun_decl) continue;
+            if (mn.data.fun_decl.generic_params.len > 0) continue;
+            if (contract_names.contains(mn.data.fun_decl.name)) {
+                const buf = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ t_name, mn.data.fun_decl.name });
+                defer self.allocator.free(buf);
+                try self.markReachable(buf, reachable, worklist);
+            }
+        }
+    }
+
+    fn markContractImpls(
+        self: *LLVMEmitter,
+        modules: *ArrayList(*ast.ASTNode),
+        reachable: *std.StringHashMap(void),
+        worklist: *ArrayList([]const u8),
+    ) !void {
+        var contract_names = std.StringHashMap(void).init(self.allocator);
+        defer contract_names.deinit();
+        if (self.contracts_ast) |ca| {
+            var it = ca.valueIterator();
+            while (it.next()) |node_ptr| {
+                const node = node_ptr.*;
+                if (node.data != .contract_decl) continue;
+                for (node.data.contract_decl.methods) |method| {
+                    if (method.data != .fun_decl) continue;
+                    try contract_names.put(method.data.fun_decl.name, {});
+                }
+            }
+        }
+        for (modules.items) |m| {
+            if (m.data != .program) continue;
+            for (m.data.program.statements) |stmt| {
+                try self.markContractTypeImpls(stmt, reachable, worklist, &contract_names);
+            }
+        }
+        if (self.classes_ast) |ca| {
+            var it = ca.valueIterator();
+            while (it.next()) |node_ptr| {
+                try self.markContractTypeImpls(node_ptr.*, reachable, worklist, &contract_names);
             }
         }
     }
@@ -5070,36 +5159,15 @@ pub const LLVMEmitter = struct {
         return out;
     }
 
-    /// Links object files into a native binary. Prefers the system C compiler
-    /// (no zig required at runtime); falls back to `zig cc` when no system
-    /// compiler is on PATH or when cross-compiling.
-    pub fn linkObjects(self: *LLVMEmitter, obj_paths: []const []const u8, output_filename: []const u8, io: std.Io) !void {
-        const is_host = if (self.target_info) |ti| ti.is_host else true;
-        const link_driver = self.pickLinkDriver(io);
-        const driver_path = self.findExecutableOnPath(io, link_driver);
-        var cc_argv = ArrayList([]const u8).init(self.allocator);
-        defer cc_argv.deinit();
-
-        const opt_flag = if (self.is_release) "-O3" else "-O0";
-        try self.appendCCBaseFlags(&cc_argv, opt_flag, link_driver, true);
-        try self.appendLibCompileFlags(&cc_argv);
-        for (obj_paths) |p| try cc_argv.append(p);
-        try cc_argv.appendSlice(&[_][]const u8{ "-o", output_filename });
-        if (is_host or prefer_gc_alloc) {
-            try cc_argv.append("-lgc");
-        }
-        if (self.target_info != null and self.target_info.?.os_tag == .windows) {
-            try cc_argv.append("-lws2_32");
-            try cc_argv.append("-ldbghelp");
-        }
-        {
-            const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
-            if (os_tag == .linux) {
-                try cc_argv.append("-rdynamic");
-                try cc_argv.append("-ldl");
-            }
-        }
-
+    fn prepareCObjects(
+        self: *LLVMEmitter,
+        io: std.Io,
+        link_driver: []const u8,
+        driver_path: ?[]const u8,
+        opt_flag: []const u8,
+        out_objs: *ArrayList([]const u8),
+        out_sources: *ArrayList([]const u8),
+    ) !void {
         var c_sources = ArrayList([]const u8).init(self.allocator);
         defer c_sources.deinit();
         {
@@ -5111,8 +5179,6 @@ pub const LLVMEmitter = struct {
             var src_it = self.c_sources.keyIterator();
             while (src_it.next()) |src| try c_sources.append(src.*);
         }
-        var c_objs = ArrayList([]const u8).init(self.allocator);
-        defer c_objs.deinit();
         const cobjs_candidate = if (self.use_cache) self.cObjCacheDir() else null;
         var cobjs_dir: ?[]const u8 = null;
         if (cobjs_candidate) |cdir| {
@@ -5120,7 +5186,10 @@ pub const LLVMEmitter = struct {
                 cobjs_dir = cdir;
             } else |_| {}
         }
-
+        if (cobjs_dir == null) {
+            for (c_sources.items) |csrc| try out_sources.append(csrc);
+            return;
+        }
         var compile_flags = ArrayList([]const u8).init(self.allocator);
         defer compile_flags.deinit();
         try self.appendCCBaseFlags(&compile_flags, opt_flag, link_driver, false);
@@ -5137,46 +5206,41 @@ pub const LLVMEmitter = struct {
         var compile_children = ArrayList(CompileChild).init(self.allocator);
         defer compile_children.deinit();
         for (c_sources.items, 0..) |csrc, ci| {
-            if (cobjs_dir) |cdir| {
-                const h = self.cSourceHash(io, csrc, compile_flags.items, link_driver, driver_path) catch {
-                    try cc_argv.append(csrc);
+            const h = self.cSourceHash(io, csrc, compile_flags.items, link_driver, driver_path) catch {
+                try out_sources.append(csrc);
+                continue;
+            };
+            var hx: [64]u8 = undefined;
+            for (h, 0..) |b, bi| {
+                hx[bi * 2] = std.fmt.hex_charset[b >> 4];
+                hx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf];
+            }
+            const obj_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}.o", .{ cobjs_dir.?, hx });
+            const manifest_path = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{obj_path});
+            const fresh = fileExistsStatic(io, obj_path) and self.depsManifestFresh(io, manifest_path);
+            if (!fresh) {
+                const tmp = try std.fmt.allocPrint(self.allocator, "{s}.tmp.{d}.{d}", .{ obj_path, @as(u32, @intCast(std.c.getpid())), ci });
+                const tmp_dep = try std.fmt.allocPrint(self.allocator, "{s}.d", .{tmp});
+                const tmp_manifest = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{tmp});
+                var cargv = ArrayList([]const u8).init(self.allocator);
+                try cargv.appendSlice(compile_flags.items);
+                try cargv.appendSlice(&[_][]const u8{ "-c", csrc, "-o", tmp, "-MMD", "-MF", tmp_dep, "-MT", "__eiwa_obj__" });
+                const child = std.process.spawn(io, .{ .argv = cargv.items }) catch {
+                    std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
+                    std.Io.Dir.cwd().deleteFile(io, tmp_dep) catch {};
+                    try out_sources.append(csrc);
                     continue;
                 };
-                var hx: [64]u8 = undefined;
-                for (h, 0..) |b, bi| {
-                    hx[bi * 2] = std.fmt.hex_charset[b >> 4];
-                    hx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf];
-                }
-                const obj_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}.o", .{ cdir, hx });
-                const manifest_path = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{obj_path});
-                const fresh = fileExistsStatic(io, obj_path) and self.depsManifestFresh(io, manifest_path);
-                if (!fresh) {
-                    const tmp = try std.fmt.allocPrint(self.allocator, "{s}.tmp.{d}.{d}", .{ obj_path, @as(u32, @intCast(std.c.getpid())), ci });
-                    const tmp_dep = try std.fmt.allocPrint(self.allocator, "{s}.d", .{tmp});
-                    const tmp_manifest = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{tmp});
-                    var cargv = ArrayList([]const u8).init(self.allocator);
-                    try cargv.appendSlice(compile_flags.items);
-                    try cargv.appendSlice(&[_][]const u8{ "-c", csrc, "-o", tmp, "-MMD", "-MF", tmp_dep, "-MT", "__eiwa_obj__" });
-                    const child = std.process.spawn(io, .{ .argv = cargv.items }) catch {
-                        std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
-                        std.Io.Dir.cwd().deleteFile(io, tmp_dep) catch {};
-                        try cc_argv.append(csrc);
-                        continue;
-                    };
-                    try compile_children.append(.{
-                        .child = child,
-                        .tmp = tmp,
-                        .dest = obj_path,
-                        .tmp_dep = tmp_dep,
-                        .tmp_manifest = tmp_manifest,
-                        .dest_manifest = manifest_path,
-                    });
-                }
-                try c_objs.append(obj_path);
-            } else {
-                try cc_argv.append(csrc);
-                continue;
+                try compile_children.append(.{
+                    .child = child,
+                    .tmp = tmp,
+                    .dest = obj_path,
+                    .tmp_dep = tmp_dep,
+                    .tmp_manifest = tmp_manifest,
+                    .dest_manifest = manifest_path,
+                });
             }
+            try out_objs.append(obj_path);
         }
 
         var compile_failed = false;
@@ -5210,6 +5274,56 @@ pub const LLVMEmitter = struct {
                 if (!fileExistsStatic(io, cc.dest_manifest)) return error.CacheStoreFailed;
             };
         }
+    }
+
+    pub fn prewarmCObjects(self: *LLVMEmitter, io: std.Io) void {
+        if (!self.use_cache) return;
+        const link_driver = self.pickLinkDriver(io);
+        const driver_path = self.findExecutableOnPath(io, link_driver);
+        const opt_flag = if (self.is_release) "-O3" else "-O0";
+        var objs = ArrayList([]const u8).init(self.allocator);
+        defer objs.deinit();
+        var sources = ArrayList([]const u8).init(self.allocator);
+        defer sources.deinit();
+        self.prepareCObjects(io, link_driver, driver_path, opt_flag, &objs, &sources) catch {};
+    }
+
+    /// Links object files into a native binary. Prefers the system C compiler
+    /// (no zig required at runtime); falls back to `zig cc` when no system
+    /// compiler is on PATH or when cross-compiling.
+    pub fn linkObjects(self: *LLVMEmitter, obj_paths: []const []const u8, output_filename: []const u8, io: std.Io) !void {
+        const is_host = if (self.target_info) |ti| ti.is_host else true;
+        const link_driver = self.pickLinkDriver(io);
+        const driver_path = self.findExecutableOnPath(io, link_driver);
+        var cc_argv = ArrayList([]const u8).init(self.allocator);
+        defer cc_argv.deinit();
+
+        const opt_flag = if (self.is_release) "-O3" else "-O0";
+        try self.appendCCBaseFlags(&cc_argv, opt_flag, link_driver, true);
+        try self.appendLibCompileFlags(&cc_argv);
+        for (obj_paths) |p| try cc_argv.append(p);
+        try cc_argv.appendSlice(&[_][]const u8{ "-o", output_filename });
+        if (is_host or prefer_gc_alloc) {
+            try cc_argv.append("-lgc");
+        }
+        if (self.target_info != null and self.target_info.?.os_tag == .windows) {
+            try cc_argv.append("-lws2_32");
+            try cc_argv.append("-ldbghelp");
+        }
+        {
+            const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
+            if (os_tag == .linux) {
+                try cc_argv.append("-rdynamic");
+                try cc_argv.append("-ldl");
+            }
+        }
+
+        var c_objs = ArrayList([]const u8).init(self.allocator);
+        defer c_objs.deinit();
+        var c_sources = ArrayList([]const u8).init(self.allocator);
+        defer c_sources.deinit();
+        try self.prepareCObjects(io, link_driver, driver_path, opt_flag, &c_objs, &c_sources);
+        for (c_sources.items) |src| try cc_argv.append(src);
         for (c_objs.items) |o| try cc_argv.append(o);
         try self.appendLinkLibraryFlags(&cc_argv);
 

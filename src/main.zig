@@ -501,6 +501,7 @@ const UnitEmitJob = struct {
     is_dep: bool = false,
     dest_path: ?[]const u8 = null,
     owned_modules: ?*std.AutoHashMap(*ast.ASTNode, void) = null,
+    reachable_filter: ?*const std.StringHashMap(void) = null,
     err: ?anyerror = null,
 
     fn run(job: *UnitEmitJob) void {
@@ -533,6 +534,7 @@ const UnitEmitJob = struct {
         e.unit_is_root = false;
         e.unit_dep_modules = job.dep_modules;
         e.defer_symbol_table = true;
+        e.reachable_filter = job.reachable_filter;
         try e.emitModule(job.ast_root);
         if (job.shared_symbols) |shared| shared.addPart(&e.symbol_names);
         try e.emitObjectFile(job.tmp_path);
@@ -612,6 +614,74 @@ fn declarationSurfaceDigest(src: []const u8) ![32]u8 {
         i += 1;
     }
     h.update(src[last..]);
+    var out: [32]u8 = undefined;
+    h.final(&out);
+    return out;
+}
+
+fn unitReachableDigest(
+    allocator: std.mem.Allocator,
+    reachable: *const std.StringHashMap(void),
+    modules: []const *ast.ASTNode,
+) ![32]u8 {
+    var names = std.StringHashMap(void).init(allocator);
+    defer names.deinit();
+    for (modules) |m| {
+        if (m.data != .program) continue;
+        for (m.data.program.statements) |stmt| {
+            switch (stmt.data) {
+                .fun_decl => |f| {
+                    if (f.generic_params.len > 0) continue;
+                    const fnm = f.resolved_c_name orelse f.name;
+                    if (reachable.contains(fnm)) try names.put(fnm, {});
+                },
+                .type_decl => |t| {
+                    const is_template = t.generic_params.len > 0 and (t.methods.len == 0 or t.methods[0].data.fun_decl.resolved_c_name == null);
+                    if (is_template) continue;
+                    const t_name = t.resolved_c_name orelse t.name;
+                    for (t.methods) |mn| {
+                        if (mn.data != .fun_decl) continue;
+                        if (mn.data.fun_decl.generic_params.len > 0) continue;
+                        const fname = mn.data.fun_decl.resolved_c_name orelse try std.fmt.allocPrint(allocator, "{s}_{s}", .{ t_name, mn.data.fun_decl.name });
+                        if (reachable.contains(fname)) try names.put(fname, {});
+                    }
+                },
+                .union_decl => |u| {
+                    const u_name = u.resolved_c_name orelse u.name;
+                    for (u.methods) |mn| {
+                        if (mn.data != .fun_decl) continue;
+                        if (mn.data.fun_decl.generic_params.len > 0) continue;
+                        const fname = mn.data.fun_decl.resolved_c_name orelse try std.fmt.allocPrint(allocator, "{s}_{s}", .{ u_name, mn.data.fun_decl.name });
+                        if (reachable.contains(fname)) try names.put(fname, {});
+                    }
+                },
+                .object_decl => |o| {
+                    for (o.members) |mn| {
+                        if (mn.data != .fun_decl) continue;
+                        if (mn.data.fun_decl.generic_params.len > 0) continue;
+                        const fname = mn.data.fun_decl.resolved_c_name orelse mn.data.fun_decl.name;
+                        if (reachable.contains(fname)) try names.put(fname, {});
+                    }
+                },
+                else => {},
+            }
+        }
+    }
+    var list = ArrayList([]const u8).init(allocator);
+    defer list.deinit();
+    var it = names.keyIterator();
+    while (it.next()) |k| try list.append(k.*);
+    std.mem.sort([]const u8, list.items, {}, struct {
+        fn lt(_: void, a: []const u8, b: []const u8) bool {
+            return std.mem.order(u8, a, b) == .lt;
+        }
+    }.lt);
+    var h = std.crypto.hash.sha2.Sha256.init(.{});
+    h.update("eiwa-unit-reach-v1\x00");
+    for (list.items) |n| {
+        h.update(n);
+        h.update(&.{0});
+    }
     var out: [32]u8 = undefined;
     h.final(&out);
     return out;
@@ -1420,6 +1490,8 @@ fn run(init: std.process.Init) !void {
 
         const obj_ext = if (target_info.os_tag == .windows) "obj" else "o";
         var deps_obj_path: ?[]const u8 = null;
+        var deps_objects_dir: ?[]const u8 = null;
+        var deps_base_hex: ?[64]u8 = null;
         var dep_unit_paths = ArrayList([]const u8).init(allocator);
         var dep_units_missing = ArrayList(usize).init(allocator);
         var split_dep_units = false;
@@ -1427,6 +1499,8 @@ fn run(init: std.process.Init) !void {
             if (computeProgramCacheKey(arena.allocator(), io, &registry, is_release, target_info, cli_c_flags.items, module_paths.items, true, &global_classes_ast)) |hex| {
                 if (cacheDir(arena.allocator(), "objects")) |dir| {
                     std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+                    deps_objects_dir = dir;
+                    deps_base_hex = hex;
                     deps_obj_path = std.fmt.allocPrint(arena.allocator(), "{s}/{s}.{s}", .{ dir, hex, obj_ext }) catch null;
                     if (multi_unit and dep_groups.items.len > 1) {
                         split_dep_units = true;
@@ -1497,67 +1571,11 @@ fn run(init: std.process.Init) !void {
             try unit_cache_paths.append(null);
             try unit_cache_dests.append(null);
             if (multi_unit) {
-                var surf_h = std.crypto.hash.sha2.Sha256.init(.{});
-                for (registry.ordered_modules.items) |mp| {
-                    const mm = registry.modules.get(mp).?;
-                    const sh = try declarationSurfaceDigest(mm.source);
-                    surf_h.update(mp);
-                    surf_h.update(&.{0});
-                    surf_h.update(&sh);
-                }
-                var surface_digest: [32]u8 = undefined;
-                surf_h.final(&surface_digest);
-                const exe_path2 = try std.process.executablePathAlloc(io, allocator);
-                const exe_bytes2 = try std.Io.Dir.cwd().readFileAlloc(io, exe_path2, allocator, .limited(64 * 1024 * 1024));
-                var pool_names = ArrayList([]const u8).init(allocator);
-                var pkit = global_classes_ast.keyIterator();
-                while (pkit.next()) |k| try pool_names.append(k.*);
-                std.mem.sort([]const u8, pool_names.items, {}, struct {
-                    fn lt(_: void, a: []const u8, b: []const u8) bool { return std.mem.order(u8, a, b) == .lt; }
-                }.lt);
-                const units_dir = cacheDir(allocator, "units");
-                if (units_dir) |ud| std.Io.Dir.cwd().createDirPath(io, ud) catch {};
-                for (entry_roots.items[1..]) |root_mod| {
-                    var mod_path: []const u8 = "";
-                    var mod_src: []const u8 = "";
-                    var mit = registry.modules.iterator();
-                    while (mit.next()) |me| {
-                        if (me.value_ptr.ast_root == root_mod) { mod_path = me.value_ptr.filename; mod_src = me.value_ptr.source; break; }
-                    }
-                    var kh = std.crypto.hash.sha2.Sha256.init(.{});
-                    kh.update(&.{@intFromBool(is_release), @intFromBool(is_test)});
-                    kh.update(target_info.triple);
-                    kh.update(exe_bytes2);
-                    kh.update(&surface_digest);
-                    for (pool_names.items) |pn| { kh.update(pn); kh.update(&.{0}); }
-                    for (cli_c_flags.items) |f| { kh.update(f); kh.update(&.{0}); }
-                    kh.update(mod_path);
-                    kh.update(&.{0});
-                    kh.update(mod_src);
-                    var kd: [32]u8 = undefined;
-                    kh.final(&kd);
-                    var hx: [64]u8 = undefined;
-                    for (kd, 0..) |b, bi| { hx[bi * 2] = std.fmt.hex_charset[b >> 4]; hx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf]; }
-                    if (units_dir) |ud| {
-                        const up = try std.fmt.allocPrint(allocator, "{s}/{s}.{s}", .{ ud, hx, obj_ext });
-                        if (fileExists(io, up)) {
-                            try unit_cache_paths.append(up);
-                            try unit_cache_dests.append(null);
-                        } else {
-                            try unit_cache_paths.append(null);
-                            try unit_cache_dests.append(up);
-                        }
-                    } else {
-                        try unit_cache_paths.append(null);
-                        try unit_cache_dests.append(null);
-                    }
-                }
-            }
-            if (multi_unit) {
                 var shared_symbols: llvm_emitter.SharedSymbols = undefined;
                 shared_symbols.init();
                 emitter.shared_symbols = &shared_symbols;
                 emitter.defer_symbol_table = true;
+                emitter.compute_reachable = true;
                 var root_set = std.AutoHashMap(*ast.ASTNode, void).init(allocator);
                 try root_set.put(ast_root, {});
                 emitter.unit_modules = &root_set;
@@ -1569,6 +1587,97 @@ fn run(init: std.process.Init) !void {
                 };
                 if (entry_err == null) shared_symbols.addPart(&emitter.symbol_names);
                 if (entry_err == null) {
+                    const reach_map: *const std.StringHashMap(void) = emitter.reachable_filter.?;
+                    if (split_dep_units) {
+                        if (deps_objects_dir) |dir| {
+                            if (deps_base_hex) |base_hex| {
+                                dep_unit_paths.clearRetainingCapacity();
+                                dep_units_missing.clearRetainingCapacity();
+                                deps_needed = false;
+                                var group_mods = ArrayList(*ast.ASTNode).init(allocator);
+                                defer group_mods.deinit();
+                                for (0..dep_groups.items.len) |di| {
+                                    group_mods.clearRetainingCapacity();
+                                    var gkit = dep_groups.items[di].keyIterator();
+                                    while (gkit.next()) |k| try group_mods.append(k.*);
+                                    const udig = try unitReachableDigest(allocator, reach_map, group_mods.items);
+                                    var dhh = std.crypto.hash.sha2.Sha256.init(.{});
+                                    dhh.update(&base_hex);
+                                    dhh.update(&udig);
+                                    var d2: [32]u8 = undefined;
+                                    dhh.final(&d2);
+                                    var dhx: [64]u8 = undefined;
+                                    for (d2, 0..) |b, bi| { dhx[bi * 2] = std.fmt.hex_charset[b >> 4]; dhx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf]; }
+                                    const dp = try std.fmt.allocPrint(allocator, "{s}/{s}.d{d}.{s}", .{ dir, dhx, di, obj_ext });
+                                    try dep_unit_paths.append(dp);
+                                    if (!fileExists(io, dp)) {
+                                        deps_needed = true;
+                                        try dep_units_missing.append(di);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    {
+                        var surf_h = std.crypto.hash.sha2.Sha256.init(.{});
+                        for (registry.ordered_modules.items) |mp| {
+                            const mm = registry.modules.get(mp).?;
+                            const sh = try declarationSurfaceDigest(mm.source);
+                            surf_h.update(mp);
+                            surf_h.update(&.{0});
+                            surf_h.update(&sh);
+                        }
+                        var surface_digest: [32]u8 = undefined;
+                        surf_h.final(&surface_digest);
+                        const exe_path2 = try std.process.executablePathAlloc(io, allocator);
+                        const exe_bytes2 = try std.Io.Dir.cwd().readFileAlloc(io, exe_path2, allocator, .limited(64 * 1024 * 1024));
+                        var pool_names = ArrayList([]const u8).init(allocator);
+                        var pkit = global_classes_ast.keyIterator();
+                        while (pkit.next()) |k| try pool_names.append(k.*);
+                        std.mem.sort([]const u8, pool_names.items, {}, struct {
+                            fn lt(_: void, a: []const u8, b: []const u8) bool { return std.mem.order(u8, a, b) == .lt; }
+                        }.lt);
+                        const units_dir = cacheDir(allocator, "units");
+                        if (units_dir) |ud| std.Io.Dir.cwd().createDirPath(io, ud) catch {};
+                        for (entry_roots.items[1..]) |root_mod| {
+                            var mod_path: []const u8 = "";
+                            var mod_src: []const u8 = "";
+                            var mit = registry.modules.iterator();
+                            while (mit.next()) |me| {
+                                if (me.value_ptr.ast_root == root_mod) { mod_path = me.value_ptr.filename; mod_src = me.value_ptr.source; break; }
+                            }
+                            var kh = std.crypto.hash.sha2.Sha256.init(.{});
+                            kh.update(&.{@intFromBool(is_release), @intFromBool(is_test)});
+                            kh.update(target_info.triple);
+                            kh.update(exe_bytes2);
+                            kh.update(&surface_digest);
+                            const unit_mods = [_]*ast.ASTNode{root_mod};
+                            const udig = try unitReachableDigest(allocator, reach_map, &unit_mods);
+                            kh.update(&udig);
+                            for (pool_names.items) |pn| { kh.update(pn); kh.update(&.{0}); }
+                            for (cli_c_flags.items) |f| { kh.update(f); kh.update(&.{0}); }
+                            kh.update(mod_path);
+                            kh.update(&.{0});
+                            kh.update(mod_src);
+                            var kd: [32]u8 = undefined;
+                            kh.final(&kd);
+                            var hx: [64]u8 = undefined;
+                            for (kd, 0..) |b, bi| { hx[bi * 2] = std.fmt.hex_charset[b >> 4]; hx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf]; }
+                            if (units_dir) |ud| {
+                                const up = try std.fmt.allocPrint(allocator, "{s}/{s}.{s}", .{ ud, hx, obj_ext });
+                                if (fileExists(io, up)) {
+                                    try unit_cache_paths.append(up);
+                                    try unit_cache_dests.append(null);
+                                } else {
+                                    try unit_cache_paths.append(null);
+                                    try unit_cache_dests.append(up);
+                                }
+                            } else {
+                                try unit_cache_paths.append(null);
+                                try unit_cache_dests.append(null);
+                            }
+                        }
+                    }
                     var pending_roots = ArrayList(*ast.ASTNode).init(allocator);
                     var pending_dep = ArrayList(bool).init(allocator);
                     var pending_cache = ArrayList(?[]const u8).init(allocator);
@@ -1622,8 +1731,18 @@ fn run(init: std.process.Init) !void {
                             .is_dep = pending_dep.items[ji],
                             .dest_path = pending_cache.items[ji],
                             .owned_modules = pending_groups.items[ji],
+                            .reachable_filter = reach_map,
                         };
                         jobs[ji] = job;
+                    }
+                    var prewarm_thread: ?std.Thread = null;
+                    if (jobs.len > 1) {
+                        const Prewarm = struct {
+                            fn run(e: *llvm_emitter.LLVMEmitter, io2: std.Io) void {
+                                e.prewarmCObjects(io2);
+                            }
+                        };
+                        prewarm_thread = std.Thread.spawn(.{}, Prewarm.run, .{ emitter, io }) catch null;
                     }
                     if (jobs.len > 0) {
                         var next_idx = std.atomic.Value(usize).init(0);
@@ -1646,6 +1765,7 @@ fn run(init: std.process.Init) !void {
                         Worker.run(jobs, &next_idx);
                         for (threads[0..spawned]) |t| t.join();
                     }
+                    if (prewarm_thread) |t| t.join();
                     for (jobs, 0..) |job, jbi| {
                         if (job.err != null) {
                             std.Io.Dir.cwd().deleteFile(io, job.tmp_path) catch {};
