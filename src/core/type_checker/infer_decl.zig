@@ -190,9 +190,12 @@ pub fn inferImportStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
     if (i.destructured.len == 0) {
         // Non-destructured imports only re-export symbols declared in the module
         // itself (ADR 26) — transitively imported symbols do not leak.
+        var public_targets = std.StringHashMap(void).init(self.allocator);
+        defer public_targets.deinit();
+        try core.collectPublicAliasTargets(tc, &public_targets);
         var it = tc.global_scope.symbols.iterator();
         while (it.next()) |entry| {
-            if (!core.isPublicOrAliasTarget(tc, entry.key_ptr.*)) continue;
+            if (!public_targets.contains(entry.key_ptr.*)) continue;
             if (self.local_symbols.contains(entry.key_ptr.*)) continue;
             try self.global_scope.symbols.put(entry.key_ptr.*, try copySymbol(self, entry.value_ptr.*));
         }

@@ -1047,14 +1047,14 @@ fn core_injectImplicitImports(self: *TypeChecker, node: *ASTNode) anyerror!void 
     node.data.program.statements = new_stmts;
 }
 
-pub fn isPublicOrAliasTarget(tc: *TypeChecker, name: []const u8) bool {
-    if (tc.local_symbols.contains(name)) return true;
+pub fn collectPublicAliasTargets(tc: *TypeChecker, out: *std.StringHashMap(void)) !void {
+    var lit = tc.local_symbols.keyIterator();
+    while (lit.next()) |k| try out.put(k.*, {});
     var it = tc.alias_map.iterator();
     while (it.next()) |e| {
         if (!tc.local_symbols.contains(e.key_ptr.*)) continue;
-        if (std.mem.eql(u8, e.value_ptr.*, name)) return true;
+        try out.put(e.value_ptr.*, {});
     }
-    return false;
 }
 
 pub fn isStdModule(self: *TypeChecker) bool {
@@ -1135,28 +1135,32 @@ fn core_declareTypes(self: *TypeChecker, node: *ASTNode) anyerror!void {
                             try self.libs_ast.put(entry.key_ptr.*, entry.value_ptr.*);
                         }
                         const destructured_import = stmt.data.import_stmt.destructured.len > 0;
-                        var alias_it = m.checker.alias_map.iterator();
-                        while (alias_it.next()) |entry| {
-                            if (destructured_import) continue;
-                            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
-                            if (!isStdModule(self) and !isPublicOrAliasTarget(m.checker, entry.key_ptr.*)) continue;
-                            if (!self.alias_map.contains(entry.key_ptr.*)) {
-                                try self.alias_map.put(entry.key_ptr.*, entry.value_ptr.*);
-                            }
-                        }
-                        var sym_it = m.checker.global_scope.symbols.iterator();
-                        while (sym_it.next()) |entry| {
-                            if (destructured_import) continue;
-                            if (self.local_symbols.contains(entry.key_ptr.*)) continue;
-                            if (!isStdModule(self) and !isPublicOrAliasTarget(m.checker, entry.key_ptr.*)) continue;
-                            if (self.global_scope.symbols.get(entry.key_ptr.*) == null) {
-                                const sym = entry.value_ptr.*;
-                                if (sym.variable) |vs| {
-                                    _ = self.global_scope.define(entry.key_ptr.*, vs.eiwa_type, vs.is_mut, false) catch {};
+                        if (!destructured_import) {
+                            var public_targets = std.StringHashMap(void).init(self.allocator);
+                            defer public_targets.deinit();
+                            const std_importer = isStdModule(self);
+                            if (!std_importer) try collectPublicAliasTargets(m.checker, &public_targets);
+                            var alias_it = m.checker.alias_map.iterator();
+                            while (alias_it.next()) |entry| {
+                                if (self.local_symbols.contains(entry.key_ptr.*)) continue;
+                                if (!std_importer and !public_targets.contains(entry.key_ptr.*)) continue;
+                                if (!self.alias_map.contains(entry.key_ptr.*)) {
+                                    try self.alias_map.put(entry.key_ptr.*, entry.value_ptr.*);
                                 }
-                                if (sym.overloads) |ov_list| {
-                                    for (ov_list.items) |ov_type| {
-                                        _ = self.global_scope.define(entry.key_ptr.*, ov_type, false, true) catch {};
+                            }
+                            var sym_it = m.checker.global_scope.symbols.iterator();
+                            while (sym_it.next()) |entry| {
+                                if (self.local_symbols.contains(entry.key_ptr.*)) continue;
+                                if (!std_importer and !public_targets.contains(entry.key_ptr.*)) continue;
+                                if (self.global_scope.symbols.get(entry.key_ptr.*) == null) {
+                                    const sym = entry.value_ptr.*;
+                                    if (sym.variable) |vs| {
+                                        _ = self.global_scope.define(entry.key_ptr.*, vs.eiwa_type, vs.is_mut, false) catch {};
+                                    }
+                                    if (sym.overloads) |ov_list| {
+                                        for (ov_list.items) |ov_type| {
+                                            _ = self.global_scope.define(entry.key_ptr.*, ov_type, false, true) catch {};
+                                        }
                                     }
                                 }
                             }
