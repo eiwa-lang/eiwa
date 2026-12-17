@@ -2785,6 +2785,23 @@ pub const LLVMEmitter = struct {
         try worklist.append(func_owned);
     }
 
+    fn markReachableJoined(
+        self: *LLVMEmitter,
+        a: []const u8,
+        b: []const u8,
+        reachable: *std.StringHashMap(void),
+        worklist: *ArrayList([]const u8),
+    ) !void {
+        var buf: [256]u8 = undefined;
+        if (std.fmt.bufPrint(&buf, "{s}_{s}", .{ a, b })) |name| {
+            try self.markReachable(name, reachable, worklist);
+        } else |_| {
+            const name = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ a, b });
+            defer self.allocator.free(name);
+            try self.markReachable(name, reachable, worklist);
+        }
+    }
+
     /// True when `k` equals `name` or contains it as an underscore-delimited
     /// component run (`name_*`, `*_name_*`, `*_name`). Allocation-free
     /// equivalent of the old prefix/suffix string checks.
@@ -2973,9 +2990,7 @@ pub const LLVMEmitter = struct {
             if (mn.data != .fun_decl) continue;
             if (mn.data.fun_decl.generic_params.len > 0) continue;
             if (contract_names.contains(mn.data.fun_decl.name)) {
-                const buf = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ t_name, mn.data.fun_decl.name });
-                defer self.allocator.free(buf);
-                try self.markReachable(buf, reachable, worklist);
+                try self.markReachableJoined(t_name, mn.data.fun_decl.name, reachable, worklist);
             }
         }
     }
@@ -3073,17 +3088,13 @@ pub const LLVMEmitter = struct {
                     if (b.left.resolved_type) |lt| {
                         const l_base = ts.extractBaseType(lt);
                         if (l_base.* == .Custom) {
-                            const buf = try std.fmt.allocPrint(self.allocator, "{s}_toString", .{l_base.Custom});
-                            try self.markReachable(buf, reachable, worklist);
-                            self.allocator.free(buf);
+                            try self.markReachableJoined(l_base.Custom, "toString", reachable, worklist);
                         }
                     }
                     if (b.right.resolved_type) |rt| {
                         const r_base = ts.extractBaseType(rt);
                         if (r_base.* == .Custom) {
-                            const buf = try std.fmt.allocPrint(self.allocator, "{s}_toString", .{r_base.Custom});
-                            try self.markReachable(buf, reachable, worklist);
-                            self.allocator.free(buf);
+                            try self.markReachableJoined(r_base.Custom, "toString", reachable, worklist);
                         }
                     }
                 }
@@ -3094,9 +3105,7 @@ pub const LLVMEmitter = struct {
                     if (p.resolved_type) |pt| {
                         const p_base = ts.extractBaseType(pt);
                         if (p_base.* == .Custom) {
-                            const buf = try std.fmt.allocPrint(self.allocator, "{s}_toString", .{p_base.Custom});
-                            try self.markReachable(buf, reachable, worklist);
-                            self.allocator.free(buf);
+                            try self.markReachableJoined(p_base.Custom, "toString", reachable, worklist);
                         }
                     }
                 }
@@ -3178,9 +3187,7 @@ pub const LLVMEmitter = struct {
                         else => {},
                     }
                     if (type_name.len > 0) {
-                        const buf = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ type_name, g.name });
-                        try self.markReachable(buf, reachable, worklist);
-                        self.allocator.free(buf);
+                        try self.markReachableJoined(type_name, g.name, reachable, worklist);
                     }
                 }
                 try self.collectCallees(g.object, reachable, worklist);
@@ -3231,8 +3238,7 @@ pub const LLVMEmitter = struct {
                                 rec_name;
 
                             if (base_rec_name.len > 0) {
-                                const method_c_name = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ base_rec_name, g.name });
-                                try self.markReachable(method_c_name, reachable, worklist);
+                                try self.markReachableJoined(base_rec_name, g.name, reachable, worklist);
                             }
                         }
                         // NOTE: do NOT walk g.object here. Line below walks
