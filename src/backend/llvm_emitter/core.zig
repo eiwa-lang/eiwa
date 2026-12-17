@@ -18,18 +18,39 @@ const windows_sjlj = @import("windows_sjlj.zig");
 pub const SharedSymbols = struct {
     lock: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
     names: std.StringHashMap([]const u8),
+    parts: ArrayList(*std.StringHashMap([]const u8)),
 
     pub fn init(self: *SharedSymbols) void {
-        self.* = .{ .names = std.StringHashMap([]const u8).init(std.heap.page_allocator) };
+        self.* = .{
+            .names = std.StringHashMap([]const u8).init(std.heap.page_allocator),
+            .parts = ArrayList(*std.StringHashMap([]const u8)).init(std.heap.page_allocator),
+        };
     }
 
-    fn add(self: *SharedSymbols, mangled: []const u8, pretty: []const u8) void {
+    /// Copies a finished unit's symbol map outside the lock, then queues it.
+    pub fn addPart(self: *SharedSymbols, src: *const std.StringHashMap([]const u8)) void {
+        const part = std.heap.page_allocator.create(std.StringHashMap([]const u8)) catch return;
+        part.* = std.StringHashMap([]const u8).init(std.heap.page_allocator);
+        var it = src.iterator();
+        while (it.next()) |e| {
+            const k = std.heap.page_allocator.dupe(u8, e.key_ptr.*) catch continue;
+            const v = std.heap.page_allocator.dupe(u8, e.value_ptr.*) catch continue;
+            part.put(k, v) catch continue;
+        }
         while (self.lock.swap(true, .acquire)) std.atomic.spinLoopHint();
         defer self.lock.store(false, .release);
-        if (self.names.contains(mangled)) return;
-        const k = std.heap.page_allocator.dupe(u8, mangled) catch return;
-        const v = std.heap.page_allocator.dupe(u8, pretty) catch return;
-        self.names.put(k, v) catch return;
+        self.parts.append(part) catch {};
+    }
+
+    /// Called once by the root after all workers joined (single-threaded).
+    pub fn finish(self: *SharedSymbols) void {
+        for (self.parts.items) |part| {
+            var it = part.iterator();
+            while (it.next()) |e| {
+                if (self.names.contains(e.key_ptr.*)) continue;
+                self.names.put(e.key_ptr.*, e.value_ptr.*) catch continue;
+            }
+        }
     }
 };
 
@@ -343,6 +364,8 @@ pub const LLVMEmitter = struct {
     stubbed_functions: std.StringHashMap(StubInfo),
     symbol_names: std.StringHashMap([]const u8),
     shared_symbols: ?*SharedSymbols = null,
+    defer_symbol_table: bool = false,
+    use_cache: bool = true,
 
     pub fn init(allocator: std.mem.Allocator, module_name: []const u8, is_release: bool) !LLVMEmitter {
         initLlvmOnce();
@@ -762,25 +785,26 @@ pub const LLVMEmitter = struct {
         defer type_owner.deinit();
         var func_owner = std.StringHashMap(*ast.ASTNode).init(self.allocator);
         defer func_owner.deinit();
-        if (is_entry) {
+        if (split) {
             for (modules.items) |m| {
                 if (m.data != .program) continue;
-                const is_dep_mod = if (self.unit_dep_modules) |deps| deps.contains(m) else !self.unitOwns(m);
+                const in_dep = if (self.unit_dep_modules) |deps| deps.contains(m) else (if (is_entry) !self.unitOwns(m) else self.unitOwns(m));
+                const candidate = if (is_entry) !in_dep else in_dep;
                 for (m.data.program.statements) |stmt| {
                     if (stmt.data == .type_decl) {
                         const t = stmt.data.type_decl;
                         const nm = t.resolved_c_name orelse t.name;
                         try module_type_names.put(nm, {});
                         try module_type_names.put(t.name, {});
-                        if (is_dep_mod) continue;
+                        if (!candidate) continue;
                         const gop = try type_owner.getOrPut(nm);
                         if (!gop.found_existing) gop.value_ptr.* = m;
-                    } else if (!is_dep_mod and stmt.data == .fun_decl) {
+                    } else if (candidate and stmt.data == .fun_decl) {
                         if (stmt.data.fun_decl.generic_params.len > 0) continue;
                         const fnm = stmt.data.fun_decl.resolved_c_name orelse stmt.data.fun_decl.name;
                         const gop = try func_owner.getOrPut(fnm);
                         if (!gop.found_existing) gop.value_ptr.* = m;
-                    } else if (!is_dep_mod and stmt.data == .union_decl) {
+                    } else if (candidate and stmt.data == .union_decl) {
                         const u_name = stmt.data.union_decl.resolved_c_name orelse stmt.data.union_decl.name;
                         for (stmt.data.union_decl.methods) |mn| {
                             if (mn.data != .fun_decl) continue;
@@ -789,7 +813,7 @@ pub const LLVMEmitter = struct {
                             const gop = try func_owner.getOrPut(fnm);
                             if (!gop.found_existing) gop.value_ptr.* = m;
                         }
-                    } else if (!is_dep_mod and stmt.data == .object_decl) {
+                    } else if (candidate and stmt.data == .object_decl) {
                         if (!self.matchesTarget(stmt.data.object_decl.platform_targets)) continue;
                         for (stmt.data.object_decl.members) |mn| {
                             if (mn.data != .fun_decl) continue;
@@ -820,7 +844,7 @@ pub const LLVMEmitter = struct {
                     const t = stmt.data.type_decl;
                     const t_c_name = t.resolved_c_name orelse t.name;
                     if (defined_types.contains(t_c_name)) continue;
-                    const owner_m = if (is_entry) (type_owner.get(t_c_name) orelse m) else m;
+                    const owner_m = if (split) (type_owner.get(t_c_name) orelse m) else m;
                     const own_t = self.unitOwns(owner_m);
                     const dep_owned = split and is_entry and dep_owned_types.contains(t_c_name);
                     const should_define = own_t and !dep_owned;
@@ -858,7 +882,7 @@ pub const LLVMEmitter = struct {
                     const t = stmt.data.type_decl;
                     const t_c_name = t.resolved_c_name orelse t.name;
                     if (defined_bodies.contains(t_c_name)) continue;
-                    const owner_m = if (is_entry) (type_owner.get(t_c_name) orelse m) else m;
+                    const owner_m = if (split) (type_owner.get(t_c_name) orelse m) else m;
                     const own2 = self.unitOwns(owner_m);
                     const dep_owned = split and is_entry and dep_owned_types.contains(t_c_name);
                     const should_define = own2 and !dep_owned;
@@ -1121,7 +1145,7 @@ pub const LLVMEmitter = struct {
                     const type_c_name = t.resolved_c_name orelse t.name;
                     if (seen_vtable_types.contains(type_c_name)) continue;
                     try seen_vtable_types.put(type_c_name, {});
-                    const owner_m = if (is_entry) (type_owner.get(type_c_name) orelse m) else m;
+                    const owner_m = if (split) (type_owner.get(type_c_name) orelse m) else m;
                     const own_vt = !split or (self.unitOwns(owner_m) and !(split and is_entry and dep_owned_types.contains(type_c_name)));
                     try type_nodes_to_emit.append(.{ .node = stmt, .own = own_vt });
                 }
@@ -1408,7 +1432,7 @@ pub const LLVMEmitter = struct {
                             try foreign_names.put(fname, {});
                             continue;
                         }
-                        const owner_m = if (is_entry) (func_owner.get(fname) orelse m) else m;
+                        const owner_m = if (split) (func_owner.get(fname) orelse m) else m;
                         if (own_body and owner_m == m) try owned_names.put(fname, {}) else {
                             try foreign_names.put(fname, {});
                             continue;
@@ -1435,7 +1459,7 @@ pub const LLVMEmitter = struct {
                     // Dep-owned type (entry unit): the deps object holds the
                     // ctor, methods and vtables — reference them extern.
                     const skip_dep_owned = split and is_entry and dep_owned_types.contains(t_name);
-                    const own_type = own_body and !skip_dep_owned and (!split or !is_entry or (type_owner.get(t_name) orelse m) == m);
+                    const own_type = own_body and !skip_dep_owned and (!split or (type_owner.get(t_name) orelse m) == m);
 
                     if (split) {
                         if (own_type) try owned_names.put(t_name, {}) else try foreign_names.put(t_name, {});
@@ -1468,7 +1492,7 @@ pub const LLVMEmitter = struct {
                                 try foreign_names.put(fname, {});
                                 continue;
                             }
-                            const owner_m = if (is_entry) (func_owner.get(fname) orelse m) else m;
+                            const owner_m = if (split) (func_owner.get(fname) orelse m) else m;
                             if (own_body and owner_m == m) try owned_names.put(fname, {}) else {
                                 try foreign_names.put(fname, {});
                                 continue;
@@ -1489,7 +1513,7 @@ pub const LLVMEmitter = struct {
                                 try foreign_names.put(fname, {});
                                 continue;
                             }
-                            const owner_m = if (is_entry) (func_owner.get(fname) orelse m) else m;
+                            const owner_m = if (split) (func_owner.get(fname) orelse m) else m;
                             if (own_body and owner_m == m) try owned_names.put(fname, {}) else {
                                 try foreign_names.put(fname, {});
                                 continue;
@@ -1928,7 +1952,11 @@ pub const LLVMEmitter = struct {
             try self.emitArgvSupport(mod);
             try self.emitEntryShim(mod, &modules);
         }
-        try self.emitSymbolTable(mod, split, is_entry, is_root);
+        if (!split) {
+            try self.emitSymbolTable(mod, false, false, false);
+        } else if (!self.defer_symbol_table) {
+            try self.emitSymbolTable(mod, true, is_entry, is_root);
+        }
         self.keepFramePointers(mod);
     }
 
@@ -4676,31 +4704,24 @@ pub const LLVMEmitter = struct {
         return "cc";
     }
 
-    fn executableOnPath(self: *LLVMEmitter, io: std.Io, name: []const u8) bool {
-        const path_env = (std.c.getenv("PATH") orelse return false);
+    fn findExecutableOnPath(self: *LLVMEmitter, io: std.Io, name: []const u8) ?[]const u8 {
+        const path_env = (std.c.getenv("PATH") orelse return null);
         var it = std.mem.splitScalar(u8, std.mem.span(path_env), std.fs.path.delimiter);
         while (it.next()) |dir| {
             if (dir.len == 0) continue;
             const full = std.fs.path.join(self.allocator, &.{ dir, name }) catch continue;
-            const found = blk: {
-                std.Io.Dir.cwd().access(io, full, .{}) catch break :blk false;
-                break :blk true;
-            };
-            self.allocator.free(full);
-            if (found) return true;
+            if (std.Io.Dir.cwd().access(io, full, .{})) |_| return full else |_| {}
             if (builtin.os.tag == .windows) {
                 const exe_name = std.fmt.allocPrint(self.allocator, "{s}.exe", .{name}) catch continue;
-                defer self.allocator.free(exe_name);
                 const full_exe = std.fs.path.join(self.allocator, &.{ dir, exe_name }) catch continue;
-                const found_exe = blk: {
-                    std.Io.Dir.cwd().access(io, full_exe, .{}) catch break :blk false;
-                    break :blk true;
-                };
-                self.allocator.free(full_exe);
-                if (found_exe) return true;
+                if (std.Io.Dir.cwd().access(io, full_exe, .{})) |_| return full_exe else |_| {}
             }
         }
-        return false;
+        return null;
+    }
+
+    fn executableOnPath(self: *LLVMEmitter, io: std.Io, name: []const u8) bool {
+        return self.findExecutableOnPath(io, name) != null;
     }
 
     /// Appends the `<driver>` prefix for a link/compile invocation: `zig cc`
@@ -4746,6 +4767,9 @@ pub const LLVMEmitter = struct {
     pub fn emitObjectFile(self: *LLVMEmitter, obj_path: []const u8) !void {
         const mod = self.module orelse return error.ModuleAlreadyDisposed;
         try self.collectUsedLibAnnotations();
+        if (self.defer_symbol_table and self.unit_modules != null and self.unit_is_entry and self.unit_is_root) {
+            try self.emitSymbolTable(mod, true, true, true);
+        }
 
         var desc_it = llvm.LLVMGetFirstGlobal(mod);
         while (desc_it) |dg| : (desc_it = llvm.LLVMGetNextGlobal(dg)) {
@@ -4855,42 +4879,210 @@ pub const LLVMEmitter = struct {
         }
     }
 
-    /// Links object files into a native binary. Prefers the system C compiler
-    /// (no zig required at runtime); falls back to `zig cc` when no system
-    /// compiler is on PATH or when cross-compiling.
-    pub fn linkObjects(self: *LLVMEmitter, obj_paths: []const []const u8, output_filename: []const u8, io: std.Io) !void {
-        const is_host = if (self.target_info) |ti| ti.is_host else true;
-        const link_driver = self.pickLinkDriver(io);
-        var cc_argv = ArrayList([]const u8).init(self.allocator);
-        defer cc_argv.deinit();
+    fn cObjCacheDir(self: *LLVMEmitter) ?[]const u8 {
+        if (std.c.getenv("EIWA_CACHE_DIR")) |v| {
+            return std.fmt.allocPrint(self.allocator, "{s}/cobjs", .{std.mem.span(v)}) catch null;
+        }
+        const home = (std.c.getenv("HOME") orelse std.c.getenv("USERPROFILE")) orelse return null;
+        return std.fmt.allocPrint(self.allocator, "{s}/.eiwa/cache/cobjs", .{std.mem.span(home)}) catch null;
+    }
 
-        const opt_flag = if (self.is_release) "-O3" else "-O0";
-        try appendLinkDriverPrefix(&cc_argv, link_driver);
+    fn appendCCBaseFlags(
+        self: *LLVMEmitter,
+        argv: *ArrayList([]const u8),
+        opt_flag: []const u8,
+        link_driver: []const u8,
+        for_link: bool,
+    ) !void {
+        const is_host = if (self.target_info) |ti| ti.is_host else true;
+        try appendLinkDriverPrefix(argv, link_driver);
         if (self.target_info) |ti| {
             if (!ti.is_host) {
-                try cc_argv.appendSlice(&[_][]const u8{ "-target", ti.triple });
+                try argv.appendSlice(&[_][]const u8{ "-target", ti.triple });
             }
         }
-        try cc_argv.appendSlice(&[_][]const u8{ opt_flag, "-fwrapv" });
+        try argv.appendSlice(&[_][]const u8{ opt_flag, "-fwrapv" });
         if (is_host and builtin.target.os.tag == .macos) {
             const brew = if (builtin.target.cpu.arch == .aarch64) "/opt/homebrew" else "/usr/local";
-            try cc_argv.appendSlice(&[_][]const u8{ "-I", brew ++ "/include", "-L", brew ++ "/lib" });
+            try argv.appendSlice(&[_][]const u8{ "-I", brew ++ "/include" });
+            if (for_link) try argv.appendSlice(&[_][]const u8{ "-L", brew ++ "/lib" });
         } else if (is_host and (builtin.target.os.tag == .windows or builtin.os.tag == .windows)) {
             var found = false;
             for ([_][*:0]const u8{ "GC_PATH", "LLVM_PATH", "MINGW_PREFIX", "MSYSTEM_PREFIX" }) |key| {
                 if (std.c.getenv(key)) |p_z| {
                     const p = std.mem.sliceTo(p_z, 0);
                     const inc = try std.fmt.allocPrint(self.allocator, "{s}/include", .{p});
-                    const lib = try std.fmt.allocPrint(self.allocator, "{s}/lib", .{p});
-                    try cc_argv.appendSlice(&[_][]const u8{ "-I", inc, "-L", lib });
+                    try argv.appendSlice(&[_][]const u8{ "-I", inc });
+                    if (for_link) {
+                        const lib = try std.fmt.allocPrint(self.allocator, "{s}/lib", .{p});
+                        try argv.appendSlice(&[_][]const u8{ "-L", lib });
+                    }
                     found = true;
                     break;
                 }
             }
             if (!found) {
-                try cc_argv.appendSlice(&[_][]const u8{ "-I", "C:/msys64/ucrt64/include", "-L", "C:/msys64/ucrt64/lib" });
+                try argv.appendSlice(&[_][]const u8{ "-I", "C:/msys64/ucrt64/include" });
+                if (for_link) try argv.appendSlice(&[_][]const u8{ "-L", "C:/msys64/ucrt64/lib" });
             }
         }
+        const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
+        if (os_tag == .linux) try argv.append("-D_GNU_SOURCE");
+        for (self.cli_c_flags) |flag| try argv.append(flag);
+    }
+
+    fn appendLibCompileFlags(self: *LLVMEmitter, argv: *ArrayList([]const u8)) !void {
+        const src_dir = eiwa_home.resolve(self.allocator);
+        const repo_root = std.fs.path.dirname(src_dir) orelse ".";
+        const inc_third_party = try std.fs.path.join(self.allocator, &.{ repo_root, "src/runtime/third_party" });
+        try argv.appendSlice(&[_][]const u8{ "-I", inc_third_party });
+        var inc_it = self.c_includes.keyIterator();
+        while (inc_it.next()) |dir| try argv.append(try std.fmt.allocPrint(self.allocator, "-I{s}", .{dir.*}));
+        var def_it = self.c_defines.keyIterator();
+        while (def_it.next()) |def| try argv.append(try std.fmt.allocPrint(self.allocator, "-D{s}", .{def.*}));
+        var lib_it = self.link_libraries.keyIterator();
+        while (lib_it.next()) |lib_name| {
+            try argv.append(try std.fmt.allocPrint(self.allocator, "-DEIWA_USE_{s}", .{lib_name.*}));
+        }
+    }
+
+    fn appendLinkLibraryFlags(self: *LLVMEmitter, argv: *ArrayList([]const u8)) !void {
+        var lib_it = self.link_libraries.keyIterator();
+        while (lib_it.next()) |lib_name| {
+            try argv.append(try std.fmt.allocPrint(self.allocator, "-l{s}", .{lib_name.*}));
+        }
+    }
+
+    fn sha256FileHex(self: *LLVMEmitter, io: std.Io, path: []const u8) ?[64]u8 {
+        const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, self.allocator, .limited(64 * 1024 * 1024)) catch return null;
+        var digest: [32]u8 = undefined;
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        var hx: [64]u8 = undefined;
+        for (digest, 0..) |b, i| {
+            hx[i * 2] = std.fmt.hex_charset[b >> 4];
+            hx[i * 2 + 1] = std.fmt.hex_charset[b & 0xf];
+        }
+        return hx;
+    }
+
+    fn writeDepManifest(self: *LLVMEmitter, io: std.Io, dep_path: []const u8, manifest_path: []const u8) !void {
+        const dep = try std.Io.Dir.cwd().readFileAlloc(io, dep_path, self.allocator, .limited(16 * 1024 * 1024));
+        const colon = std.mem.indexOfScalar(u8, dep, ':') orelse return error.InvalidDepFile;
+        var out = ArrayList(u8).init(self.allocator);
+        defer out.deinit();
+        var cur = ArrayList(u8).init(self.allocator);
+        defer cur.deinit();
+        var i: usize = colon + 1;
+        while (i < dep.len) {
+            const c = dep[i];
+            if (c == '\\' and i + 1 < dep.len) {
+                const n = dep[i + 1];
+                if (n == '\n') { i += 2; continue; }
+                if (n == '\r' and i + 2 < dep.len and dep[i + 2] == '\n') { i += 3; continue; }
+                try cur.append(n);
+                i += 2;
+                continue;
+            }
+            if (c == ' ' or c == '\t' or c == '\r' or c == '\n') {
+                if (cur.items.len > 0) {
+                    const path = try self.allocator.dupe(u8, cur.items);
+                    if (self.sha256FileHex(io, path)) |hx| {
+                        try out.appendSlice(&hx);
+                    } else {
+                        try out.appendSlice("missing");
+                    }
+                    try out.append('\t');
+                    try out.appendSlice(path);
+                    try out.append('\n');
+                    cur.clearRetainingCapacity();
+                }
+                i += 1;
+                continue;
+            }
+            try cur.append(c);
+            i += 1;
+        }
+        if (cur.items.len > 0) {
+            const path = try self.allocator.dupe(u8, cur.items);
+            if (self.sha256FileHex(io, path)) |hx| {
+                try out.appendSlice(&hx);
+            } else {
+                try out.appendSlice("missing");
+            }
+            try out.append('\t');
+            try out.appendSlice(path);
+            try out.append('\n');
+        }
+        try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = manifest_path, .data = out.items });
+    }
+
+    fn depsManifestFresh(self: *LLVMEmitter, io: std.Io, manifest_path: []const u8) bool {
+        const data = std.Io.Dir.cwd().readFileAlloc(io, manifest_path, self.allocator, .limited(16 * 1024 * 1024)) catch return false;
+        var saw_any = false;
+        var it = std.mem.splitScalar(u8, data, '\n');
+        while (it.next()) |line| {
+            if (line.len == 0) continue;
+            const tab = std.mem.indexOfScalar(u8, line, '\t') orelse return false;
+            const stored = line[0..tab];
+            const path = line[tab + 1 ..];
+            if (std.mem.eql(u8, stored, "missing")) return false;
+            const actual = self.sha256FileHex(io, path) orelse return false;
+            if (!std.mem.eql(u8, stored, &actual)) return false;
+            saw_any = true;
+        }
+        return saw_any;
+    }
+
+    fn cSourceHash(
+        self: *LLVMEmitter,
+        io: std.Io,
+        src_path: []const u8,
+        compile_flags: []const []const u8,
+        link_driver: []const u8,
+        driver_path: ?[]const u8,
+    ) ![32]u8 {
+        var h = std.crypto.hash.sha2.Sha256.init(.{});
+        h.update("eiwa-c-v2\x00");
+        h.update(link_driver);
+        h.update(&.{0});
+        if (driver_path) |dp| {
+            h.update(dp);
+            h.update(&.{0});
+            if (std.Io.Dir.cwd().openFile(io, dp, .{})) |f| {
+                defer f.close(io);
+                if (f.stat(io)) |st| {
+                    h.update(std.mem.asBytes(&st.mtime));
+                    h.update(std.mem.asBytes(&st.size));
+                } else |_| {}
+            } else |_| {}
+        }
+        for (compile_flags) |f| {
+            h.update(f);
+            h.update(&.{0});
+        }
+        h.update(src_path);
+        h.update(&.{0});
+        if (std.Io.Dir.cwd().readFileAlloc(io, src_path, self.allocator, .limited(16 * 1024 * 1024))) |bytes| {
+            h.update(bytes);
+        } else |_| {}
+        var out: [32]u8 = undefined;
+        h.final(&out);
+        return out;
+    }
+
+    /// Links object files into a native binary. Prefers the system C compiler
+    /// (no zig required at runtime); falls back to `zig cc` when no system
+    /// compiler is on PATH or when cross-compiling.
+    pub fn linkObjects(self: *LLVMEmitter, obj_paths: []const []const u8, output_filename: []const u8, io: std.Io) !void {
+        const is_host = if (self.target_info) |ti| ti.is_host else true;
+        const link_driver = self.pickLinkDriver(io);
+        const driver_path = self.findExecutableOnPath(io, link_driver);
+        var cc_argv = ArrayList([]const u8).init(self.allocator);
+        defer cc_argv.deinit();
+
+        const opt_flag = if (self.is_release) "-O3" else "-O0";
+        try self.appendCCBaseFlags(&cc_argv, opt_flag, link_driver, true);
+        try self.appendLibCompileFlags(&cc_argv);
         for (obj_paths) |p| try cc_argv.append(p);
         try cc_argv.appendSlice(&[_][]const u8{ "-o", output_filename });
         if (is_host or prefer_gc_alloc) {
@@ -4903,21 +5095,123 @@ pub const LLVMEmitter = struct {
         {
             const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
             if (os_tag == .linux) {
-                try cc_argv.append("-D_GNU_SOURCE");
                 try cc_argv.append("-rdynamic");
                 try cc_argv.append("-ldl");
             }
         }
-        for (self.cli_c_flags) |flag| try cc_argv.append(flag);
 
+        var c_sources = ArrayList([]const u8).init(self.allocator);
+        defer c_sources.deinit();
         {
             const src_dir = eiwa_home.resolve(self.allocator);
             const repo_root = std.fs.path.dirname(src_dir) orelse ".";
-            try cc_argv.append(try std.fs.path.join(self.allocator, &.{ repo_root, "src/runtime/eiwa_crash.c" }));
+            try c_sources.append(try std.fs.path.join(self.allocator, &.{ repo_root, "src/runtime/eiwa_crash.c" }));
         }
-        // Build requirements declared by `lib` annotations (@Include/@Define/@Source/@Link),
-        // so vendored C sources compile and link into the native binary.
-        try self.appendLibRequirements(&cc_argv);
+        {
+            var src_it = self.c_sources.keyIterator();
+            while (src_it.next()) |src| try c_sources.append(src.*);
+        }
+        var c_objs = ArrayList([]const u8).init(self.allocator);
+        defer c_objs.deinit();
+        const cobjs_candidate = if (self.use_cache) self.cObjCacheDir() else null;
+        var cobjs_dir: ?[]const u8 = null;
+        if (cobjs_candidate) |cdir| {
+            if (std.Io.Dir.cwd().createDirPath(io, cdir)) |_| {
+                cobjs_dir = cdir;
+            } else |_| {}
+        }
+
+        var compile_flags = ArrayList([]const u8).init(self.allocator);
+        defer compile_flags.deinit();
+        try self.appendCCBaseFlags(&compile_flags, opt_flag, link_driver, false);
+        try self.appendLibCompileFlags(&compile_flags);
+
+        const CompileChild = struct {
+            child: std.process.Child,
+            tmp: []const u8,
+            dest: []const u8,
+            tmp_dep: []const u8,
+            tmp_manifest: []const u8,
+            dest_manifest: []const u8,
+        };
+        var compile_children = ArrayList(CompileChild).init(self.allocator);
+        defer compile_children.deinit();
+        for (c_sources.items, 0..) |csrc, ci| {
+            if (cobjs_dir) |cdir| {
+                const h = self.cSourceHash(io, csrc, compile_flags.items, link_driver, driver_path) catch {
+                    try cc_argv.append(csrc);
+                    continue;
+                };
+                var hx: [64]u8 = undefined;
+                for (h, 0..) |b, bi| {
+                    hx[bi * 2] = std.fmt.hex_charset[b >> 4];
+                    hx[bi * 2 + 1] = std.fmt.hex_charset[b & 0xf];
+                }
+                const obj_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}.o", .{ cdir, hx });
+                const manifest_path = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{obj_path});
+                const fresh = fileExistsStatic(io, obj_path) and self.depsManifestFresh(io, manifest_path);
+                if (!fresh) {
+                    const tmp = try std.fmt.allocPrint(self.allocator, "{s}.tmp.{d}.{d}", .{ obj_path, @as(u32, @intCast(std.c.getpid())), ci });
+                    const tmp_dep = try std.fmt.allocPrint(self.allocator, "{s}.d", .{tmp});
+                    const tmp_manifest = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{tmp});
+                    var cargv = ArrayList([]const u8).init(self.allocator);
+                    try cargv.appendSlice(compile_flags.items);
+                    try cargv.appendSlice(&[_][]const u8{ "-c", csrc, "-o", tmp, "-MMD", "-MF", tmp_dep, "-MT", "__eiwa_obj__" });
+                    const child = std.process.spawn(io, .{ .argv = cargv.items }) catch {
+                        std.Io.Dir.cwd().deleteFile(io, tmp) catch {};
+                        std.Io.Dir.cwd().deleteFile(io, tmp_dep) catch {};
+                        try cc_argv.append(csrc);
+                        continue;
+                    };
+                    try compile_children.append(.{
+                        .child = child,
+                        .tmp = tmp,
+                        .dest = obj_path,
+                        .tmp_dep = tmp_dep,
+                        .tmp_manifest = tmp_manifest,
+                        .dest_manifest = manifest_path,
+                    });
+                }
+                try c_objs.append(obj_path);
+            } else {
+                try cc_argv.append(csrc);
+                continue;
+            }
+        }
+
+        var compile_failed = false;
+        for (compile_children.items) |*cc| {
+            const term = try cc.child.wait(io);
+            if (term != .exited or term.exited != 0) compile_failed = true;
+        }
+        if (compile_failed) {
+            for (compile_children.items) |*cc| {
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp) catch {};
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp_dep) catch {};
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp_manifest) catch {};
+            }
+            return error.CCompileFailed;
+        }
+        for (compile_children.items) |*cc| {
+            self.writeDepManifest(io, cc.tmp_dep, cc.tmp_manifest) catch {
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp) catch {};
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp_dep) catch {};
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp_manifest) catch {};
+                return error.CacheStoreFailed;
+            };
+            std.Io.Dir.cwd().deleteFile(io, cc.tmp_dep) catch {};
+            std.Io.Dir.renameAbsolute(cc.tmp, cc.dest, io) catch {
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp) catch {};
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp_manifest) catch {};
+                if (!fileExistsStatic(io, cc.dest)) return error.CacheStoreFailed;
+            };
+            std.Io.Dir.renameAbsolute(cc.tmp_manifest, cc.dest_manifest, io) catch {
+                std.Io.Dir.cwd().deleteFile(io, cc.tmp_manifest) catch {};
+                if (!fileExistsStatic(io, cc.dest_manifest)) return error.CacheStoreFailed;
+            };
+        }
+        for (c_objs.items) |o| try cc_argv.append(o);
+        try self.appendLinkLibraryFlags(&cc_argv);
 
         var child = try std.process.spawn(io, .{
             .argv = cc_argv.items,
@@ -4930,34 +5224,9 @@ pub const LLVMEmitter = struct {
         }
     }
 
-    /// Appends the compiler/linker flags declared by `lib` annotations
-    /// (@Include/@Define/@Source/@Link) plus the vendored runtime include dirs.
-    /// Used by the native-binary link and by the JIT shared-lib build.
-    fn appendLibRequirements(self: *LLVMEmitter, argv: *ArrayList([]const u8)) !void {
-        const src_dir = eiwa_home.resolve(self.allocator);
-        const repo_root = std.fs.path.dirname(src_dir) orelse ".";
-        const inc_third_party = try std.fs.path.join(self.allocator, &.{ repo_root, "src/runtime/third_party" });
-        try argv.appendSlice(&[_][]const u8{ "-I", inc_third_party });
-
-        var inc_it = self.c_includes.keyIterator();
-        while (inc_it.next()) |dir| {
-            try argv.append(try std.fmt.allocPrint(self.allocator, "-I{s}", .{dir.*}));
-        }
-        var def_it = self.c_defines.keyIterator();
-        while (def_it.next()) |def| {
-            try argv.append(try std.fmt.allocPrint(self.allocator, "-D{s}", .{def.*}));
-        }
-        var src_it = self.c_sources.keyIterator();
-        while (src_it.next()) |src| {
-            try argv.append(src.*);
-        }
-        var lib_it = self.link_libraries.keyIterator();
-        while (lib_it.next()) |lib_name| {
-            try argv.append(try std.fmt.allocPrint(self.allocator, "-l{s}", .{lib_name.*}));
-            const macro = try std.fmt.allocPrint(self.allocator, "-DEIWA_USE_{s}", .{lib_name.*});
-            for (macro) |*c| c.* = std.ascii.toUpper(c.*);
-            try argv.append(macro);
-        }
+    fn fileExistsStatic(io: std.Io, path: []const u8) bool {
+        std.Io.Dir.cwd().access(io, path, .{}) catch return false;
+        return true;
     }
 
     /// Compiles the lib-declared C sources into a shared library and loads it
@@ -5284,7 +5553,6 @@ pub const LLVMEmitter = struct {
         const owned_key = try self.allocator.dupe(u8, fname);
         errdefer self.allocator.free(owned_key);
         try self.symbol_names.put(owned_key, pretty);
-        if (self.shared_symbols) |shared| shared.add(fname, pretty);
     }
 
     fn symbolPrettyName(self: *LLVMEmitter, func_node: *ast.ASTNode, fname: []const u8) ![]const u8 {
@@ -5343,7 +5611,10 @@ pub const LLVMEmitter = struct {
             try self.emitTableGlobal(mod, "eiwa_symbol_table_deps", null);
         } else if (is_entry and is_root) {
             try self.emitTableGlobal(mod, "eiwa_symbol_table", buf.items);
-        } else if (!is_entry) {
+            if (self.defer_symbol_table) {
+                try self.emitTableGlobal(mod, "eiwa_symbol_table_deps", null);
+            }
+        } else if (!is_entry and !self.defer_symbol_table) {
             try self.emitTableGlobal(mod, "eiwa_symbol_table_deps", buf.items);
         }
     }

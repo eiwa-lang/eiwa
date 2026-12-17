@@ -498,6 +498,9 @@ const UnitEmitJob = struct {
     program_argv: []const []const u8,
     shared_symbols: ?*llvm_emitter.SharedSymbols = null,
     tmp_path: []const u8,
+    is_dep: bool = false,
+    dest_path: ?[]const u8 = null,
+    owned_modules: ?*std.AutoHashMap(*ast.ASTNode, void) = null,
     err: ?anyerror = null,
 
     fn run(job: *UnitEmitJob) void {
@@ -525,11 +528,13 @@ const UnitEmitJob = struct {
         e.shared_symbols = job.shared_symbols;
         var mod_set = std.AutoHashMap(*ast.ASTNode, void).init(alloc);
         try mod_set.put(job.root_mod, {});
-        e.unit_modules = &mod_set;
-        e.unit_is_entry = true;
+        e.unit_modules = job.owned_modules orelse &mod_set;
+        e.unit_is_entry = !job.is_dep;
         e.unit_is_root = false;
         e.unit_dep_modules = job.dep_modules;
+        e.defer_symbol_table = true;
         try e.emitModule(job.ast_root);
+        if (job.shared_symbols) |shared| shared.addPart(&e.symbol_names);
         try e.emitObjectFile(job.tmp_path);
     }
 };
@@ -578,7 +583,15 @@ fn declarationSurfaceDigest(src: []const u8) ![32]u8 {
             continue;
         }
         if (c == '/' and i + 1 < src.len and src[i + 1] == '/') {
+            h.update(src[last..i]);
             while (i < src.len and src[i] != '\n') : (i += 1) {}
+            last = i;
+            continue;
+        }
+        if (c == ' ' or c == '\t' or c == '\n' or c == '\r') {
+            h.update(src[last..i]);
+            while (i < src.len and (src[i] == ' ' or src[i] == '\t' or src[i] == '\n' or src[i] == '\r')) : (i += 1) {}
+            last = i;
             continue;
         }
         if (std.ascii.isAlphabetic(c) or c == '_') {
@@ -1322,6 +1335,7 @@ fn run(init: std.process.Init) !void {
     emitter.registry = &registry;
     emitter.target_info = target_info;
     emitter.host_argv = args;
+    emitter.use_cache = cache_enabled;
     // argv[0] is the program name (basename of the file); the rest are the
     // positional arguments after it. Exposed to Process.args()/argAt().
     {
@@ -1334,11 +1348,11 @@ fn run(init: std.process.Init) !void {
         emitter.program_argv = argv.items;
     }
 
-    // Phase A3 split emission (docs/perf-plan-incremental-cache.md): the deps
-    // unit (std + --module-path dependencies) is emitted once and cached as a
-    // single object; the entry unit (project code) is re-emitted every build
-    // and linked against it. Eligibility mirrors prefer_gc_alloc (split needs
-    // the GC runtime linked, not the non-GC helper stubs).
+    // Phase A3 split emission (docs/perf-plan-incremental-cache.md): std +
+    // --module-path deps are cached as one object (or up to 8 module groups in
+    // multi-unit builds), and project modules are cached per unit. Eligibility
+    // mirrors prefer_gc_alloc (split needs the GC runtime linked, not the
+    // non-GC helper stubs).
     var linked_split = false;
     const aot_tmp: ?[]const u8 = if (!is_build and aot_run and cache_bin_path != null and !is_test)
         try std.fmt.allocPrint(allocator, "{s}.tmp.{d}", .{ cache_bin_path.?, getProcessId() })
@@ -1361,24 +1375,83 @@ fn run(init: std.process.Init) !void {
         }
         const overlap_deps = entry_source_bytes >= 128 * 1024;
 
-        var deps_obj_path: ?[]const u8 = null;
-        if (dep_module_set.count() > 0 and entry_module_set.count() > 0) {
-            if (computeProgramCacheKey(arena.allocator(), io, &registry, is_release, target_info, cli_c_flags.items, module_paths.items, true, &global_classes_ast)) |hex| {
-                if (cacheDir(arena.allocator(), "objects")) |dir| {
-                    std.Io.Dir.cwd().createDirPath(io, dir) catch {};
-                    const obj_ext = if (target_info.os_tag == .windows) "obj" else "o";
-                    deps_obj_path = std.fmt.allocPrint(arena.allocator(), "{s}/{s}.{s}", .{ dir, hex, obj_ext }) catch null;
+        var entry_roots = ArrayList(*ast.ASTNode).init(allocator);
+        try entry_roots.append(ast_root);
+        if (entry_module_set.count() > 1) {
+            for (registry.ordered_modules.items) |p| {
+                const mod2 = registry.modules.get(p).?;
+                if (!entry_module_set.contains(mod2.ast_root)) continue;
+                if (mod2.ast_root == ast_root) continue;
+                try entry_roots.append(mod2.ast_root);
+            }
+        }
+        const multi_unit = entry_roots.items.len > 1;
+
+        const DepRoot = struct { node: *ast.ASTNode, size: usize, idx: usize };
+        var dep_roots = ArrayList(*ast.ASTNode).init(allocator);
+        var dep_groups = ArrayList(*std.AutoHashMap(*ast.ASTNode, void)).init(allocator);
+        if (multi_unit) {
+            var droots = ArrayList(DepRoot).init(allocator);
+            for (registry.ordered_modules.items, 0..) |p, pi| {
+                const mod2 = registry.modules.get(p).?;
+                if (!dep_module_set.contains(mod2.ast_root)) continue;
+                if (mod2.ast_root == ast_root) continue;
+                try droots.append(.{ .node = mod2.ast_root, .size = mod2.source.len, .idx = pi });
+            }
+            std.mem.sort(DepRoot, droots.items, {}, struct {
+                fn lt(_: void, a: DepRoot, b: DepRoot) bool {
+                    if (a.size != b.size) return a.size > b.size;
+                    return a.idx < b.idx;
+                }
+            }.lt);
+            for (droots.items) |dr| try dep_roots.append(dr.node);
+            if (dep_roots.items.len > 1) {
+                const ng = @min(dep_roots.items.len, 8);
+                for (0..ng) |_| {
+                    const grp = try allocator.create(std.AutoHashMap(*ast.ASTNode, void));
+                    grp.* = std.AutoHashMap(*ast.ASTNode, void).init(allocator);
+                    try dep_groups.append(grp);
+                }
+                for (dep_roots.items, 0..) |node, di| {
+                    try dep_groups.items[di % ng].put(node, {});
                 }
             }
         }
 
-        if (deps_obj_path) |deps_obj| {
-            const obj_ext = if (target_info.os_tag == .windows) "obj" else "o";
+        const obj_ext = if (target_info.os_tag == .windows) "obj" else "o";
+        var deps_obj_path: ?[]const u8 = null;
+        var dep_unit_paths = ArrayList([]const u8).init(allocator);
+        var dep_units_missing = ArrayList(usize).init(allocator);
+        var split_dep_units = false;
+        if (dep_module_set.count() > 0 and entry_module_set.count() > 0) {
+            if (computeProgramCacheKey(arena.allocator(), io, &registry, is_release, target_info, cli_c_flags.items, module_paths.items, true, &global_classes_ast)) |hex| {
+                if (cacheDir(arena.allocator(), "objects")) |dir| {
+                    std.Io.Dir.cwd().createDirPath(io, dir) catch {};
+                    deps_obj_path = std.fmt.allocPrint(arena.allocator(), "{s}/{s}.{s}", .{ dir, hex, obj_ext }) catch null;
+                    if (multi_unit and dep_groups.items.len > 1) {
+                        split_dep_units = true;
+                        for (0..dep_groups.items.len) |di| {
+                            const dp = try std.fmt.allocPrint(arena.allocator(), "{s}/{s}.d{d}.{s}", .{ dir, hex, di, obj_ext });
+                            try dep_unit_paths.append(dp);
+                        }
+                    }
+                }
+            }
+        }
 
-            var deps_job: DepsEmitJob = undefined;
-            var deps_needed = false;
-            var deps_thread: ?std.Thread = null;
-            if (!fileExists(io, deps_obj)) {
+        var deps_job: DepsEmitJob = undefined;
+        var deps_needed = false;
+        var deps_thread: ?std.Thread = null;
+
+        if (deps_obj_path) |deps_obj| {
+            if (split_dep_units) {
+                for (dep_unit_paths.items, 0..) |dp, di| {
+                    if (!fileExists(io, dp)) {
+                        deps_needed = true;
+                        try dep_units_missing.append(di);
+                    }
+                }
+            } else if (!fileExists(io, deps_obj)) {
                 deps_needed = true;
                 deps_job = .{
                     .gpa = init.gpa,
@@ -1397,18 +1470,6 @@ fn run(init: std.process.Init) !void {
                 };
                 if (overlap_deps) deps_thread = std.Thread.spawn(.{}, DepsEmitJob.run, .{&deps_job}) catch null;
             }
-
-            var entry_roots = ArrayList(*ast.ASTNode).init(allocator);
-            try entry_roots.append(ast_root);
-            if (entry_module_set.count() > 1) {
-                for (registry.ordered_modules.items) |p| {
-                    const mod2 = registry.modules.get(p).?;
-                    if (!entry_module_set.contains(mod2.ast_root)) continue;
-                    if (mod2.ast_root == ast_root) continue;
-                    try entry_roots.append(mod2.ast_root);
-                }
-            }
-            const multi_unit = entry_roots.items.len > 1;
 
             const finish_deps = struct {
                 fn go(job: *DepsEmitJob, thread: ?std.Thread, path: []const u8, io2: std.Io) !void {
@@ -1496,6 +1557,7 @@ fn run(init: std.process.Init) !void {
                 var shared_symbols: llvm_emitter.SharedSymbols = undefined;
                 shared_symbols.init();
                 emitter.shared_symbols = &shared_symbols;
+                emitter.defer_symbol_table = true;
                 var root_set = std.AutoHashMap(*ast.ASTNode, void).init(allocator);
                 try root_set.put(ast_root, {});
                 emitter.unit_modules = &root_set;
@@ -1505,16 +1567,36 @@ fn run(init: std.process.Init) !void {
                 emitter.emitModule(ast_root) catch |e| {
                     entry_err = e;
                 };
+                if (entry_err == null) shared_symbols.addPart(&emitter.symbol_names);
                 if (entry_err == null) {
                     var pending_roots = ArrayList(*ast.ASTNode).init(allocator);
+                    var pending_dep = ArrayList(bool).init(allocator);
                     var pending_cache = ArrayList(?[]const u8).init(allocator);
+                    var pending_groups = ArrayList(?*std.AutoHashMap(*ast.ASTNode, void)).init(allocator);
+                    if (split_dep_units) {
+                        for (dep_unit_paths.items, 0..) |dp, di| {
+                            var cached = true;
+                            for (dep_units_missing.items) |mi| {
+                                if (mi == di) { cached = false; break; }
+                            }
+                            if (cached) try link_objs.append(dp);
+                        }
+                        for (dep_units_missing.items) |di| {
+                            try pending_roots.append(dep_roots.items[di]);
+                            try pending_dep.append(true);
+                            try pending_cache.append(dep_unit_paths.items[di]);
+                            try pending_groups.append(dep_groups.items[di]);
+                        }
+                    }
                     for (entry_roots.items[1..], 0..) |root_mod, ji| {
                         if (unit_cache_paths.items[ji + 1]) |cp| {
                             try link_objs.append(cp);
                             continue;
                         }
                         try pending_roots.append(root_mod);
+                        try pending_dep.append(false);
                         try pending_cache.append(unit_cache_dests.items[ji + 1]);
+                        try pending_groups.append(null);
                     }
                     const jobs = try allocator.alloc(*UnitEmitJob, pending_roots.items.len);
                     for (pending_roots.items, 0..) |root_mod, ji| {
@@ -1536,29 +1618,34 @@ fn run(init: std.process.Init) !void {
                             .root_mod = root_mod,
                             .program_argv = emitter.program_argv,
                             .shared_symbols = &shared_symbols,
-                            .tmp_path = try std.fmt.allocPrint(allocator, "{s}.entry.{d}.{d}.{s}", .{ deps_obj, getProcessId(), ji + 1, obj_ext }),
+                            .tmp_path = try std.fmt.allocPrint(allocator, "{s}.unit.{d}.{d}.{s}", .{ deps_obj, getProcessId(), ji, obj_ext }),
+                            .is_dep = pending_dep.items[ji],
+                            .dest_path = pending_cache.items[ji],
+                            .owned_modules = pending_groups.items[ji],
                         };
                         jobs[ji] = job;
                     }
-                    var next_idx = std.atomic.Value(usize).init(0);
-                    const Worker = struct {
-                        fn run(all: []*UnitEmitJob, counter: *std.atomic.Value(usize)) void {
-                            while (true) {
-                                const i = counter.fetchAdd(1, .monotonic);
-                                if (i >= all.len) return;
-                                all[i].run();
+                    if (jobs.len > 0) {
+                        var next_idx = std.atomic.Value(usize).init(0);
+                        const Worker = struct {
+                            fn run(all: []*UnitEmitJob, counter: *std.atomic.Value(usize)) void {
+                                while (true) {
+                                    const i = counter.fetchAdd(1, .monotonic);
+                                    if (i >= all.len) return;
+                                    all[i].run();
+                                }
                             }
+                        };
+                        const n_workers = @min(jobs.len, @min(std.Thread.getCpuCount() catch 1, 4));
+                        const threads = try allocator.alloc(std.Thread, n_workers - 1);
+                        var spawned: usize = 0;
+                        for (threads) |*t| {
+                            t.* = std.Thread.spawn(.{}, Worker.run, .{ jobs, &next_idx }) catch break;
+                            spawned += 1;
                         }
-                    };
-                    const n_workers = @min(jobs.len, @min(std.Thread.getCpuCount() catch 1, 4));
-                    const threads = try allocator.alloc(std.Thread, n_workers - 1);
-                    var spawned: usize = 0;
-                    for (threads) |*t| {
-                        t.* = std.Thread.spawn(.{}, Worker.run, .{ jobs, &next_idx }) catch break;
-                        spawned += 1;
+                        Worker.run(jobs, &next_idx);
+                        for (threads[0..spawned]) |t| t.join();
                     }
-                    Worker.run(jobs, &next_idx);
-                    for (threads[0..spawned]) |t| t.join();
                     for (jobs, 0..) |job, jbi| {
                         if (job.err != null) {
                             std.Io.Dir.cwd().deleteFile(io, job.tmp_path) catch {};
@@ -1578,6 +1665,7 @@ fn run(init: std.process.Init) !void {
                         }
                     }
                 }
+                if (entry_err == null) shared_symbols.finish();
                 if (entry_err == null) {
                     const rtmp = try std.fmt.allocPrint(allocator, "{s}.entry.{d}.0.{s}", .{ deps_obj, getProcessId(), obj_ext });
                     emitter.emitObjectFile(rtmp) catch |e| {
@@ -1602,15 +1690,20 @@ fn run(init: std.process.Init) !void {
                 }
             }
 
-            if (deps_needed) {
+            if (deps_needed and !split_dep_units) {
                 try finish_deps(&deps_job, deps_thread, deps_obj, io);
             }
             if (entry_err) |e| return e;
 
             const out_path = if (is_build) final_bin.? else aot_tmp.?;
-            var objs = try allocator.alloc([]const u8, 1 + link_objs.items.len);
-            objs[0] = deps_obj;
-            for (link_objs.items, 0..) |o, i| objs[1 + i] = o;
+            const objs = if (split_dep_units)
+                link_objs.items
+            else blk: {
+                const all = try allocator.alloc([]const u8, 1 + link_objs.items.len);
+                all[0] = deps_obj;
+                for (link_objs.items, 0..) |o, i| all[1 + i] = o;
+                break :blk all;
+            };
             try emitter.linkObjects(objs, out_path, io);
             linked_split = true;
         }
