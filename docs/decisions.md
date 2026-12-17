@@ -1174,7 +1174,7 @@ Validação: `leave_test.ei` 12/12 (inclui regressão `val break = 1`) +
 `samples/`, `src/std/` e `language_tour.md` (só histórico/roadmap).
 
 ## ADR 70: Anotação `@Int32` para `int` de 32 bits no FFI
-**Status:** Aprovado (testes)
+**Status:** Aprovado (testes) — **emendado pelo ADR 80** (anotação passou a ser por posição: função = só retorno, parâmetro = só aquele parâmetro)
 **Data:** Setembro 2026
 
 **Contexto:**
@@ -1626,3 +1626,51 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 
 
+## ADR 80: `@Int32` por posição (parâmetro e retorno) no FFI
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+**Emenda:** ADR 70
+
+**Contexto:**
+1. O ADR 70 fez `@Int32` na função marcar o retorno **e todos** os parâmetros `Int` como `i32`. Assinaturas C reais misturam larguras na mesma função: `LLVMConstInt(LLVMTypeRef, unsigned long long, LLVMBool)` (64/64/32), `LLVMCreateStringAttribute(..., unsigned KLength, ..., unsigned VLength)`, `LLVMAddAttributeAtIndex(..., unsigned Idx, ...)`, `fseek(FILE*, long, int)`.
+2. Com a anotação por função só existem dois extremos errados: com `@Int32` o argumento 64-bit é truncado (inviabiliza `LLVMConstInt`); sem `@Int32` um `i64` é passado onde o C lê `int` (funciona por acidente em registrador no SysV arm64/x86-64, mas é ABI não-portável e quebra retornos negativos). O Slice 0 de self-hosting (`samples/selfhost_llvm_smoke.ei`) esbarrou nisso no primeiro binding real.
+3. O parser já parseava anotações por parâmetro (`Param.annotations`), mas o checker as rejeitava e o emissor as ignorava.
+
+**Decisão:**
+1. `@Int32` em **parâmetro** de função de bloco `lib`: aquele parâmetro (se `Int`) vira `i32`; os demais `Int` continuam `i64`.
+2. `@Int32` na **função** de `lib`: marca **apenas o retorno** como `int` (`i32` + `sext` na volta); não afeta parâmetros.
+3. Checker (`inferLibDecl`): em `lib`, só `@Int32` é aceito em parâmetro e só sobre tipo `Int`; outra anotação ou tipo é `TypeError`. Fora de `lib`, anotações em parâmetro continuam rejeitadas (regra da Phase 94).
+4. Quebra de código externo que usava `@Int32` na função esperando parâmetros 32-bit é aceita: o projeto está em beta, sem versão final. No repo, a migração toca `samples/tests/ffi_int_sign_test.ei` e `samples/selfhost_llvm_smoke.ei`.
+
+**Cobertura:**
+- `samples/tests/ffi_int_sign_test.ei`: `mixInt(@Int32 a: Int, b: Int, @Int32 c: Int): Int` (mistura 32/64 com `long long` no retorno) e `@Int32 gtIntMax(x: Int): Int` (anotação de função afeta só o retorno; `x` permanece 64-bit).
+- `samples/tests/ffi_int32_param_type_xfail_test.ei`: `@Int32` em parâmetro não-`Int` falha no checker.
+- `samples/selfhost_llvm_smoke.ei`: bindings reais (`LLVMConstInt`, `LLVMFunctionType`, `LLVMVerifyModule`) com anotação por posição.
+
+**Pendências:**
+- `unsigned` de 32 bits em retorno (ex.: `LLVMGetEnumAttributeKindForName`) deveria zero-estender; `@Int32` hoje sign-estende. Os valores reais são pequenos; se aparecer caso com bit 31, introduzir `@UInt32` (ou largura+sign na anotação).
+
+## ADR 81: Operadores bitwise em `Int` (`&`, `|`, `^`, `~`, `<<`, `>>`)
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. O self-hosting precisa de operações de bits (hash, máscaras, offsets, flags, UTF-8). O gap G1 de `docs/self-hosting-readiness.md` registrou que a linguagem não tinha nenhuma: o lexer marcava `&` como token inválido, `<`/`>` não tinham formas duplas e não havia desugaring nem emissão.
+2. `|` já era token (`.pipe`) usado em tipos união; `&&`/`||` já existiam para lógica. `>>` não pode ser um token único no lexer sem quebrar genéricos aninhados (`List<List<Int>>`).
+
+**Decisão:**
+1. Tokens novos: `&` (`.amp`), `^` (`.caret`), `~` (`.tilde`), `<<` (`.shift_left`); `|` reutiliza `.pipe`; `>>` é reconhecido no parser de expressão quando dois tokens `.greater` são adjacentes (o lexer continua emitindo `>` simples, preservando genéricos aninhados).
+2. Operadores binários exigem `Int` nos dois lados (`TypeError` caso contrário, sem promoção de `Double`); `~` exige `Int`. Resultado é sempre `Int`.
+3. `>>` é shift aritmético à direita (preserva sinal — `Int` é assinado em 64 bits); a contagem de shift é mascarada em 6 bits (`& 63`, como Kotlin/JVM) para nunca gerar poison no LLVM; não há variante lógica (`>>>`) nem `@UInt32` nesta decisão.
+4. Precedência (mais justa para mais frouxa): unário `~`, `* / %`, `+ -`, `as`/`is`, `<< >>`, `&`, `^`, `|`, comparações, `== !=`, `of`, `&&`, `||`.
+5. Emissão LLVM: `LLVMBuildAnd`, `LLVMBuildOr`, `LLVMBuildXor`, `LLVMBuildShl`, `LLVMBuildAShr`, `LLVMBuildNot`.
+
+**Cobertura:**
+- `samples/tests/bitwise_ops_test.ei`: `&`, `|`, `^`, `~`, `<<`, `>>` (incluindo `-8 >> 1 == -4`), precedência, combinação com `&&` e contagem de shift mascarada em 6 bits (`1 << 64 == 1`, `1 << -1`).
+- `samples/tests/bitwise_double_xfail_test.ei` e `bitwise_tilde_double_xfail_test.ei`: `Double` em operador bitwise (binário e `~`) falha no checker.
+
+**Pendências:**
+- Shift lógico à direita (`>>>`) e operador `~`/bitwise sobrecarregável para tipos customizados (hoje só `Int`, como os demais operadores primitivos).
+- `@UInt32`/unsigned no FFI continua independente (ver ADR 80).

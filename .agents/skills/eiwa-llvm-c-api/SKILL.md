@@ -51,7 +51,7 @@ const r = llvm.LLVMBuildCall2(b, fn_ty, fn, &args, n, ""); // fn_ty, not callee 
 - Changing the explicit pointee type is **free at the IR level** (all pointers are `ptr`); it changes semantics of the load. Get it from `LLVMGetAllocatedType`/`LLVMGlobalGetValueType`, not from guesses.
 - `LLVMPointerType(elem, 0)` (legacy) is not used; keep it that way.
 - `LLVMStructCreateNamed` + `LLVMStructSetBody` is required for recursive types (`EiwaExceptionFrame`); never `StructTypeInContext` for self-referential shapes.
-- Integer constants must match the declared width: a `i32` argument built with `LLVMConstInt(i64ty, ...)` verifies but miscompiles downstream after truncation. `Bool` is `i1`; C `int` is `i32` with sign extension on the way back (`@Int32` in Eiwa FFI).
+- Integer constants must match the declared width: a `i32` argument built with `LLVMConstInt(i64ty, ...)` verifies but miscompiles downstream after truncation. `Bool` is `i1`; C `int` is `i32` with sign extension on the way back (`@Int32` in Eiwa FFI, per position — function = return, parameter = that parameter; ADR 80).
 
 ## Lifetime and ownership (the part Boehm GC does not cover)
 
@@ -103,7 +103,7 @@ Compare: object bytes when possible; otherwise normalized `.ll` (names stripped)
 
 ## Zig → Eiwa FFI port notes
 
-The self-hosted emitter reaches the same functions via `lib` blocks (see `docs/language_tour.md` §16): `Pointer` for every `LLVM*Ref`, `Int` for `LLVMBool`/enums with `@Int32` where C says `int`, `Void` for `void`, `Pointer + Int` for `(char*, len)` arguments.
+The self-hosted emitter reaches the same functions via `lib` blocks (see `docs/language_tour.md` §16): `Pointer` for every `LLVM*Ref`, `Int` for `LLVMBool`/enums with `@Int32` per position where C says `int` (function = return, parameter = that parameter; ADR 80), `Void` for `void`, `Pointer + Int` for `(char*, len)` arguments.
 
 Supported today and needed here:
 - out-parameters (`LLVMVerifyModule(&err)`, `GetTargetFromTriple(&target, &err)`) via `Memory.alloc<T>` slots;

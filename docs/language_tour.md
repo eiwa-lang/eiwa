@@ -2044,7 +2044,7 @@ Annotated `lib` blocks instruct the compiler and linker on how to process native
 - **`@Source` (Vendored C Sources)**: Appends a C source file to the compilation, e.g. `@Source("src/runtime/third_party/mylib/mylib.c")`. Use for vendored C libraries compiled together with the program.
 - **`@Define` (Preprocessor Definitions)**: Appends a `-D<NAME>` or `-D<NAME=value>` flag when compiling vendored C sources, e.g. `@Define("MYLIB_BUFFER_SIZE=4096")`.
 - **`@Alias` (Name Mapping)**: Placed on individual functions inside `lib` blocks to map Eiwa `camelCase` function names to the corresponding C `snake_case` library functions. Also accepted on `type` primary-constructor properties to rename the serialized field (see §21.5).
-- **`@Int32` (32-bit C `int`)**: Marks a foreign function whose C signature uses 32-bit `int` in a position declared as Eiwa `Int` (Eiwa `Int` is always 64-bit). Applies to the return type and to `Int` parameters: the declaration is emitted as `i32`, arguments are truncated on the way in, and results are sign-extended back to 64-bit on the way out. Without it, a negative C `int` return arrives zero-extended (C `-1` reads as `4294967295`). Use it whenever the C header says `int`; leave it off for `long`, `size_t`, `ssize_t` and `time_t`, which are already 64-bit:
+- **`@Int32` (32-bit C `int`, per position)**: Marks a C `int` position declared as Eiwa `Int` (Eiwa `Int` is always 64-bit). On a **parameter** it marks only that parameter; on the **function** it marks only the return. Marked positions are emitted as `i32`: arguments are truncated on the way in, and a 32-bit return is sign-extended back to 64-bit on the way out. Without it, a negative C `int` return arrives zero-extended (C `-1` reads as `4294967295`). Use it per position exactly where the C header says `int`; leave `long`, `size_t`, `ssize_t` and `time_t` unannotated (already 64-bit). Mixed-width signatures stay exact:
 
 ```kotlin
 @Source("int_sign_helpers.c")
@@ -2052,8 +2052,14 @@ lib NativeSign {
     @Alias("eiwa_neg_one")
     @Int32
     fun negOne(): Int
+
+    // C: long long eiwa_mix_int(int a, long long b, int c)
+    @Alias("eiwa_mix_int")
+    fun mixInt(@Int32 a: Int, b: Int, @Int32 c: Int): Int
 }
 ```
+
+Only `lib` parameters accept `@Int32`, and only on `Int` (see ADR 80).
 
 ### 16.1 Self-Contained Library Bindings
 
@@ -3273,6 +3279,7 @@ Eiwa provides two core primitive numerical types for high-performance systems pr
 
 * **Literals**: `42`, `-10`, `0`.
 * **Arithmetic**: Supports `+`, `-`, `*`, `/` and `%` (remainder, truncated sign — `17 % 5 == 2`, `(-17) % 5 == -2`). Custom types overload `%` via `operator fun rem`.
+* **Bitwise**: Supports `&` (and), `|` (or), `^` (xor), `~` (unary not), `<<` (shift left) and `>>` (arithmetic shift right, sign-preserving) on `Int` only — mixing `Double` is a `TypeError`. Shift counts are masked to 6 bits (`& 63`), so `1 << 64 == 1`. Precedence, tightest first: unary `~`, `* / %`, `+ -`, `as`/`is`, `<< >>`, `&`, `^`, `|`, comparisons, equality, `&&`, `||`.
 * **Conversions**:
   * `.toDouble()`: Converts `Int` to a 64-bit `Double`.
   * `.toInt()`: Returns `this` (`Int`).

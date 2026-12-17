@@ -1510,12 +1510,28 @@ pub fn inferLibDecl(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaT
         for (f.params) |p| {
             // A varargs parameter (`T...`) maps to the C `...` tail: it is NOT a
             // fixed parameter of the function signature (Phase 66).
-            if (p.is_varargs) continue;
+            if (p.is_varargs) {
+                if (p.annotations.len > 0) {
+                    self.reportError(func.line, func.column, "TypeError: Annotations are not allowed on varargs parameter '{s}' of '{s}.{s}'.", .{ p.name, l.name, f.name });
+                    return error.TypeError;
+                }
+                continue;
+            }
             const p_t = if (p.type_ref) |tr| try self.resolveTypeRef(tr) else blk: {
                 const v = try self.allocator.create(EiwaType);
                 v.* = .Void;
                 break :blk v;
             };
+            for (p.annotations) |ann| {
+                if (!std.mem.eql(u8, ann.name, "Int32")) {
+                    self.reportError(func.line, func.column, "TypeError: Unknown parameter annotation '@{s}' on '{s}.{s}'.", .{ ann.name, l.name, f.name });
+                    return error.TypeError;
+                }
+                if (p_t.* != .Int) {
+                    self.reportError(func.line, func.column, "TypeError: '@Int32' on parameter '{s}' of '{s}.{s}' requires type Int.", .{ p.name, l.name, f.name });
+                    return error.TypeError;
+                }
+            }
             try param_types.append(p_t);
         }
         const fn_type = try self.allocator.create(EiwaType);

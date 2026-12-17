@@ -76,6 +76,7 @@ zig build test
 * [docs/decisions.md](docs/decisions.md): ADRs (Architecture Decision Records). **Read before introducing new patterns or changing existing decisions** to avoid rework.
 * [docs/language_tour.md](docs/language_tour.md): Full Eiwa syntax reference. Use when writing samples, tests, or `.ei` code examples.
 * [docs/roadmap.md](docs/roadmap.md): Phase history, completed tasks, and pending features. Read to identify the current project state.
+* [docs/self-hosting-readiness.md](docs/self-hosting-readiness.md): Stage 0 readiness gaps, verdict, and Slice 0 result before Stage 1. Read before any self-hosting work.
 * [docs/setup.md](docs/setup.md): Dependency installation and environment setup. Only needed during initial setup.
 
 ---
@@ -110,6 +111,7 @@ Eiwa has **NO implementation inheritance** (`class`, `open`, `abstract`, and `ov
 5. **No Placeholders:** When writing Eiwa examples or test cases, write complete, working assertions.
 6. **Task Status Tracking:** Refer to [docs/roadmap.md](docs/roadmap.md) for the historic roadmap, completed phases, and pending features.
 7. **Composition Type System:** NEVER use `class`, `open`, `abstract`, or `override`. Always use `type`, `contract`, `skill`, `object`, and `implement`.
+8. **No Comments by Default:** Do not write comments in code. Keep a comment only when its absence would cause real confusion (e.g. an ABI quirk, a magic constant with non-obvious meaning) or the code is genuinely complex — one short line explaining why, not what.
 
 ---
 

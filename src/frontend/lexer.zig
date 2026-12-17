@@ -89,10 +89,12 @@ pub const Lexer = struct {
                 }
                 return self.makeToken(.bang);
             },
-            '<' => self.makeToken(if (self.match('=')) .less_eq else .less),
+            '<' => if (self.match('<')) self.makeToken(.shift_left) else self.makeToken(if (self.match('=')) .less_eq else .less),
             '>' => self.makeToken(if (self.match('=')) .greater_eq else .greater),
-            '&' => self.makeToken(if (self.match('&')) .and_and else .invalid),
+            '&' => self.makeToken(if (self.match('&')) .and_and else .amp),
             '|' => self.makeToken(if (self.match('|')) .or_or else .pipe),
+            '^' => self.makeToken(.caret),
+            '~' => self.makeToken(.tilde),
             '?' => self.makeToken(if (self.match('.')) .question_dot else if (self.match(':')) .elvis else .question),
             '"' => self.string(),
             else => self.makeToken(.invalid),

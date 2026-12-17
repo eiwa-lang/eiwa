@@ -4293,26 +4293,32 @@ pub const LLVMEmitter = struct {
         if (has_int32 and returns_int) {
             ret_type = llvm.LLVMInt32TypeInContext(self.context);
         }
-        if (has_int32) {
-            for (0..fixed_count) |i| {
-                var is_int = false;
-                if (func_node.resolved_type) |rt| {
-                    if (rt.* == .Function and i < rt.Function.params.len) {
-                        is_int = rt.Function.params[i].* == .Int;
+        for (0..fixed_count) |i| {
+            var param_int32 = false;
+            for (f.params[i].annotations) |ann| {
+                if (std.mem.eql(u8, ann.name, "Int32")) {
+                    param_int32 = true;
+                    break;
+                }
+            }
+            if (!param_int32) continue;
+            var is_int = false;
+            if (func_node.resolved_type) |rt| {
+                if (rt.* == .Function and i < rt.Function.params.len) {
+                    is_int = rt.Function.params[i].* == .Int;
+                }
+            }
+            if (!is_int and i < f.params.len) {
+                if (f.params[i].type_ref) |ptr| {
+                    if (ptr.resolved_type) |prt| {
+                        is_int = prt.* == .Int;
+                    } else {
+                        is_int = std.mem.eql(u8, ptr.name, "Int");
                     }
                 }
-                if (!is_int and i < f.params.len) {
-                    if (f.params[i].type_ref) |ptr| {
-                        if (ptr.resolved_type) |prt| {
-                            is_int = prt.* == .Int;
-                        } else {
-                            is_int = std.mem.eql(u8, ptr.name, "Int");
-                        }
-                    }
-                }
-                if (is_int) {
-                    param_types[i] = llvm.LLVMInt32TypeInContext(self.context);
-                }
+            }
+            if (is_int) {
+                param_types[i] = llvm.LLVMInt32TypeInContext(self.context);
             }
         }
 

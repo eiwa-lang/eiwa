@@ -300,6 +300,12 @@ pub fn inferUnaryExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Eiw
             return error.TypeError;
         }
         t.* = op_type.*;
+    } else if (u.operator == .tilde) {
+        if (op_type.* != .Int) {
+            self.reportError(node.line, node.column, "TypeError: Operator '~' requires an Int operand, but got {f}.", .{op_type.*});
+            return error.TypeError;
+        }
+        t.* = .Int;
     } else {
         self.reportError(node.line, node.column, "TypeError: Unknown unary operator.", .{});
         return error.TypeError;
@@ -428,6 +434,13 @@ pub fn inferBinaryExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
         },
         .eq_eq, .bang_eq, .less, .greater, .less_eq, .greater_eq => {
             t.* = .Bool;
+        },
+        .amp, .pipe, .caret, .shift_left, .shift_right => {
+            if (left_type.* != .Int or right_type.* != .Int) {
+                self.reportError(node.line, node.column, "TypeError: Bitwise operators require Int operands, but got {f} and {f}.", .{ left_type.*, right_type.* });
+                return error.TypeError;
+            }
+            t.* = .Int;
         },
         .kw_of => {
             const node_ident = try self.allocator.create(ASTNode);
