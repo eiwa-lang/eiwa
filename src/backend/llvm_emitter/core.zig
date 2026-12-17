@@ -5225,7 +5225,7 @@ pub const LLVMEmitter = struct {
             const manifest_path = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{obj_path});
             const fresh = fileExistsStatic(io, obj_path) and self.depsManifestFresh(io, manifest_path);
             if (!fresh) {
-                const tmp = try std.fmt.allocPrint(self.allocator, "{s}.tmp.{d}.{d}", .{ obj_path, @as(u32, @intCast(std.c.getpid())), ci });
+                const tmp = try std.fmt.allocPrint(self.allocator, "{s}.tmp.{d}.{d}", .{ obj_path, getProcessId(), ci });
                 const tmp_dep = try std.fmt.allocPrint(self.allocator, "{s}.d", .{tmp});
                 const tmp_manifest = try std.fmt.allocPrint(self.allocator, "{s}.deps", .{tmp});
                 var cargv = ArrayList([]const u8).init(self.allocator);
