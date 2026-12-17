@@ -7,6 +7,7 @@
 #   3. eiwac test                   (full native suite; skip with --skip-native)
 #   4. JIT vs AOT parity            (stdout+stderr+exit code, fixed sample list)
 #   5. determinism                  (two cold builds -> identical deps object)
+#   6. multi-module generic type    (build + run; entry unit must not stub sibling unit symbols)
 #
 # Usage: scripts/guardrails.sh [--skip-build] [--skip-native]
 # Full run takes ~2 minutes (the native suite dominates).
@@ -102,6 +103,17 @@ if cmp -s "$work/det.a.bin" "$work/det.b.bin"; then
     pass "binary identical"
 else
     printf '  info  binary bytes differ (linker UUID); objects are the gate\n'
+fi
+
+printf '== multi-module generic type\n'
+cache="$work/cache.generic"
+if ( cd "$root" && EIWA_CACHE_DIR="$cache" "$eiwac" build -o "$work/generic_mod.bin" \
+        samples/tests/fixtures/generic_module/main.ei > "$work/generic.log" 2>&1 ) && \
+   [ "$("$work/generic_mod.bin")" = "43" ]; then
+    pass "generic type in imported module"
+else
+    fail "generic type in imported module"
+    tail -8 "$work/generic.log" | sed 's/^/    /'
 fi
 
 if [ -n "${EIWA_GUARD_PROJECT:-}" ]; then

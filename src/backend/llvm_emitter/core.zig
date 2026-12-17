@@ -1468,19 +1468,15 @@ pub const LLVMEmitter = struct {
                         try self.recordSymbolName(fname, stmt);
                     }
                 } else if (stmt.data == .type_decl) {
-                    // Generic templates are not emitted directly; only monomorphized
-                    // instances (which have generic_params empty) produce code.
                     const is_template = stmt.data.type_decl.generic_params.len > 0 and (stmt.data.type_decl.methods.len == 0 or stmt.data.type_decl.methods[0].data.fun_decl.resolved_c_name == null);
-                    if (is_template) continue;
                     const t_name = stmt.data.type_decl.resolved_c_name orelse stmt.data.type_decl.name;
-                    // Dep-owned type (entry unit): the deps object holds the
-                    // ctor, methods and vtables — reference them extern.
                     const skip_dep_owned = split and is_entry and dep_owned_types.contains(t_name);
                     const own_type = own_body and !skip_dep_owned and (!split or (type_owner.get(t_name) orelse m) == m);
 
                     if (split) {
                         if (own_type) try owned_names.put(t_name, {}) else try foreign_names.put(t_name, {});
                     }
+                    if (is_template) continue;
 
                     for (stmt.data.type_decl.methods) |m_node| {
                         if (m_node.data != .fun_decl) continue;

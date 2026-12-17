@@ -1,0 +1,3 @@
+import { holderScore } from "helper"
+
+println(holderScore(21).toString())

@@ -7,9 +7,9 @@ This doc records what is verified today, what blocks self-hosting, and the next 
 
 ## Verdict
 
-The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 81, closing G1). Still missing before Stage 1: Linux verification, determinism (G4) and the scale/throughput number (G3). No Eiwa program larger than ~7.8k lines (the stdlib) has ever been compiled.
+The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 81, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still missing before Stage 1: Linux verification and diagnostics/golden harness (G5/G6).
 
-So: do **not** start porting passes. Close G3/G4 first, then start the slice ladder.
+So: do **not** start porting passes. Close G5/G6 first, then start the slice ladder.
 
 | Gate | State | Confidence |
 |---|---|---|
@@ -18,13 +18,13 @@ So: do **not** start porting passes. Close G3/G4 first, then start the slice lad
 | Type system + generics | OK (monomorphization in `type_checker/`) | high |
 | Diagnostics + source locations | Exists in Zig (ADR 49); **API for Eiwa code unverified** | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
-| Deterministic output | Cache exists (ADR 58/78); **byte-equality unverified** | none |
-| Test coverage | 1037 native tests, all green | high |
+| Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
+| Test coverage | 1045 native tests pass; 3 env failures (LSP bin/eiwa, httpbin) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
-| Scale (a compiler-sized Eiwa program) | **Unproven** | none |
-| Compile-time throughput at that scale | **Unmeasured** | none |
+| Scale (a compiler-sized Eiwa program) | Measured on synthetic 40,603-line / 40-module project (2026-12-17) | medium |
+| Compile-time throughput at that scale | Cold default build median 0.84s (0.83–0.86), RSS ~430 MB; release 1.53s / 488 MB | medium |
 
 ## Evidence (reproduce before trusting this doc)
 
@@ -47,13 +47,12 @@ ls samples/tests/*_test.ei | wc -l                 # 239 files -> 1037 test bloc
 The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 80); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works with `-L<llvm>/lib -lLLVM-21` (warns "unused during compilation" but reaches the linker). Still unproven: Linux link flags, `LLVMBool` return values in the negative range, callbacks.
 Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` is `LLVMAbortProcessAction` and aborts the whole process even inside the JIT host. `@Int32` used to apply to **all** `Int` parameters of a function, making `LLVMConstInt(Ty, unsigned long long, LLVMBool)` unrepresentable — fixed by ADR 80 (per-position `@Int32`).
 
-### G3 — Scale unproven. **High risk.**
-The compiler is 41.5k Zig lines; the largest Eiwa programs are stdlib (7.8k), LSP (3.8k), CLI (1.7k). Nothing demonstrates that a 20–40k-line Eiwa module graph compiles, type-checks and emits within usable time/memory.
-Action: after Slice 0, generate a synthetic 40k-line Eiwa program (concatenated modules, not one file) and record clean compile time + peak RSS. This is the number that decides whether Stage 1 is feasible, not a language feature.
+### G3 — Scale. **Measured on a 40,603-line synthetic project (2026-12-17); corpus is limited.**
+Generator: 40 modules × ~1000 lines (generic function `wrap<T>`, enum, type, chained `step_k` functions with `while`/`%`/string literals) plus a `main` calling one exported function per module. Cold-build results (`EIWA_CACHE_DIR` fresh, `--release` off): real 0.84 / 0.86 / 0.83 s (median 0.84s, spread 0.83–0.86), user ~0.84s, peak RSS 429.9 / 428.0 / 430.7 MB (≈411 MiB). `--release`: 1.53s, 488 MB. Output binary ran and printed the expected `153150`. Limits: bodies are arithmetic/while heavy — no collections, contracts/skills, unions, or generics beyond `wrap<T>`; not the real CLI/LSP codebases. Re-measure on the real CLI+LSP+stdlib graph before Stage 1.
+The generator initially exposed G8 (generic type in a module): fixed 2026-12-17. Re-run with the generic template back in every module (40,203 lines): 0.90s, 458 MB, output `176386`.
 
-### G4 — Determinism unverified. **Gate.**
-Cache keys (ADR 58/78) assume determinism, and Stage 1/Stage 2 comparison is meaningless without it. Not verified: two builds of the same source producing byte-identical `.o`; emission order independent of hash-map iteration; no addresses/UUIDs in symbols.
-Action: build the same sample twice, `cmp` the objects; then do it with `EIWA_DUMP_IR` and a normalized `.ll` diff. Any nondeterminism gets one written explanation here, not a silent skip.
+### G4 — Determinism. **Verified on a 12-sample corpus (2026-12-17); debug/cross targets pending.**
+Two cold-cache `--release` builds of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: debug-mode builds (`mem2reg`) and cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
 
 ### G5 — Diagnostics API for Eiwa code. **Unknown.**
 Diagnostics/ICE exist (`src/core/diagnostics.zig`, ADR 49), but a self-hosted frontend needs spans, snippets and multi-error reporting *callable from Eiwa*. Unknown whether anything beyond `Exception` is exposed.
@@ -65,6 +64,10 @@ Action: after Slice 0, capture `.ll` for ~10 representative samples as the initi
 
 ### G7 — Documentation drift. **Low, partially fixed.**
 `AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md`'s module map was not re-verified against the tree.
+
+### G8 — Cross-module generic type duplicate symbol. **Fixed (2026-12-17).**
+Root cause: a generic template (`type Holder<T>`) declares its constructor symbol in every unit; the entry root unit's stub pass excluded only dep-owned names from stubbing and did not know the generic template constructor belonged to a sibling entry module. The root emitted a `stub` definition for `_m000_Holder` while the sibling unit emitted the real constructor body, so the linker saw two definitions.
+Fix (`src/backend/llvm_emitter/core.zig`, ownership sets): the template constructor name is now recorded in `owned_names`/`foreign_names` before the `is_template` skip, using the same ownership rule as non-generic types; template methods keep their previous behavior (stubbed only where missing). Guard: `scripts/guardrails.sh` builds and runs `samples/tests/fixtures/generic_module/main.ei` (generic type in `helper.ei`, expects `43`). Verified repros `g8` (Holder used by main), `g8b` (no generic), `g8c` (generic declared, not used) all link and run.
 Action: verify the architecture map in the next docs touch; anchor on symbols, not paths.
 
 ## What already works (do not rebuild)
@@ -109,8 +112,8 @@ Each slice gates on: verifier-clean module, normalized `.ll` equal to Stage 0 on
 All of:
 - G1 resolved (bitwise operators shipped, ADR 81).
 - Slice 0 green on macOS and Linux.
-- G4 measured: two identical builds produce identical objects, or the difference is explained and documented.
-- G3 measured: 40k-line synthetic graph compiled; wall time and peak RSS recorded here.
+- G4 measured: two identical builds produce identical objects, or the difference is explained and documented (12 samples green; extend corpus before Stage 1).
+- G3 measured: 40k-line project compiled; wall time and peak RSS recorded here (synthetic done 2026-12-17; re-measure on the real CLI+LSP+stdlib graph before Stage 1).
 - G5 decided: span/reporter API named and available to Eiwa.
 - G6 started: initial `.ll` golden corpus committed.
 - `docs/architecture.md` module map verified; stage-bump checklist updated in the same PR.
