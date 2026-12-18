@@ -19,7 +19,7 @@ Converts raw source code strings into a stream of tokens. It handles keyword rec
 ### Parser (`parser/core.zig`)
 A Recursive Descent Parser that consumes tokens and builds an Abstract Syntax Tree (AST), split across `core.zig` (driver + program/module), `declaration.zig` (types, contracts, skills, objects, `init`, `test` blocks), `statement.zig` and `expression.zig` (precedence climbing).
 - Implements statement parsing (variables, conditionals, loops).
-- Implements expression parsing based on precedence (assignments, equality, math, method calls, property access).
+- Implements expression parsing in precedence layers (recursive descent: ternary, elvis, `||`, `&&`, equality, `of`, comparison, bitwise, shifts, casts, add, mul, unary, call/primary).
 - Generates data structures defined in `ast.zig`.
 
 ---
@@ -46,10 +46,10 @@ The most critical part of the compiler. It ensures mathematical and logical corr
 - **AST Desugaring**: Transforms high-level constructs into low-level method calls (e.g., converting `a + b` to `a.plus(b)` dynamically).
 - **Compatibility Layer (`compat.zig`)**: Adapts Zig 0.16.0 unmanaged `std.ArrayList(T)` to provide managed-like ergonomics with direct `.items` slice access and formatted text writers (`.print(...)`, `.writeAll(...)`), isolating toolchain breaking changes from compiler passes.
 
-### Coroutines Stackless (`coroutines.zig`, `coroutines_transform.zig`)
+### Coroutines Stackless (`coroutines_transform.zig`, `coroutine_*.zig`)
 Eiwa's concurrency model is **cooperative stackless coroutines** (Kotlin-style `task {}`/`await()`), with no C coroutine runtime (neco removed, 2026-08). The compiler rewrites suspending task bodies into **state machines** (heap `Continuation` objects) driven by an Eiwa-pure `Scheduler`:
-- **Detection** (`coroutines.zig`): post-typecheck pass seeds `@Suspend` stdlib methods and computes the transitive closure of suspend functions (`fun_decl.is_suspend`).
-- **Transform** (`coroutines_transform.zig`): rewrites `task { }`/`.await()`/`sleep`/`yield` into generated `__TaskBlockN` continuation types (`resume()` as a `switch(label)` state machine), promoting captured/live locals to continuation body fields. Awaits inside state-machine bodies register the caller as a **waiter** (`StackTask.awaitCoop`, FIFO chain) and suspend; the awaited task's done state reschedules the waiters.
+- **Entry/orchestration** (`coroutines_transform.zig`): `transformProgram`/`transformModule` sweep every module in the registry, reuse memoized suspend checks, and lower `task { }`/`.await()`/`sleep`/`yield` into `Scheduler` calls plus generated `__TaskBlockN` continuation types (`resume()` switch state machines).
+- **Support modules:** `coroutine_syntax.zig` (`hasTaskOrAwait`, `containsAwait`, `containsTrueSuspend`, task/await/cooperative predicates and AST builders), `coroutine_engine.zig` (state-machine rewriting of statements/branches/try, `machineBuildStmts`, `buildResume`, `containsSuspendMarker`), `coroutine_captures.zig` (captured/free variable analysis) and `coroutine_ctx.zig` (per-transform context, generated-type and suspend-site caches).
 - **Runtime** (`src/std/coroutines.ei`): `Scheduler` (intrusive FIFO + timer heap + virtual clock), `StackTask<T>`, `Continuation` contract. Suspension points (`sleep`/`sleepMs`/`yield`) reach OS primitives via FFI (`nanosleep`/`sched_yield`/`poll`).
 - GC-safe by construction: suspended state lives in heap objects, so the conservative OS-stack scan covers everything — no stack switching, no shadow stack.
 
@@ -60,8 +60,8 @@ Eiwa's concurrency model is **cooperative stackless coroutines** (Kotlin-style `
 Eiwa compiles directly to **LLVM IR** via the LLVM C API, delivering instant feedback loops during development and extreme performance in production.
 
 ### 3.1. LLVM IR Emitter (`src/backend/llvm_emitter/`)
-The primary backend (and the only one since ADR 48), wired to the LLVM C API from Zig (LLVM 21).
-- **Scripts (`eiwac run file.ei`) / `eiwac test`**: the resolved AST is lowered to LLVM IR in memory and executed through a JIT engine (OrcJIT) — no intermediate files on disk.
+The primary backend (and the only one since ADR 48), wired to the LLVM C API from Zig (LLVM 21). Submodules: `c_bindings.zig` (`@cImport` of `llvm-c/` Core, Target, TargetMachine, ExecutionEngine, Analysis, BitWriter, PassBuilder), `types.zig` (Eiwa → LLVM type mapping), `core.zig` (module/prologue/declarations/ownership/target/emission/linking), `expression.zig` and `statement.zig` (IR lowering), `windows_sjlj.zig` (setjmp/longjmp ABI helpers).
+- **Scripts (`eiwac run file.ei`) / `eiwac test`**: the resolved AST is lowered to LLVM IR in memory and executed through LLVM's legacy ExecutionEngine (MCJIT: `LLVMCreateExecutionEngineForModule`; ADR 46 calls it OrcJIT, but the code path is MCJIT) — no intermediate files on disk.
 - **Projects (`eiwa run` → `eiwac run --aot`)**: build-if-stale into the binary cache, then `exec` the cached native binary.
 - **`build`**: the IR is emitted to an object file and linked into a native binary (`cc`, or `zig cc` when cross-compiling, ADR 57). Dev builds run only `mem2reg`; `--release` runs the full `default<O3>` pipeline (ADR 46).
 - Native FFI to system libraries (Boehm GC, libcurl, libpq, POSIX) via LLVM extern declarations.
@@ -72,12 +72,15 @@ The primary backend (and the only one since ADR 48), wired to the LLVM C API fro
 The resolved AST is not always lowered as a single module. `main.zig` picks one of three paths:
 
 1. **Binary cache hit** (`~/.eiwa/cache/bin/<sha256>`): the key hashes the whole import closure's sources, the `eiwac` executable itself (which embeds the stdlib), target, codegen flags and the monomorphization pool signature. A hit copies the cached binary and skips the backend entirely (~0.01–0.03s).
-2. **Split emission (default for host builds)**: two units — **deps** (std + `--module-path` dependencies, cached as `~/.eiwa/cache/objects/<hash>.o`) and **entry** (project code, re-emitted every build) — linked together by one `cc` call. Symbol ownership between units follows a fixed protocol: shared mutable runtime state, GC ctor and `main` belong to the entry unit; helpers/lambdas are `internal`; types, functions and vtables are defined by the owning unit and `extern` elsewhere; every unit pre-declares the complete vtable set (for `is` checks).
-3. **Single module** (`--no-cache`, or non-GC/cross targets): the legacy whole-program path.
+2. **Multi-unit split emission (default for cached host builds)**: modules are classified (ADR 78): std and `--module-path` modules are dependency modules; project modules are entry modules.
+   - The **root entry module** is the entry unit (owns `main`/`init` shim, argv support, exception globals, GC ctor) and is re-emitted every build. Other project modules each become their own unit (`~/.eiwa/cache/units/<hash>.o`), keyed by the compiler executable, target, declaration-surface digest, reachable digest and module source.
+   - Dependency modules are sorted largest-first and round-robin grouped into up to 8 units, cached as `~/.eiwa/cache/objects/<program-key>.dN.o`. With a single project module the layout stays two units: `objects/<program-key>.o` (deps) + entry object.
+   - Units are emitted in parallel (up to `min(units, min(cpu_count, 4))` workers) and pruned per unit by `reachable_filter`. Symbol ownership between units: shared mutable runtime state, GC ctor and `main` belong to the entry unit; helpers/lambdas are `internal`; types, functions and vtables are defined by the owning unit and `extern` elsewhere; every unit pre-declares the complete vtable set (for `is` checks); generic template constructor names follow the ownership sets (`owned_names`/`foreign_names`) so sibling units do not stub the same symbol.
+3. **Single module** (`--no-cache`, cross targets, or non-GC): the legacy whole-program path.
 
 `eiwac check` runs only the frontend and type checker (no LLVM), for editors/CI.
 
-**Planned (ADR 78):** generalize the two units to **one unit per source module**, emitted in parallel and cached per module (invalidated by a digest of the declaration surface with bodies blanked), which makes the edit loop flat instead of linear in project size. The emitter's thread-safety prerequisites (`threadlocal` globals, per-unit arena, `std.once` LLVM init) land first and also unlock deps‖entry parallelism.
+**Remaining ADR 78 work:** one cached object per dependency source module instead of at most 8 groups (with per-module declaration-surface keys), and the emitter thread-safety cleanup (threadlocal globals, per-unit arenas, `std.once` LLVM init) needed for unrestricted N-way parallelism.
 
 ### Build System (`main.zig`)
 Orchestrates the flow: `check` (frontend + typecheck only), `run` (JIT for scripts, AOT cache for projects), `test` (native test runner; parallel child processes), `build` (object + link). It also owns the cache keys, the split-unit orchestration and `--target` cross-compilation.

@@ -64,9 +64,8 @@ An initial `src/std/diagnostics.ei` was written and removed before commit: no co
 ### G6 — IR/golden conformance harness. **Initial corpus done (ADR 83, 2026-12-17), in guardrails.**
 `samples/golden_ir/` has 10 tiny cases prefixed `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception) with extracted `.ll` goldens (625 lines, 28.5 KB). `sh scripts/ir-golden.sh` rebuilds and diffs the user-declared symbols (generated helper methods and vtables excluded; anchored symbol-name match; fails if extraction is empty); `--update` regenerates; `scripts/guardrails.sh` runs it as check 7. Limits: textual diff, anonymous lambda bodies excluded, dev pipeline only (`--no-cache`, non-release). Extend with real CLI/LSP cases before Stage 1 comparison.
 
-### G7 — Documentation drift. **Low, partially fixed.**
-`AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md`'s module map was not re-verified against the tree.
-Action: verify the architecture map in the next docs touch; anchor on symbols, not paths.
+### G7 — Documentation drift. **Resolved (2026-12-18).**
+`AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md` was re-verified against the tree and corrected: coroutine pass files (`coroutines_transform.zig` + `coroutine_{syntax,engine,captures,ctx}.zig`, no `coroutines.zig`), `--no-cache` single-module path, MCJIT (`LLVMCreateExecutionEngineForModule`) instead of "OrcJIT", emitter submodules, the multi-unit split (root entry unit + per-project-module `units/<hash>.o`, deps grouped ≤8 as `objects/<key>.dN.o`, parallel workers, ownership rules) and the remaining ADR 78 items.
 
 ### G8 — Cross-module generic type duplicate symbol. **Fixed (2026-12-17).**
 Root cause: a generic template (`type Holder<T>`) declares its constructor symbol in every unit; the entry root unit's stub pass excluded only dep-owned names from stubbing and did not know the generic template constructor belonged to a sibling entry module. The root emitted a `stub` definition for `_m000_Holder` while the sibling unit emitted the real constructor body, so the linker saw two definitions.
@@ -118,7 +117,7 @@ All of:
 - G3 measured: 40k-line project compiled; wall time and peak RSS recorded here (synthetic done 2026-12-17; re-measure on the real CLI+LSP+stdlib graph before Stage 1).
 - G5 decided: deferred to the first self-hosted consumer; parity requirements recorded (ADR 82).
 - G6 started: initial `.ll` golden corpus committed (done: `samples/golden_ir` + `scripts/ir-golden.sh`, ADR 83, guardrails check 7; extend corpus before Stage 1).
-- `docs/architecture.md` module map verified; stage-bump checklist updated in the same PR.
+- `docs/architecture.md` module map verified (done 2026-12-18); stage-bump checklist updated in the same PR.
 
 ## Non-goals
 
