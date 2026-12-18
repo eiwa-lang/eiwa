@@ -41,7 +41,7 @@ curl -fsSL https://eiwa.dev/install.sh | sh
 irm https://eiwa.dev/install.ps1 | iex
 ```
 
-> **Prerequisites:** Eiwa links dynamically against LLVM 21+ and Boehm GC (`brew install llvm@21 bdw-gc` on macOS, or `sudo apt install llvm-21-dev libgc-dev` on Linux).
+> **Prerequisites:** Eiwa links dynamically against LLVM 21+ and Boehm GC (`brew install llvm@21 bdw-gc` on macOS, or `sudo apt install llvm-21-dev libgc-dev` on Linux). On Intel macOS (Homebrew no longer ships LLVM 21 bottles), use conda-forge `llvmdev=21.1.8 libllvm21=21.1.8 bdw-gc=8.2.12` — the release CI installs them under `/usr/local/opt/llvm@21`; if you install elsewhere, point `DYLD_LIBRARY_PATH` to its `lib/`.
 
 ---
 

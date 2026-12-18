@@ -27,6 +27,8 @@ sudo apt install libgc-dev llvm-21-dev
 brew install bdw-gc llvm@21
 ```
 
+Em Macs Intel (o Homebrew não fornece mais bottles x86_64 de LLVM 21), instale via conda-forge/micromamba os pacotes `llvmdev=21.1.8 libllvm21=21.1.8 bdw-gc=8.2.12` em `/usr/local/opt/llvm@21` — o CI de release usa esse prefixo; se instalar em outro lugar, exporte `LLVM_PATH`/`GC_PATH` e aponte `DYLD_LIBRARY_PATH` para `<prefixo>/lib`.
+
 **Instalação no Windows (MSYS2 / vcpkg):**
 ```bash
 # MSYS2 MinGW-w64:

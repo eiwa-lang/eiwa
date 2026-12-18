@@ -46,9 +46,32 @@ jobs:
           sudo chmod +x llvm.sh
           sudo ./llvm.sh 21
 
-      - name: Install deps (macOS)
-        if: runner.os == 'macOS'
+      - name: Install deps (macOS ARM64)
+        if: runner.os == 'macOS' && matrix.target != 'darwin-x86_64'
         run: brew install bdw-gc llvm@21
+
+      - name: Install deps (macOS Intel / conda-forge)
+        # Homebrew dropped Intel macOS bottles in Sep 2026; conda-forge still
+        # ships x86_64 LLVM 21 + Boehm GC. Install to a stable prefix so the
+        # built binaries' LC_RPATH is usable outside the runner.
+        if: runner.os == 'macOS' && matrix.target == 'darwin-x86_64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEPS_PREFIX=/usr/local/opt/llvm@21
+          sudo rm -rf "$DEPS_PREFIX"
+          sudo mkdir -p "$DEPS_PREFIX"
+          sudo chown "$USER" "$DEPS_PREFIX"
+          mkdir -p "$RUNNER_TEMP/micromamba-bin"
+          curl -Ls https://micro.mamba.pm/api/micromamba/osx-64/latest \
+            | tar -xj -C "$RUNNER_TEMP/micromamba-bin" --strip-components=1 bin/micromamba
+          export MAMBA_ROOT_PREFIX="$RUNNER_TEMP/micromamba-root"
+          "$RUNNER_TEMP/micromamba-bin/micromamba" create -y -p "$DEPS_PREFIX" \
+            -c conda-forge --override-channels \
+            llvmdev=21.1.8 libllvm21=21.1.8 bdw-gc=8.2.12
+          echo "LLVM_PATH=$DEPS_PREFIX" >> "$GITHUB_ENV"
+          echo "GC_PATH=$DEPS_PREFIX" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=$DEPS_PREFIX/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Install deps (Windows)
         if: runner.os == 'Windows'
