@@ -68,6 +68,38 @@ enum AtomicRMWOp {
     FSUB
 }
 
+enum CodeGenOptLevel {
+    NONE,
+    LESS,
+    DEFAULT,
+    AGGRESSIVE
+}
+
+enum RelocMode {
+    DEFAULT,
+    STATIC,
+    PIC,
+    DYNAMIC_NO_PIC,
+    ROPI,
+    RWPI,
+    ROPI_RWPI
+}
+
+enum CodeModel {
+    DEFAULT,
+    JIT_DEFAULT,
+    TINY,
+    SMALL,
+    KERNEL,
+    MEDIUM,
+    LARGE
+}
+
+enum CodeGenFileType {
+    ASSEMBLY,
+    OBJECT
+}
+
 fun atomicRMWCode(op: AtomicRMWOp): Int {
     return when (op) {
         AtomicRMWOp.XCHG -> 0
@@ -90,6 +122,7 @@ fun atomicRMWCode(op: AtomicRMWOp): Int {
 object Llvm {
     val attributeReturnIndex: Int = 0
     val attributeFunctionIndex: Int = -1
+    var targetsInitialized: Bool = false
 
     fun contextCreate(): Pointer = NativeLLVM.contextCreate()
 
@@ -223,4 +256,80 @@ object Llvm {
     fun buildAtomicRMW(builder: Pointer, op: AtomicRMWOp, ptr: Pointer, value: Pointer, ordering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicRMW(builder, atomicRMWCode(op), ptr, value, atomicOrderingCode(ordering), if (singleThread) 1 else 0)
 
     fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: AtomicOrdering, failureOrdering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicCmpXchg(builder, ptr, cmp, newVal, atomicOrderingCode(successOrdering), atomicOrderingCode(failureOrdering), if (singleThread) 1 else 0)
+
+    fun initializeTargets(): Void {
+        if (Llvm.targetsInitialized) {
+            return
+        }
+        NativeLLVM.initAArch64TargetInfo()
+        NativeLLVM.initAArch64Target()
+        NativeLLVM.initAArch64TargetMC()
+        NativeLLVM.initAArch64AsmPrinter()
+        NativeLLVM.initAArch64AsmParser()
+        NativeLLVM.initX86TargetInfo()
+        NativeLLVM.initX86Target()
+        NativeLLVM.initX86TargetMC()
+        NativeLLVM.initX86AsmPrinter()
+        NativeLLVM.initX86AsmParser()
+        Llvm.targetsInitialized = true
+    }
+
+    fun defaultTargetTriple(): String = copyAndDisposeMessage(NativeLLVM.getDefaultTargetTriple())
+
+    fun hostCPUName(): String = copyAndDisposeMessage(NativeLLVM.getHostCPUName())
+
+    fun hostCPUFeatures(): String = copyAndDisposeMessage(NativeLLVM.getHostCPUFeatures())
+
+    fun targetFromTriple(triple: String): Pointer {
+        val targetSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val errSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.getTargetFromTriple(triple, targetSlot.ptr, errSlot.ptr)
+        if (rc != 0) {
+            val msg = errSlot.get() as Pointer
+            if (msg != null) {
+                throw Exception("LLVM target error: " + copyAndDisposeMessage(msg))
+            }
+            throw Exception("LLVM target error for triple")
+        }
+        return targetSlot.get() as Pointer
+    }
+
+    fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, optLevel: CodeGenOptLevel = CodeGenOptLevel.NONE, relocMode: RelocMode = RelocMode.DEFAULT, codeModel: CodeModel = CodeModel.DEFAULT): Pointer {
+        val tm = NativeLLVM.createTargetMachine(target, triple, cpu, features, optLevel.ordinal, relocMode.ordinal, codeModel.ordinal)
+        if (tm == null) {
+            throw Exception("Failed to create LLVM target machine")
+        }
+        return tm
+    }
+
+    fun disposeTargetMachine(tm: Pointer): Void = NativeLLVM.disposeTargetMachine(tm)
+
+    fun createTargetDataLayout(tm: Pointer): Pointer = NativeLLVM.createTargetDataLayout(tm)
+
+    fun disposeTargetData(td: Pointer): Void = NativeLLVM.disposeTargetData(td)
+
+    fun copyStringRepOfTargetData(td: Pointer): String = copyAndDisposeMessage(NativeLLVM.copyStringRepOfTargetData(td))
+
+    fun setTarget(mod: Pointer, triple: String): Void = NativeLLVM.setTarget(mod, triple)
+
+    fun setDataLayout(mod: Pointer, layout: String): Void = NativeLLVM.setDataLayout(mod, layout)
+
+    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: CodeGenFileType): String? {
+        val err = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.targetMachineEmitToFile(tm, mod, path, fileType.ordinal, err.ptr)
+        if (rc != 0) {
+            val msg = err.get() as Pointer
+            if (msg == null) {
+                return "LLVM object emission failed"
+            }
+            return copyAndDisposeMessage(msg)
+        }
+        return null
+    }
 }

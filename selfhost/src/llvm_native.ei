@@ -152,4 +152,72 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildAtomicCmpXchg")
     fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, @Int32 successOrdering: Int, @Int32 failureOrdering: Int, @Int32 singleThread: Int): Pointer
+
+    @Alias("LLVMInitializeAArch64TargetInfo")
+    fun initAArch64TargetInfo(): Void
+
+    @Alias("LLVMInitializeAArch64Target")
+    fun initAArch64Target(): Void
+
+    @Alias("LLVMInitializeAArch64TargetMC")
+    fun initAArch64TargetMC(): Void
+
+    @Alias("LLVMInitializeAArch64AsmPrinter")
+    fun initAArch64AsmPrinter(): Void
+
+    @Alias("LLVMInitializeAArch64AsmParser")
+    fun initAArch64AsmParser(): Void
+
+    @Alias("LLVMInitializeX86TargetInfo")
+    fun initX86TargetInfo(): Void
+
+    @Alias("LLVMInitializeX86Target")
+    fun initX86Target(): Void
+
+    @Alias("LLVMInitializeX86TargetMC")
+    fun initX86TargetMC(): Void
+
+    @Alias("LLVMInitializeX86AsmPrinter")
+    fun initX86AsmPrinter(): Void
+
+    @Alias("LLVMInitializeX86AsmParser")
+    fun initX86AsmParser(): Void
+
+    @Alias("LLVMGetDefaultTargetTriple")
+    fun getDefaultTargetTriple(): Pointer
+
+    @Alias("LLVMGetHostCPUName")
+    fun getHostCPUName(): Pointer
+
+    @Alias("LLVMGetHostCPUFeatures")
+    fun getHostCPUFeatures(): Pointer
+
+    @Alias("LLVMGetTargetFromTriple")
+    @Int32
+    fun getTargetFromTriple(triple: String, targetOut: Pointer, errOut: Pointer): Int
+
+    @Alias("LLVMCreateTargetMachine")
+    fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, @Int32 optLevel: Int, @Int32 relocMode: Int, @Int32 codeModel: Int): Pointer
+
+    @Alias("LLVMDisposeTargetMachine")
+    fun disposeTargetMachine(tm: Pointer): Void
+
+    @Alias("LLVMCreateTargetDataLayout")
+    fun createTargetDataLayout(tm: Pointer): Pointer
+
+    @Alias("LLVMDisposeTargetData")
+    fun disposeTargetData(td: Pointer): Void
+
+    @Alias("LLVMCopyStringRepOfTargetData")
+    fun copyStringRepOfTargetData(td: Pointer): Pointer
+
+    @Alias("LLVMSetTarget")
+    fun setTarget(mod: Pointer, triple: String): Void
+
+    @Alias("LLVMSetDataLayout")
+    fun setDataLayout(mod: Pointer, layout: String): Void
+
+    @Alias("LLVMTargetMachineEmitToFile")
+    @Int32
+    fun targetMachineEmitToFile(tm: Pointer, mod: Pointer, path: String, @Int32 fileType: Int, errOut: Pointer): Int
 }
