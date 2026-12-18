@@ -1,0 +1,94 @@
+import { NativeLLVM } from "llvm_native"
+import { NativeMemory, NativeString, Standard } from "std.core"
+
+fun copyAndDisposeMessage(raw: Pointer): String {
+    if (raw == null) {
+        return ""
+    }
+    val len = NativeString.strlen(raw)
+    val copy = Standard.gcMalloc(len + 1)
+    Standard.memcpy(copy, raw, len)
+    NativeMemory.writeByte(copy, len, 0)
+    NativeLLVM.disposeMessage(raw)
+    return String(copy, len)
+}
+
+object Llvm {
+    fun contextCreate(): Pointer = NativeLLVM.contextCreate()
+
+    fun contextDispose(ctx: Pointer): Void = NativeLLVM.contextDispose(ctx)
+
+    fun moduleCreate(name: String, ctx: Pointer): Pointer = NativeLLVM.moduleCreate(name, ctx)
+
+    fun disposeModule(mod: Pointer): Void = NativeLLVM.disposeModule(mod)
+
+    fun int32Type(ctx: Pointer): Pointer = NativeLLVM.int32Type(ctx)
+
+    fun int64Type(ctx: Pointer): Pointer = NativeLLVM.int64Type(ctx)
+
+    fun typeOf(value: Pointer): Pointer = NativeLLVM.typeOf(value)
+
+    fun functionType(ret: Pointer, params: Pointer, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
+
+    fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer = NativeLLVM.addFunction(mod, name, fnTy)
+
+    fun getParam(fn: Pointer, index: Int): Pointer = NativeLLVM.getParam(fn, index)
+
+    fun appendBlock(ctx: Pointer, fn: Pointer, name: String): Pointer = NativeLLVM.appendBlock(ctx, fn, name)
+
+    fun createBuilder(ctx: Pointer): Pointer = NativeLLVM.createBuilder(ctx)
+
+    fun disposeBuilder(builder: Pointer): Void = NativeLLVM.disposeBuilder(builder)
+
+    fun positionAtEnd(builder: Pointer, block: Pointer): Void = NativeLLVM.positionAtEnd(builder, block)
+
+    fun constInt(ty: Pointer, value: Int, signExtend: Int = 0): Pointer = NativeLLVM.constInt(ty, value, signExtend)
+
+    fun constString(ctx: Pointer, value: String): Pointer = NativeLLVM.constStringInContext(ctx, value, value.length, 0)
+
+    fun addGlobal(mod: Pointer, ty: Pointer, name: String): Pointer = NativeLLVM.addGlobal(mod, ty, name)
+
+    fun setInitializer(global: Pointer, value: Pointer): Void = NativeLLVM.setInitializer(global, value)
+
+    fun buildAlloca(builder: Pointer, ty: Pointer, name: String = ""): Pointer = NativeLLVM.buildAlloca(builder, ty, name)
+
+    fun buildLoad(builder: Pointer, ty: Pointer, ptr: Pointer, name: String = ""): Pointer = NativeLLVM.buildLoad2(builder, ty, ptr, name)
+
+    fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
+
+    fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
+
+    fun buildRet(builder: Pointer, value: Pointer): Pointer = NativeLLVM.buildRet(builder, value)
+
+    fun verify(mod: Pointer): String? {
+        val err = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.verifyModule(mod, 2, err.ptr)
+        if (rc != 0) {
+            val msg = err.get() as Pointer
+            if (msg == null) {
+                return "LLVM verification failed"
+            }
+            return copyAndDisposeMessage(msg)
+        }
+        return null
+    }
+
+    fun printToString(mod: Pointer): String = copyAndDisposeMessage(NativeLLVM.printModuleToString(mod))
+
+    fun printToFile(mod: Pointer, path: String): String? {
+        val err = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.printModuleToFile(mod, path, err.ptr)
+        if (rc != 0) {
+            val msg = err.get() as Pointer
+            if (msg == null) {
+                return "LLVM module print failed"
+            }
+            return copyAndDisposeMessage(msg)
+        }
+        return null
+    }
+}

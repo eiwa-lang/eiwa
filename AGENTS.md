@@ -66,6 +66,7 @@ zig build test
 * [samples/](samples/): Example scripts and syntax tests.
 * [samples/tests/](samples/tests/): Automated toolchain test cases (`*_test.ei`, run by `./bin/eiwac test`).
 * [cli/src/](cli/src/) and [lsp/src/](lsp/src/): The developer CLI and the language server — both written in Eiwa.
+* [selfhost/](selfhost/): Stage 1 self-hosted compiler package (Eiwa) — current starter `src/llvm_native.ei` + `src/llvm.ei`, tests in `test/`.
 
 ---
 

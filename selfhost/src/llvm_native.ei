@@ -1,0 +1,85 @@
+@Header("<llvm-c/Core.h>")
+lib NativeLLVM {
+    @Alias("LLVMContextCreate")
+    fun contextCreate(): Pointer
+
+    @Alias("LLVMContextDispose")
+    fun contextDispose(ctx: Pointer): Void
+
+    @Alias("LLVMModuleCreateWithNameInContext")
+    fun moduleCreate(name: String, ctx: Pointer): Pointer
+
+    @Alias("LLVMDisposeModule")
+    fun disposeModule(mod: Pointer): Void
+
+    @Alias("LLVMInt32TypeInContext")
+    fun int32Type(ctx: Pointer): Pointer
+
+    @Alias("LLVMInt64TypeInContext")
+    fun int64Type(ctx: Pointer): Pointer
+
+    @Alias("LLVMTypeOf")
+    fun typeOf(value: Pointer): Pointer
+
+    @Alias("LLVMFunctionType")
+    fun functionType(ret: Pointer, params: Pointer, @Int32 count: Int, @Int32 vararg: Int): Pointer
+
+    @Alias("LLVMAddFunction")
+    fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer
+
+    @Alias("LLVMGetParam")
+    fun getParam(fn: Pointer, @Int32 index: Int): Pointer
+
+    @Alias("LLVMAppendBasicBlockInContext")
+    fun appendBlock(ctx: Pointer, fn: Pointer, name: String): Pointer
+
+    @Alias("LLVMCreateBuilderInContext")
+    fun createBuilder(ctx: Pointer): Pointer
+
+    @Alias("LLVMDisposeBuilder")
+    fun disposeBuilder(builder: Pointer): Void
+
+    @Alias("LLVMPositionBuilderAtEnd")
+    fun positionAtEnd(builder: Pointer, block: Pointer): Void
+
+    @Alias("LLVMConstInt")
+    fun constInt(ty: Pointer, value: Int, @Int32 signExtend: Int): Pointer
+
+    @Alias("LLVMConstStringInContext")
+    fun constStringInContext(ctx: Pointer, value: String, @Int32 length: Int, @Int32 dontNullTerminate: Int): Pointer
+
+    @Alias("LLVMAddGlobal")
+    fun addGlobal(mod: Pointer, ty: Pointer, name: String): Pointer
+
+    @Alias("LLVMSetInitializer")
+    fun setInitializer(global: Pointer, value: Pointer): Void
+
+    @Alias("LLVMBuildAlloca")
+    fun buildAlloca(builder: Pointer, ty: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildLoad2")
+    fun buildLoad2(builder: Pointer, ty: Pointer, ptr: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildStore")
+    fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer
+
+    @Alias("LLVMBuildAdd")
+    fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildRet")
+    fun buildRet(builder: Pointer, value: Pointer): Pointer
+
+    @Alias("LLVMVerifyModule")
+    @Int32
+    fun verifyModule(mod: Pointer, @Int32 action: Int, errSlot: Pointer): Int
+
+    @Alias("LLVMDisposeMessage")
+    fun disposeMessage(msg: Pointer): Void
+
+    @Alias("LLVMPrintModuleToString")
+    fun printModuleToString(mod: Pointer): Pointer
+
+    @Alias("LLVMPrintModuleToFile")
+    @Int32
+    fun printModuleToFile(mod: Pointer, path: String, errSlot: Pointer): Int
+}

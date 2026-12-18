@@ -84,3 +84,10 @@ The resolved AST is not always lowered as a single module. `main.zig` picks one 
 
 ### Build System (`main.zig`)
 Orchestrates the flow: `check` (frontend + typecheck only), `run` (JIT for scripts, AOT cache for projects), `test` (native test runner; parallel child processes), `build` (object + link). It also owns the cache keys, the split-unit orchestration and `--target` cross-compilation.
+
+### 3.3 Self-Hosted Emitter (Stage 1, experimental: `selfhost/`)
+The self-hosted compiler is a standalone Eiwa package (`selfhost/eiwa.yaml`, `selfhost/src/`, `selfhost/test/`). First slice of the Eiwa-written backend:
+- `selfhost/src/llvm_native.ei`: the `NativeLLVM` `lib` block (LLVM C API 21) only.
+- `selfhost/src/llvm.ei`: the `Llvm` object wrapper over `NativeLLVM` — context/module/builder lifetime, `int32`/`int64` types, `LLVMFunctionType`/params, globals and string constants, `alloca`/`load`/`store`/`add`/`ret`, `verify` (returns `String?` with the copied `LLVMVerifyModule` error, action `2`), `printToString` (copies and disposes the LLVM string), `printToFile` (returns `String?` error), module/context disposal.
+
+No AST lowering, parser or driver port exists yet; `selfhost/test/llvm_test.ei` exercises the wrappers, the verifier error path and module printing. Real builds link with `-L$(llvm-config --libdir) -lLLVM-21`; tests/JIT resolve libLLVM from the `eiwac` host.
