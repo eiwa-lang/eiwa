@@ -4,45 +4,79 @@ import { NativeMemory } from "std.core"
 
 enum TokenKind {
     Identifier,
+    StringLiteral,
     IntLiteral,
     DoubleLiteral,
-    StringLiteral,
+    BoolLiteral,
     Eof,
-    Fun,
     Val,
     Var,
-    Return,
+    Fun,
+    Type,
+    Contract,
+    Skill,
+    Implement,
+    Operator,
+    Null,
     If,
     Else,
+    Return,
+    Leave,
     While,
-    Type,
-    Init,
-    BoolLiteral,
+    Import,
+    From,
+    Test,
+    Lib,
+    In,
+    For,
+    Of,
+    As,
+    Is,
+    NotIs,
+    Try,
+    Catch,
+    Throw,
+    When,
+    Object,
+    Default,
+    Enum,
+    Union,
+    Eq,
+    Pipe,
     LParen,
     RParen,
     LBrace,
     RBrace,
-    Comma,
-    Colon,
-    Dot,
+    LBracket,
+    RBracket,
     At,
-    Eq,
-    EqEq,
-    Bang,
-    BangEq,
+    Colon,
+    Comma,
+    Dot,
+    Ellipsis,
+    Question,
+    QuestionDot,
+    Elvis,
+    BangBang,
     Plus,
     Minus,
     Star,
     Slash,
     Percent,
+    Amp,
+    Caret,
+    Tilde,
+    ShiftLeft,
+    ShiftRight,
+    EqEq,
+    Bang,
+    BangEq,
     Less,
-    LessEq,
     Greater,
+    LessEq,
     GreaterEq,
     AndAnd,
     OrOr,
-    Amp,
-    Pipe,
     Arrow
 }
 
@@ -54,6 +88,7 @@ object Ascii {
     val Space: Int = 32
     val Bang: Int = 33
     val Quote: Int = 34
+    val Dollar: Int = 36
     val Percent: Int = 37
     val Amp: Int = 38
     val LParen: Int = 40
@@ -70,16 +105,23 @@ object Ascii {
     val Less: Int = 60
     val Eq: Int = 61
     val Greater: Int = 62
+    val Question: Int = 63
     val At: Int = 64
     val UpperA: Int = 65
     val UpperZ: Int = 90
+    val LBracket: Int = 91
     val Backslash: Int = 92
+    val RBracket: Int = 93
+    val Caret: Int = 94
     val Underscore: Int = 95
     val LowerA: Int = 97
+    val LowerI: Int = 105
+    val LowerS: Int = 115
     val LowerZ: Int = 122
     val LBrace: Int = 123
     val Pipe: Int = 124
     val RBrace: Int = 125
+    val Tilde: Int = 126
 }
 
 type Token(val kind: TokenKind, val lexeme: String, val line: Int, val col: Int)
@@ -95,19 +137,17 @@ type Lexer(
 ) {
     fun isAtEnd(): Bool = this.pos >= this.source.length
 
-    fun peek(): Int {
-        if (this.isAtEnd()) {
+    fun peekAhead(offset: Int): Int {
+        val index = this.pos + offset
+        if (index >= this.source.length) {
             return Ascii.Nul
         }
-        return NativeMemory.readByte(this.source.ptr, this.pos)
+        return NativeMemory.readByte(this.source.ptr, index)
     }
 
-    fun peekNext(): Int {
-        if (this.pos + 1 >= this.source.length) {
-            return Ascii.Nul
-        }
-        return NativeMemory.readByte(this.source.ptr, this.pos + 1)
-    }
+    fun peek(): Int = this.peekAhead(0)
+
+    fun peekNext(): Int = this.peekAhead(1)
 
     fun advance(): Int {
         val c = NativeMemory.readByte(this.source.ptr, this.pos)
@@ -151,21 +191,41 @@ type Lexer(
         return (c >= Ascii.LowerA && c <= Ascii.LowerZ) || (c >= Ascii.UpperA && c <= Ascii.UpperZ) || c == Ascii.Underscore
     }
 
-    fun isDigit(c: Int): Bool {
-        return c >= Ascii.Zero && c <= Ascii.Nine
-    }
+    fun isDigit(c: Int): Bool = c >= Ascii.Zero && c <= Ascii.Nine
 
     fun keywordKind(word: String): TokenKind {
         return when (word) {
-            "fun" -> TokenKind.Fun
             "val" -> TokenKind.Val
             "var" -> TokenKind.Var
-            "return" -> TokenKind.Return
+            "fun" -> TokenKind.Fun
+            "type" -> TokenKind.Type
+            "contract" -> TokenKind.Contract
+            "skill" -> TokenKind.Skill
+            "implement" -> TokenKind.Implement
+            "operator" -> TokenKind.Operator
+            "null" -> TokenKind.Null
             "if" -> TokenKind.If
             "else" -> TokenKind.Else
+            "return" -> TokenKind.Return
+            "leave" -> TokenKind.Leave
             "while" -> TokenKind.While
-            "type" -> TokenKind.Type
-            "init" -> TokenKind.Init
+            "for" -> TokenKind.For
+            "in" -> TokenKind.In
+            "import" -> TokenKind.Import
+            "from" -> TokenKind.From
+            "test" -> TokenKind.Test
+            "lib" -> TokenKind.Lib
+            "of" -> TokenKind.Of
+            "as" -> TokenKind.As
+            "is" -> TokenKind.Is
+            "try" -> TokenKind.Try
+            "catch" -> TokenKind.Catch
+            "throw" -> TokenKind.Throw
+            "when" -> TokenKind.When
+            "object" -> TokenKind.Object
+            "default" -> TokenKind.Default
+            "enum" -> TokenKind.Enum
+            "union" -> TokenKind.Union
             "true" -> TokenKind.BoolLiteral
             "false" -> TokenKind.BoolLiteral
             else -> TokenKind.Identifier
@@ -197,23 +257,15 @@ type Lexer(
         return this.makeToken(TokenKind.IntLiteral)
     }
 
-    fun scanString(): Token {
-        while (true) {
-            if (this.isAtEnd()) {
-                throw Exception("Unterminated string literal")
-            }
-            val c = this.peek()
-            if (c == Ascii.Quote) {
+    fun scanInnerString(): Void {
+        while (!this.isAtEnd() && this.peek() != Ascii.Quote) {
+            if (this.peek() == Ascii.Backslash) {
                 this.advance()
-                return this.makeToken(TokenKind.StringLiteral)
-            }
-            if (c == Ascii.Backslash) {
-                this.advance()
-                if (this.isAtEnd()) {
-                    throw Exception("Unterminated string literal")
+                if (!this.isAtEnd()) {
+                    this.advance()
                 }
-                this.advance()
             } else {
+                val c = this.peek()
                 this.advance()
                 if (c == Ascii.LineFeed) {
                     this.line = this.line + 1
@@ -221,7 +273,59 @@ type Lexer(
                 }
             }
         }
-        return this.makeToken(TokenKind.Eof)
+        if (!this.isAtEnd()) {
+            this.advance()
+        }
+    }
+
+    fun scanString(): Token {
+        var interpDepth = 0
+        while (!this.isAtEnd()) {
+            val c = this.peek()
+            if (c == Ascii.Quote && interpDepth == 0) {
+                leave
+            }
+            if (c == Ascii.Backslash) {
+                this.advance()
+                if (!this.isAtEnd()) {
+                    this.advance()
+                }
+            } else if (c == Ascii.Dollar && this.peekNext() == Ascii.LBrace) {
+                this.advance()
+                this.advance()
+                interpDepth = interpDepth + 1
+            } else if (interpDepth > 0) {
+                if (c == Ascii.LBrace) {
+                    interpDepth = interpDepth + 1
+                    this.advance()
+                } else if (c == Ascii.RBrace) {
+                    interpDepth = interpDepth - 1
+                    this.advance()
+                } else if (c == Ascii.Quote) {
+                    this.advance()
+                    this.scanInnerString()
+                } else {
+                    val nc = this.peek()
+                    this.advance()
+                    if (nc == Ascii.LineFeed) {
+                        this.line = this.line + 1
+                        this.col = 1
+                    }
+                }
+            } else {
+                val nc = this.peek()
+                this.advance()
+                if (nc == Ascii.LineFeed) {
+                    this.line = this.line + 1
+                    this.col = 1
+                }
+            }
+        }
+        if (this.isAtEnd()) {
+            throw Exception("Unterminated string literal")
+        }
+        this.advance()
+        return this.makeToken(TokenKind.StringLiteral)
     }
 
     fun scanToken(): Token {
@@ -246,16 +350,39 @@ type Lexer(
         if (c == Ascii.RParen) return this.makeToken(TokenKind.RParen)
         if (c == Ascii.LBrace) return this.makeToken(TokenKind.LBrace)
         if (c == Ascii.RBrace) return this.makeToken(TokenKind.RBrace)
+        if (c == Ascii.LBracket) return this.makeToken(TokenKind.LBracket)
+        if (c == Ascii.RBracket) return this.makeToken(TokenKind.RBracket)
         if (c == Ascii.Comma) return this.makeToken(TokenKind.Comma)
         if (c == Ascii.Colon) return this.makeToken(TokenKind.Colon)
-        if (c == Ascii.Dot) return this.makeToken(TokenKind.Dot)
         if (c == Ascii.At) return this.makeToken(TokenKind.At)
+        if (c == Ascii.Dot) {
+            if (this.peek() == Ascii.Dot && this.peekNext() == Ascii.Dot) {
+                this.advance()
+                this.advance()
+                return this.makeToken(TokenKind.Ellipsis)
+            }
+            return this.makeToken(TokenKind.Dot)
+        }
+        if (c == Ascii.Question) {
+            if (this.match(Ascii.Dot)) return this.makeToken(TokenKind.QuestionDot)
+            if (this.match(Ascii.Colon)) return this.makeToken(TokenKind.Elvis)
+            return this.makeToken(TokenKind.Question)
+        }
         if (c == Ascii.Eq) {
             if (this.match(Ascii.Eq)) return this.makeToken(TokenKind.EqEq)
             return this.makeToken(TokenKind.Eq)
         }
         if (c == Ascii.Bang) {
             if (this.match(Ascii.Eq)) return this.makeToken(TokenKind.BangEq)
+            if (this.match(Ascii.Bang)) return this.makeToken(TokenKind.BangBang)
+            if (this.peek() == Ascii.LowerI && this.peekNext() == Ascii.LowerS) {
+                val afterIs = this.peekAhead(2)
+                if (!this.isAlpha(afterIs) && !this.isDigit(afterIs)) {
+                    this.advance()
+                    this.advance()
+                    return this.makeToken(TokenKind.NotIs)
+                }
+            }
             return this.makeToken(TokenKind.Bang)
         }
         if (c == Ascii.Plus) return this.makeToken(TokenKind.Plus)
@@ -267,6 +394,7 @@ type Lexer(
         if (c == Ascii.Slash) return this.makeToken(TokenKind.Slash)
         if (c == Ascii.Percent) return this.makeToken(TokenKind.Percent)
         if (c == Ascii.Less) {
+            if (this.match(Ascii.Less)) return this.makeToken(TokenKind.ShiftLeft)
             if (this.match(Ascii.Eq)) return this.makeToken(TokenKind.LessEq)
             return this.makeToken(TokenKind.Less)
         }
@@ -282,6 +410,8 @@ type Lexer(
             if (this.match(Ascii.Pipe)) return this.makeToken(TokenKind.OrOr)
             return this.makeToken(TokenKind.Pipe)
         }
+        if (c == Ascii.Caret) return this.makeToken(TokenKind.Caret)
+        if (c == Ascii.Tilde) return this.makeToken(TokenKind.Tilde)
         throw Exception("Unexpected character at ${this.startLine}:${this.startCol}")
     }
 
