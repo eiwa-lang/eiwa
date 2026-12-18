@@ -19,7 +19,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 | Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 82) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1045 native tests pass; 3 env failures (LSP bin/eiwa, httpbin) | high |
+| Test coverage | 1046 native tests pass; 2 env failures (httpbin network only; LSP e2e passes with `lsp/bin/eiwa-lsp` built) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,7 +29,9 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # 1045 pass; 3 env-fail (LSP bin/eiwa, httpbin), ~100s (2026-12-17)
+./bin/eiwac test                                   # 1046 pass; 2 env-fail (httpbin network), 2026-12-18
+./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
+mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
 sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 83)
 find src -name '*.zig' -exec cat {} + | wc -l      # 41509 Zig lines; emitter subtree ~14.7k
 find src/std -name '*.ei' -exec cat {} + | wc -l   # 7800 Eiwa lines (stdlib)
@@ -51,6 +53,7 @@ Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMRe
 ### G3 — Scale. **Measured on a 40,603-line synthetic project (2026-12-17); corpus is limited.**
 Generator: 40 modules × ~1000 lines (generic function `wrap<T>`, enum, type, chained `step_k` functions with `while`/`%`/string literals) plus a `main` calling one exported function per module. Cold-build results (`EIWA_CACHE_DIR` fresh, `--release` off): real 0.84 / 0.86 / 0.83 s (median 0.84s, spread 0.83–0.86), user ~0.84s, peak RSS 429.9 / 428.0 / 430.7 MB (≈411 MiB). `--release`: 1.53s, 488 MB. Output binary ran and printed the expected `153150`. Limits: bodies are arithmetic/while heavy — no collections, contracts/skills, unions, or generics beyond `wrap<T>`; not the real CLI/LSP codebases. Re-measure on the real CLI+LSP+stdlib graph before Stage 1.
 The generator initially exposed G8 (generic type in a module): fixed 2026-12-17. Re-run with the generic template back in every module (40,203 lines): 0.90s, 458 MB, output `176386`.
+Real Eiwa artifacts (cold cache, default build, 2026-12-18): developer CLI `cli/src/main.ei` (E + stdlib) 0.55 / 0.76 / 0.83 s (median 0.76), peak RSS 218–223 MB; language server `lsp/src/main.ei` 0.80 / 0.97 / 1.03 s (median 0.97), peak RSS 268–274 MB. Together `cli/src` + `lsp/src` are 3,800 lines. Both built and ran (`bin/eiwa --help`; `lsp/test/e2e_test.ei` passes), and cold-cache object hashes were identical across two builds for each. This closes the "re-measure on real graph" note; the synthetic 40k number remains the scale projection.
 
 ### G4 — Determinism. **Verified on a 12-sample corpus (2026-12-17); debug/cross targets pending.**
 Two cold-cache `--release` builds of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: debug-mode builds (`mem2reg`) and cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
