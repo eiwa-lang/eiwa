@@ -45,7 +45,7 @@ ls samples/tests/*_test.ei | wc -l                 # 239 files -> 1037 test bloc
 `&`, `|`, `^`, `~`, `<<`, `>>` work on `Int` only (`Double` is a `TypeError`); `>>` is arithmetic (sign-preserving); `List<List<Int>>` still parses (`>>` is recognized from two `>` tokens in expressions). Tests: `samples/tests/bitwise_ops_test.ei` and `bitwise_double_xfail_test.ei`. Pending: logical right shift (`>>>`) and custom-type overloading, neither needed for the compiler port.
 
 ### G2 — LLVM C API from Eiwa is unproven. **Resolved on macOS by Slice 0 (2026-12-17); Linux pending.**
-The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 80); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works with `-L<llvm>/lib -lLLVM-21` (warns "unused during compilation" but reaches the linker). Still unproven: Linux link flags, `LLVMBool` return values in the negative range, callbacks.
+The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 80); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works with `-L<llvm>/lib -lLLVM-21`; the C compile phase now filters link-only CLI flags (`-L`/`-l`/`-Wl,`, 2026-12-17) so no clang "unused during compilation" warnings are printed while the link still receives them (`--help` and tour §16.2 document the split; guardrails check 8 fails on the warning). Still unproven: Linux link flags, `LLVMBool` return values in the negative range, callbacks.
 Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` is `LLVMAbortProcessAction` and aborts the whole process even inside the JIT host. `@Int32` used to apply to **all** `Int` parameters of a function, making `LLVMConstInt(Ty, unsigned long long, LLVMBool)` unrepresentable — fixed by ADR 80 (per-position `@Int32`).
 
 ### G3 — Scale. **Measured on a 40,603-line synthetic project (2026-12-17); corpus is limited.**
@@ -63,11 +63,11 @@ An initial `src/std/diagnostics.ei` was written and removed before commit: no co
 
 ### G7 — Documentation drift. **Low, partially fixed.**
 `AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md`'s module map was not re-verified against the tree.
+Action: verify the architecture map in the next docs touch; anchor on symbols, not paths.
 
 ### G8 — Cross-module generic type duplicate symbol. **Fixed (2026-12-17).**
 Root cause: a generic template (`type Holder<T>`) declares its constructor symbol in every unit; the entry root unit's stub pass excluded only dep-owned names from stubbing and did not know the generic template constructor belonged to a sibling entry module. The root emitted a `stub` definition for `_m000_Holder` while the sibling unit emitted the real constructor body, so the linker saw two definitions.
 Fix (`src/backend/llvm_emitter/core.zig`, ownership sets): the template constructor name is now recorded in `owned_names`/`foreign_names` before the `is_template` skip, using the same ownership rule as non-generic types; template methods keep their previous behavior (stubbed only where missing). Guard: `scripts/guardrails.sh` builds and runs `samples/tests/fixtures/generic_module/main.ei` (generic type in `helper.ei`, expects `43`). Verified repros `g8` (Holder used by main), `g8b` (no generic), `g8c` (generic declared, not used) all link and run.
-Action: verify the architecture map in the next docs touch; anchor on symbols, not paths.
 
 ## What already works (do not rebuild)
 
@@ -80,7 +80,7 @@ Action: verify the architecture map in the next docs touch; anchor on symbols, n
 ## Next step — Slice 0: LLVM FFI smoke test (DONE 2026-12-17, macOS)
 
 Result: `samples/selfhost_llvm_smoke.ei` passes `run` (JIT) and `build` (link with `-L/opt/homebrew/opt/llvm@21/lib -lLLVM-21`). It emits `define i32 @f() { ret i32 0 }`, `declare i32 @g(i32)` (array of `LLVMTypeRef`), verifies clean, and exercises the verifier failure path (error written to the out-param, read back, disposed).
-Remaining for this slice: repeat on Linux (apt `llvm-21-dev` link flags), and turn the side observations into fixes: `eiwac build -L/-l` prints clang "unused during compilation" warnings, and `@Link` cannot discover libLLVM from pkg-config.
+Remaining for this slice: repeat on Linux (apt `llvm-21-dev` link flags — no Docker daemon is available in this workspace to verify) and `@Link` cannot discover libLLVM from pkg-config. The `eiwac build -L/-l` clang warnings are fixed (compile phase drops link-only flags; verified 0 warnings on the smoke build).
 
 ```kotlin
 @Header("<llvm-c/Core.h>")
@@ -129,4 +129,4 @@ All of:
 
 | Date | Platform | Link flags | Arrays of refs | Out-params | Strings | Result |
 |---|---|---|---|---|---|---|
-| 2026-12-17 | macOS arm64, LLVM 21.1.8 (Homebrew) | `eiwac build -L/opt/homebrew/opt/llvm@21/lib -lLLVM-21` (clang warns "unused during compilation"; flags reach the linker) | OK: `Standard.gcMalloc(8)` + `storeInt64(i32 as Int)` → `declare i32 @g(i32)` | OK: `Memory.alloc<IntVar>`, `verifyModule` writes error, read via `as Pointer`, `LLVMDisposeMessage` | OK: `String` parameters pass `char*` | PASS; `run` (JIT) and `build` (native) green |
+| 2026-12-17 | macOS arm64, LLVM 21.1.8 (Homebrew) | `eiwac build -L/opt/homebrew/opt/llvm@21/lib -lLLVM-21` (flags reach the linker; compile-phase warnings fixed 2026-12-17 → 0) | OK: `Standard.gcMalloc(8)` + `storeInt64(i32 as Int)` → `declare i32 @g(i32)` | OK: `Memory.alloc<IntVar>`, `verifyModule` writes error, read via `as Pointer`, `LLVMDisposeMessage` | OK: `String` parameters pass `char*` | PASS; `run` (JIT) and `build` (native) green |

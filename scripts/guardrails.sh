@@ -9,6 +9,7 @@
 #   5. determinism                  (two cold builds -> identical deps object)
 #   6. multi-module generic type    (build + run; entry unit must not stub sibling unit symbols)
 #   7. IR golden corpus             (10 tiny cases vs samples/golden_ir/*.ll)
+#   8. CLI link flags               (-L/-l/-Wl,... reach link, no compile warnings)
 #
 # Usage: scripts/guardrails.sh [--skip-build] [--skip-native]
 # Full run takes ~2 minutes (the native suite dominates).
@@ -123,6 +124,17 @@ if ( cd "$root" && sh scripts/ir-golden.sh > "$work/golden.log" 2>&1 ); then
 else
     fail "IR golden corpus"
     tail -12 "$work/golden.log" | sed 's/^/    /'
+fi
+
+printf '== CLI link flags\n'
+cache="$work/cache.linkflags"
+if ( cd "$root" && EIWA_CACHE_DIR="$cache" "$eiwac" build -L/tmp -L /tmp -l z -Wl,-rpath,/tmp \
+        -o "$work/linkflags.bin" samples/when_sample.ei > "$work/linkflags.log" 2>&1 ) && \
+   ! grep -q "unused during compilation" "$work/linkflags.log"; then
+    pass "link-only flags reach the linker without compile warnings"
+else
+    fail "link-only flags filtered from compile phase"
+    tail -8 "$work/linkflags.log" | sed 's/^/    /'
 fi
 
 if [ -n "${EIWA_GUARD_PROJECT:-}" ]; then

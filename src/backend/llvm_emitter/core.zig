@@ -5207,7 +5207,20 @@ pub const LLVMEmitter = struct {
         }
         const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
         if (os_tag == .linux) try argv.append("-D_GNU_SOURCE");
-        for (self.cli_c_flags) |flag| try argv.append(flag);
+        if (for_link) {
+            for (self.cli_c_flags) |flag| try argv.append(flag);
+        } else {
+            var i: usize = 0;
+            while (i < self.cli_c_flags.len) : (i += 1) {
+                const flag = self.cli_c_flags[i];
+                if (std.mem.eql(u8, flag, "-L") or std.mem.eql(u8, flag, "-l")) {
+                    i += 1;
+                    continue;
+                }
+                if (std.mem.startsWith(u8, flag, "-L") or std.mem.startsWith(u8, flag, "-l") or std.mem.startsWith(u8, flag, "-Wl,")) continue;
+                try argv.append(flag);
+            }
+        }
     }
 
     fn appendLibCompileFlags(self: *LLVMEmitter, argv: *ArrayList([]const u8)) !void {

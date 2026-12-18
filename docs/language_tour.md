@@ -2114,7 +2114,12 @@ eiwac build main.ei -I/usr/local/include -L/usr/local/lib -l custom -DDEBUG_MODE
 eiwac test samples/tests/postgres_test.ei -I /opt/homebrew/opt/libpq/include
 ```
 
-All C flags passed on the CLI are automatically collected and forwarded to `zig cc` during compilation.
+All four flag kinds are accepted both attached (`-I/dir`, `-lfoo`) and as a pair (`-I /dir`, `-l foo`). Compilation and link flags are kept separate: `-I` and `-D` are passed to C compilation; `-L`, `-l` and `-Wl,...` go to the link step only (so they never trigger "argument unused during compilation" warnings). The build compiles `@Source` C with the system C compiler (falling back to `zig cc` when none is found) and links with the same driver. Example for a library outside pkg-config:
+
+```bash
+eiwac build main.ei -L/opt/homebrew/opt/llvm@21/lib -lLLVM-21 \
+    -Wl,-rpath,/opt/homebrew/opt/llvm@21/lib
+```
 
 ### 16.2.1 Converting C Strings
 
