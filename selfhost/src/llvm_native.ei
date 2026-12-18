@@ -24,6 +24,24 @@ lib NativeLLVM {
     @Alias("LLVMTypeOf")
     fun typeOf(value: Pointer): Pointer
 
+    @Alias("LLVMPointerTypeInContext")
+    fun pointerTypeInContext(ctx: Pointer, @Int32 addressSpace: Int): Pointer
+
+    @Alias("LLVMStructTypeInContext")
+    fun structTypeInContext(ctx: Pointer, elementTypes: Pointer, @Int32 count: Int, @Int32 packed: Int): Pointer
+
+    @Alias("LLVMStructCreateNamed")
+    fun structCreateNamed(ctx: Pointer, name: String): Pointer
+
+    @Alias("LLVMStructSetBody")
+    fun structSetBody(structTy: Pointer, elementTypes: Pointer, @Int32 count: Int, @Int32 packed: Int): Void
+
+    @Alias("LLVMConstNull")
+    fun constNull(ty: Pointer): Pointer
+
+    @Alias("LLVMConstStructInContext")
+    fun constStructInContext(ctx: Pointer, values: Pointer, @Int32 count: Int, @Int32 packed: Int): Pointer
+
     @Alias("LLVMFunctionType")
     fun functionType(ret: Pointer, params: Pointer, @Int32 count: Int, @Int32 vararg: Int): Pointer
 
@@ -65,6 +83,15 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildStore")
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer
+
+    @Alias("LLVMBuildStructGEP2")
+    fun buildStructGEP2(builder: Pointer, ty: Pointer, ptr: Pointer, @Int32 index: Int, name: String): Pointer
+
+    @Alias("LLVMBuildExtractValue")
+    fun buildExtractValue(builder: Pointer, agg: Pointer, @Int32 index: Int, name: String): Pointer
+
+    @Alias("LLVMBuildInsertValue")
+    fun buildInsertValue(builder: Pointer, agg: Pointer, value: Pointer, @Int32 index: Int, name: String): Pointer
 
     @Alias("LLVMBuildAdd")
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
