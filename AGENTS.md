@@ -113,6 +113,7 @@ Eiwa has **NO implementation inheritance** (`class`, `open`, `abstract`, and `ov
 6. **Task Status Tracking:** Refer to [docs/roadmap.md](docs/roadmap.md) for the historic roadmap, completed phases, and pending features.
 7. **Composition Type System:** NEVER use `class`, `open`, `abstract`, or `override`. Always use `type`, `contract`, `skill`, `object`, and `implement`.
 8. **No Comments by Default:** Do not write comments in code. Keep a comment only when its absence would cause real confusion (e.g. an ABI quirk, a magic constant with non-obvious meaning) or the code is genuinely complex — one short line explaining why, not what.
+9. **Idiomatic Eiwa First:** Prefer elvis `?:`, smart casts and `when` over manual null/empty checks; use typed enum values (`enum E: Int { V = ... }` + `.value`) instead of `when`/`ordinal` mapping helpers for external codes; never use `!!` when the compiler already narrowed; spawn processes with argument lists (`Process.spawn(exe, args)`), not shell strings; reuse existing helpers before duplicating; in compiler hot paths measure before trading clarity for micro-optimization.
 
 ---
 

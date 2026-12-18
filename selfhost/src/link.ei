@@ -1,0 +1,24 @@
+import { List, MutableList } from "std.collections"
+import { Env } from "std.env"
+import { Process } from "std.process"
+
+object Link {
+    fun driver(): String = Env.get("EIWA_CC") ?: "cc"
+
+    fun linkObjects(objects: List<String>, output: String, flags: List<String>): Int {
+        val args = MutableList<String>()
+        for (objects) {
+            args.add(it)
+        }
+        args.add("-o")
+        args.add(output)
+        for (flags) {
+            args.add(it)
+        }
+        val token = Process.spawn(Link.driver(), args)
+        if (token < 0) {
+            return -1
+        }
+        return Process.wait(token)
+    }
+}
