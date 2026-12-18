@@ -1,4 +1,7 @@
 @Header("<llvm-c/Core.h>")
+@Header("<llvm-c/Target.h>")
+@Header("<llvm-c/TargetMachine.h>")
+@Header("<llvm-c/Transforms/PassBuilder.h>")
 lib NativeLLVM {
     @Alias("LLVMContextCreate")
     fun contextCreate(): Pointer
@@ -220,4 +223,19 @@ lib NativeLLVM {
     @Alias("LLVMTargetMachineEmitToFile")
     @Int32
     fun targetMachineEmitToFile(tm: Pointer, mod: Pointer, path: String, @Int32 fileType: Int, errOut: Pointer): Int
+
+    @Alias("LLVMCreatePassBuilderOptions")
+    fun createPassBuilderOptions(): Pointer
+
+    @Alias("LLVMDisposePassBuilderOptions")
+    fun disposePassBuilderOptions(options: Pointer): Void
+
+    @Alias("LLVMRunPasses")
+    fun runPasses(mod: Pointer, passes: String, tm: Pointer, options: Pointer): Pointer
+
+    @Alias("LLVMGetErrorMessage")
+    fun getErrorMessage(err: Pointer): Pointer
+
+    @Alias("LLVMDisposeErrorMessage")
+    fun disposeErrorMessage(msg: Pointer): Void
 }

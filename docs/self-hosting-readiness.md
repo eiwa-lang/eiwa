@@ -19,7 +19,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 | Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 82) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1060 native tests pass; 2 env failures (httpbin network only; LSP e2e passes with `lsp/bin/eiwa-lsp` built) | high |
+| Test coverage | 1063 native tests pass on 2026-12-18 (httpbin was reachable; offline runs fail the 2 `http_test.ei` network tests) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,12 +29,13 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # 1060 pass; 2 env-fail (httpbin network), 2026-12-18
+./bin/eiwac test                                   # ALL 1063 passed (httpbin reachable), 2026-12-18
 ./bin/eiwac test selfhost/test/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_struct_test.ei  # self-hosted struct/vtable wrappers (slice 4, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_attrs_atomics_test.ei  # attrs + atomics (slice 5, 4 tests)
 ./bin/eiwac test selfhost/test/llvm_target_test.ei  # target machine + object/asm emission (slice 6, 1 test)
+./bin/eiwac test selfhost/test/llvm_passes_test.ei  # mem2reg + invalid pipeline (slice 7, 1 test)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
 sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 83)
@@ -108,7 +109,7 @@ If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → 
 4. Structs/unions/vtables (ADR 47/73) — the hard one; needs named recursive structs (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` wrappers for `LLVMPointerTypeInContext`, anonymous/named structs, `LLVMStructSetBody`, `LLVMConstNull`/`LLVMConstStructInContext`, `LLVMBuildStructGEP2`, `LLVMBuildExtractValue`/`InsertValue`; `selfhost/test/llvm_struct_test.ei` covers recursive `Node`, struct value ops and a constant-struct vtable global — AST lowering of type/union/vtable layouts and golden parity still to come).
 5. Attributes, atomics, exception frames (§starter 2026-12-18: attributes via `attributeReturnIndex`/`attributeFunctionIndex`, `enumAttributeKind`, `enumAttribute` (throws on kind 0 / unknown name), `stringAttribute`, `addAttributeAtIndex`, `addParamAttribute` (maps param index to C index+1), `addFunctionAttribute`; atomics via `AtomicOrdering` (`atomicOrderingCode`), `AtomicRMWOp` (`atomicRMWCode`), `buildAtomicRMW`, `buildAtomicCmpXchg`; `selfhost/test/llvm_attrs_atomics_test.ei` covers param/return/function enum/string attrs, unknown-attr rejection, all ordering and RMW codes, 11 integer RMW IR ops and cmpxchg — exception-frame layout/setjmp-longjmp lowering still pending).
 6. Target machine, object emission, link driver (§starter 2026-12-18: `initializeTargets` (AArch64/X86 per-target init symbols), `defaultTargetTriple`, `hostCPUName`/`hostCPUFeatures`, `targetFromTriple` (throws with copied LLVM error), `createTargetMachine` (`CodeGenOptLevel`/`RelocMode`/`CodeModel` enums), `createTargetDataLayout`/`copyStringRepOfTargetData`, `setTarget`/`setDataLayout`, `emitToFile` (`CodeGenFileType` ASSEMBLY/OBJECT, returns `String?` error), dispose target machine/data; `selfhost/test/llvm_target_test.ei` emits `.o` and `.s` and checks the write-error path — external link-driver invocation `cc`/`zig cc` still pending).
-7. Pass pipeline (`LLVMRunPasses`) + IR dumps.
+7. Pass pipeline (`LLVMRunPasses`) + IR dumps (§starter 2026-12-18: `Llvm.runPasses(mod, pipeline, tm)` creates/disposes `LLVMPassBuilderOptions`, returns `String?` from `LLVMGetErrorMessage` copied+disposed via `LLVMDisposeErrorMessage`; `printToString`/`printToFile` cover dumps; `selfhost/test/llvm_passes_test.ei` runs `mem2reg` and asserts alloca removed + verifies, and checks invalid-pipeline error — dev/release pipeline selection (`mem2reg` vs `default<O3>`, `EIWA_OPT_PIPELINE`) still belongs to the future driver).
 8. JIT.
 
 Each slice gates on: verifier-clean module, normalized `.ll` equal to Stage 0 on the fixture set, `./bin/eiwac test` still green, and no regression in clean-compile time.

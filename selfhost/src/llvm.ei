@@ -2,7 +2,7 @@ import { NativeLLVM } from "llvm_native"
 import { Exception } from "std.exceptions"
 import { NativeMemory, NativeString, Standard } from "std.core"
 
-fun copyAndDisposeMessage(raw: Pointer): String {
+fun copyCString(raw: Pointer): String {
     if (raw == null) {
         return ""
     }
@@ -10,8 +10,23 @@ fun copyAndDisposeMessage(raw: Pointer): String {
     val copy = Standard.gcMalloc(len + 1)
     Standard.memcpy(copy, raw, len)
     NativeMemory.writeByte(copy, len, 0)
-    NativeLLVM.disposeMessage(raw)
     return String(copy, len)
+}
+
+fun copyAndDisposeMessage(raw: Pointer): String {
+    val s = copyCString(raw)
+    if (raw != null) {
+        NativeLLVM.disposeMessage(raw)
+    }
+    return s
+}
+
+fun copyAndDisposeErrorMessage(raw: Pointer): String {
+    val s = copyCString(raw)
+    if (raw != null) {
+        NativeLLVM.disposeErrorMessage(raw)
+    }
+    return s
 }
 
 enum IntPredicate {
@@ -331,5 +346,19 @@ object Llvm {
             return copyAndDisposeMessage(msg)
         }
         return null
+    }
+
+    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer): String? {
+        val options = NativeLLVM.createPassBuilderOptions()
+        val err = NativeLLVM.runPasses(mod, pipeline, tm, options)
+        NativeLLVM.disposePassBuilderOptions(options)
+        if (err == null) {
+            return null
+        }
+        val raw = NativeLLVM.getErrorMessage(err)
+        if (raw == null) {
+            return "LLVM pass pipeline failed"
+        }
+        return copyAndDisposeErrorMessage(raw)
     }
 }
