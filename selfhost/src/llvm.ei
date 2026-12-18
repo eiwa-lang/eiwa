@@ -361,4 +361,32 @@ object Llvm {
         }
         return copyAndDisposeErrorMessage(raw)
     }
+
+    fun linkInMCJIT(): Void = NativeLLVM.linkInMCJIT()
+
+    fun createExecutionEngine(mod: Pointer): Pointer {
+        val eeSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val errSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.createExecutionEngineForModule(eeSlot.ptr, mod, errSlot.ptr)
+        if (rc != 0) {
+            val msg = errSlot.get() as Pointer
+            if (msg != null) {
+                throw Exception("LLVM JIT error: " + copyAndDisposeMessage(msg))
+            }
+            throw Exception("LLVM JIT creation failed")
+        }
+        return eeSlot.get() as Pointer
+    }
+
+    fun functionAddress(ee: Pointer, name: String): Int = NativeLLVM.getFunctionAddress(ee, name)
+
+    fun globalValueAddress(ee: Pointer, name: String): Int = NativeLLVM.getGlobalValueAddress(ee, name)
+
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = NativeLLVM.addGlobalMapping(ee, global, addr)
+
+    fun disposeExecutionEngine(ee: Pointer): Void = NativeLLVM.disposeExecutionEngine(ee)
 }

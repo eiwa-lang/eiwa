@@ -2,6 +2,7 @@
 @Header("<llvm-c/Target.h>")
 @Header("<llvm-c/TargetMachine.h>")
 @Header("<llvm-c/Transforms/PassBuilder.h>")
+@Header("<llvm-c/ExecutionEngine.h>")
 lib NativeLLVM {
     @Alias("LLVMContextCreate")
     fun contextCreate(): Pointer
@@ -238,4 +239,23 @@ lib NativeLLVM {
 
     @Alias("LLVMDisposeErrorMessage")
     fun disposeErrorMessage(msg: Pointer): Void
+
+    @Alias("LLVMLinkInMCJIT")
+    fun linkInMCJIT(): Void
+
+    @Alias("LLVMCreateExecutionEngineForModule")
+    @Int32
+    fun createExecutionEngineForModule(eeOut: Pointer, mod: Pointer, errOut: Pointer): Int
+
+    @Alias("LLVMGetFunctionAddress")
+    fun getFunctionAddress(ee: Pointer, name: String): Int
+
+    @Alias("LLVMGetGlobalValueAddress")
+    fun getGlobalValueAddress(ee: Pointer, name: String): Int
+
+    @Alias("LLVMAddGlobalMapping")
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void
+
+    @Alias("LLVMDisposeExecutionEngine")
+    fun disposeExecutionEngine(ee: Pointer): Void
 }
