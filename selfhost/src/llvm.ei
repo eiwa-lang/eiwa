@@ -115,6 +115,8 @@ object Llvm {
 
     fun int1Type(ctx: Pointer): Pointer = NativeLLVM.int1Type(ctx)
 
+    fun voidType(ctx: Pointer): Pointer = NativeLLVM.voidTypeInContext(ctx)
+
     fun int32Type(ctx: Pointer): Pointer = NativeLLVM.int32Type(ctx)
 
     fun int64Type(ctx: Pointer): Pointer = NativeLLVM.int64Type(ctx)

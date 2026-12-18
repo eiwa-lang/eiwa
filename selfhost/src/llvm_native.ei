@@ -19,6 +19,9 @@ lib NativeLLVM {
     @Alias("LLVMInt1TypeInContext")
     fun int1Type(ctx: Pointer): Pointer
 
+    @Alias("LLVMVoidTypeInContext")
+    fun voidTypeInContext(ctx: Pointer): Pointer
+
     @Alias("LLVMInt32TypeInContext")
     fun int32Type(ctx: Pointer): Pointer
 
