@@ -19,7 +19,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 | Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 83) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 82) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1074 native tests pass on 2026-12-18 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
+| Test coverage | 1076 native tests pass on 2026-12-18 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,7 +29,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # ALL 1074 passed (httpbin reachable), 2026-12-18
+./bin/eiwac test                                   # ALL 1076 passed (httpbin reachable), 2026-12-18
 ./bin/eiwac test selfhost/test/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_struct_test.ei  # self-hosted struct/vtable wrappers (slice 4, 3 tests)
@@ -40,6 +40,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ./bin/eiwac test selfhost/test/link_test.ei         # link driver end-to-end (slice 6, 1 test)
 ./bin/eiwac test selfhost/test/llvm_calls_test.ei   # function calls + array types (2 tests)
 ./bin/eiwac test selfhost/test/llvm_exceptions_test.ei  # exception frame shape + setjmp/longjmp decls (1 test)
+./bin/eiwac test selfhost/test/lexer_test.ei        # Eiwa lexer starter (2 tests)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
 sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 84)
@@ -104,6 +105,10 @@ lib NativeLLVM {
 Acceptance met on macOS: `run` writes `.ll` with `define i32 @f()` and `declare i32 @g(i32)`; `build` links and runs; error out-param is read and disposed with `LLVMDisposeMessage`.
 Traps found: `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` = `LLVMAbortProcessAction` aborts the process; `eiwac run` (JIT) resolves LLVM symbols because the `eiwac` host already links libLLVM, but a `build` binary needs explicit `-L/-l`. The `@Int32`-on-all-`Int`-params trap was fixed by ADR 81 (per-position annotation).
 If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → add a tiny C wrapper (the `src/runtime/third_party/` pattern); string conversion missing → add it to `std/core.ei`; bitwise needed → close G1 first.
+
+## Frontend starter — lexer em Eiwa (2026-12-18)
+
+`selfhost/src/lexer.ei`: primeiro slice do frontend (`TokenKind`, `Token`, `Lexer`, `lex`) cobrindo espaços/comentários `//`, identificadores e keywords iniciais, literais int/double/string com escapes, e pontuação/operadores principais; erros (string não terminada, caractere desconhecido) lançam `Exception` com posição. Teste em `selfhost/test/lexer_test.ei` (2 blocos: posições/tokens e comentários/strings/doubles/erros). Pendente: TokenKind completo da gramática, interpolação/comentários de bloco/annotations/unicode, AST/parser/typechecker/lowering e driver `selfhost/src/main.ei`.
 
 ## Slice ladder (after Slice 0; one PR each)
 

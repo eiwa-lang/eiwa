@@ -1,0 +1,49 @@
+import { assert } from "std.core"
+import { lex, TokenKind } from ".selfhost.src.lexer"
+
+test "selfhost lexer: keywords, identifiers, punctuation, positions" {
+    val tokens = lex("fun add(a: Int, b: Int): Int = a + 42")
+    assert(tokens.size() == 18)
+    assert(tokens.get(0).kind == TokenKind.Fun)
+    assert(tokens.get(0).lexeme == "fun")
+    assert(tokens.get(0).line == 1)
+    assert(tokens.get(0).col == 1)
+    assert(tokens.get(1).kind == TokenKind.Identifier)
+    assert(tokens.get(1).lexeme == "add")
+    assert(tokens.get(2).kind == TokenKind.LParen)
+    assert(tokens.get(3).lexeme == "a")
+    assert(tokens.get(4).kind == TokenKind.Colon)
+    assert(tokens.get(5).lexeme == "Int")
+    assert(tokens.get(16).kind == TokenKind.IntLiteral)
+    assert(tokens.get(16).lexeme == "42")
+    assert(tokens.get(17).kind == TokenKind.Eof)
+}
+
+test "selfhost lexer: comments, strings, doubles, errors" {
+    val tokens = lex("// comment\n\"hi \\\"x\\\"\" // end\nval y = 3.5")
+    assert(tokens.get(0).kind == TokenKind.StringLiteral)
+    assert(tokens.get(0).line == 2)
+    assert(tokens.get(0).col == 1)
+    assert(tokens.get(1).kind == TokenKind.Val)
+    assert(tokens.get(1).line == 3)
+    assert(tokens.get(1).col == 1)
+    assert(tokens.get(2).lexeme == "y")
+    assert(tokens.get(4).kind == TokenKind.DoubleLiteral)
+    assert(tokens.get(4).lexeme == "3.5")
+
+    var badChar = false
+    try {
+        lex("#")
+    } catch {
+        badChar = true
+    }
+    assert(badChar)
+
+    var unterminated = false
+    try {
+        lex("\"abc")
+    } catch {
+        unterminated = true
+    }
+    assert(unterminated)
+}
