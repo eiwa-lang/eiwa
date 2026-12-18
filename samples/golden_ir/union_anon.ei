@@ -1,0 +1,15 @@
+import { Serializable } from "std.serde"
+
+type GoldenCircle(val r: Int) : Serializable
+type GoldenSquare(val s: Int) : Serializable
+
+fun GoldenArea(v: GoldenCircle | GoldenSquare): Int {
+    return when (v) {
+        is GoldenCircle -> (v as GoldenCircle).r * 3
+        is GoldenSquare -> (v as GoldenSquare).s * 4
+    }
+}
+
+init {
+    println(GoldenArea(GoldenSquare(4)).toString())
+}

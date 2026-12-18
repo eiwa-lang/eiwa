@@ -1,0 +1,20 @@
+type GoldenFailure(val text: String) : Throwable {
+    implement fun message(): String = text
+}
+
+fun GoldenParse(v: Int): Int {
+    if (v < 0) {
+        throw GoldenFailure("negative")
+    }
+    return v * 2
+}
+
+init {
+    var result = 0
+    try {
+        result = GoldenParse(21)
+    } catch (e: Throwable) {
+        result = -1
+    }
+    println(result.toString())
+}

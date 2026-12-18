@@ -1,0 +1,17 @@
+contract GoldenShape {
+    fun goldenArea(): Int
+}
+
+type GoldenRect(val w: Int, val h: Int) : GoldenShape {
+    implement fun goldenArea(): Int = w * h
+}
+
+type GoldenTri(val b: Int, val h: Int) : GoldenShape {
+    implement fun goldenArea(): Int = (b * h) / 2
+}
+
+fun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()
+
+init {
+    println(GoldenTotal(GoldenRect(2, 3), GoldenTri(4, 5)).toString())
+}

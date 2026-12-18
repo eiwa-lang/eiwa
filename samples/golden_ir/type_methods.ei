@@ -1,0 +1,9 @@
+type GoldenPoint(val x: Int, val y: Int) {
+    fun sum(): Int = x + y
+
+    fun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)
+}
+
+init {
+    println(GoldenPoint(1, 2).scaled(3).sum().toString())
+}

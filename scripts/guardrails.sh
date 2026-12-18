@@ -8,6 +8,7 @@
 #   4. JIT vs AOT parity            (stdout+stderr+exit code, fixed sample list)
 #   5. determinism                  (two cold builds -> identical deps object)
 #   6. multi-module generic type    (build + run; entry unit must not stub sibling unit symbols)
+#   7. IR golden corpus             (10 tiny cases vs samples/golden_ir/*.ll)
 #
 # Usage: scripts/guardrails.sh [--skip-build] [--skip-native]
 # Full run takes ~2 minutes (the native suite dominates).
@@ -114,6 +115,14 @@ if ( cd "$root" && EIWA_CACHE_DIR="$cache" "$eiwac" build -o "$work/generic_mod.
 else
     fail "generic type in imported module"
     tail -8 "$work/generic.log" | sed 's/^/    /'
+fi
+
+printf '== IR golden\n'
+if ( cd "$root" && sh scripts/ir-golden.sh > "$work/golden.log" 2>&1 ); then
+    pass "IR golden corpus"
+else
+    fail "IR golden corpus"
+    tail -12 "$work/golden.log" | sed 's/^/    /'
 fi
 
 if [ -n "${EIWA_GUARD_PROJECT:-}" ]; then

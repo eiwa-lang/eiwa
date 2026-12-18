@@ -1674,3 +1674,35 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 **Pendências:**
 - Shift lógico à direita (`>>>`) e operador `~`/bitwise sobrecarregável para tipos customizados (hoje só `Int`, como os demais operadores primitivos).
 - `@UInt32`/unsigned no FFI continua independente (ver ADR 80).
+
+## ADR 82: API mínima de diagnósticos em Eiwa (`std.diagnostics`) — adiada
+
+**Status:** Adiado (2026-12-17) — só implementar junto com o primeiro consumidor self-hosted
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. O motor de diagnósticos do compilador Stage 0 vive em Zig (`src/core/diagnostics.zig`, ADR 49). Um frontend escrito em Eiwa precisa emitir erros/avisos com posição de origem sem depender de tipos internos do Zig.
+2. A readiness (G5) pedia decidir a superfície mínima antes do lexer self-hosted; nada em `src/std/` expunha spans ou reporter.
+
+**Proposta (não implementada enquanto adiada):**
+1. Pacote `src/std/diagnostics.ei` (import explícito `std.diagnostics`, registrado em `std_modules`): `enum Severity { ERROR, WARNING, NOTE }`, `type Span(file, line, col, length = 1)` com `endCol()` e `merge(other)` na mesma linha, `type Diagnostic(span, message, severity = ERROR)`, `contract Reporter { fun report(d: Diagnostic) }`.
+2. Implementações: `TextReporter` (uma linha `file:line:col: severity: message` via `renderDiagnostic`) e `ListReporter` (acumula múltiplos diagnósticos para checagem/testes, com `count`, `get`, `hasErrors`).
+3. Fora do escopo: renderização de trecho de código com gutter/caret e integração com o driver da CLI.
+
+**Revisão (2026-12-17):** uma primeira implementação de `src/std/diagnostics.ei` foi criada e removida antes do commit: não tinha consumidor real (só o próprio teste), congelava a API antes do lexer self-hosted e estava longe da paridade com o motor Zig (ADR 49): sem trecho de código/gutter/caret, sem cores/`NO_COLOR`/TTY, sem `printICE`, e `TextReporter` escrevendo em stdout. Quando o frontend self-hosted começar a reportar, implementar em `std.diagnostics` com paridade (stderr, snippet com caret, `NO_COLOR`) e sem campos especulativos.
+
+## ADR 83: Corpus inicial de IR golden (`samples/golden_ir`)
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. Os testes atuais são comportamentais (executar e assertar). A comparação Stage 0 vs Stage 1 exige uma baseline estrutural de IR por feature (G6).
+2. Um dump completo (`EIWA_DUMP_IR`) tem ~360k linhas porque inclui toda a stdlib e o nome do arquivo inclui o PID; não serve como golden versionado.
+
+**Decisão:**
+1. Dez casos pequenos em `samples/golden_ir/*.ei`, todos com declarações prefixadas `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception).
+2. `scripts/ir-golden.sh` compila cada caso com `--no-cache` e `EIWA_DUMP_IR` num diretório temporário e extrai apenas tipos/globais/funções cujo **nome** contém `Golden` (regex ancorado no símbolo), excluindo helpers gerados (`_toString`, `_equals`, `_annotation`, `_serialize`, `_byOrdinal`, ...) e vtables, e falhando se nada for extraído. Remove `#N` do cabeçalho de `define`; compara com o `.ll` versionado ao lado do caso; `--update` regenera. Roda também dentro de `scripts/guardrails.sh`.
+3. Limitação conhecida: corpos de lambdas anônimas (`lambda_anon_N`) não têm prefixo `Golden` e não entram no golden; o caso `lambda_closure` cobre a alocação/retorno do closure. Comparação é textual (nomes de instrução preservados) — mudanças intencionais no emissor exigem `--update` e revisão do diff.
+
+**Cobertura:** `sh scripts/ir-golden.sh` (10 casos, 625 linhas / 28,5 KB de golden, determinístico em duas execuções; check 7 do `guardrails.sh`).

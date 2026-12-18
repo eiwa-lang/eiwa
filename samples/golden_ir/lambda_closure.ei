@@ -1,0 +1,12 @@
+fun GoldenCounter(): () -> Int {
+    var count = 0
+    return {
+        count = count + 1
+        count
+    }
+}
+
+init {
+    val c = GoldenCounter()
+    println(c().toString() + "," + c().toString())
+}

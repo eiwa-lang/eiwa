@@ -7,16 +7,16 @@ This doc records what is verified today, what blocks self-hosting, and the next 
 
 ## Verdict
 
-The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 81, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still missing before Stage 1: Linux verification and diagnostics/golden harness (G5/G6).
+The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 81, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification, diagnostics API deferred until the first self-hosted consumer (ADR 82), and extending the golden corpus to the real CLI/LSP graph.
 
-So: do **not** start porting passes. Close G5/G6 first, then start the slice ladder.
+So: do **not** start porting passes. Verify Slice 0 on Linux first, then start the slice ladder; the diagnostics API lands together with the first self-hosted frontend.
 
 | Gate | State | Confidence |
 |---|---|---|
 | Lexical/syntactic/semantic stability | OK | high |
 | Module/package/import behaviour | OK (`cli/src/main.ei` in Eiwa, `eiwa.yaml`) | high |
 | Type system + generics | OK (monomorphization in `type_checker/`) | high |
-| Diagnostics + source locations | Exists in Zig (ADR 49); **API for Eiwa code unverified** | low |
+| Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 82) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
 | Test coverage | 1045 native tests pass; 3 env failures (LSP bin/eiwa, httpbin) | high |
@@ -29,7 +29,8 @@ So: do **not** start porting passes. Close G5/G6 first, then start the slice lad
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # 1045 pass; 3 env-fail (LSP bin/eiwa, httpbin), ~90s (2026-12-17)
+./bin/eiwac test                                   # 1045 pass; 3 env-fail (LSP bin/eiwa, httpbin), ~100s (2026-12-17)
+sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 83)
 find src -name '*.zig' -exec cat {} + | wc -l      # 41509 Zig lines; emitter subtree ~14.7k
 find src/std -name '*.ei' -exec cat {} + | wc -l   # 7800 Eiwa lines (stdlib)
 find lsp   -name '*.ei' -exec cat {} + | wc -l     # 3781 (language server, Eiwa)
@@ -54,13 +55,11 @@ The generator initially exposed G8 (generic type in a module): fixed 2026-12-17.
 ### G4 — Determinism. **Verified on a 12-sample corpus (2026-12-17); debug/cross targets pending.**
 Two cold-cache `--release` builds of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: debug-mode builds (`mem2reg`) and cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
 
-### G5 — Diagnostics API for Eiwa code. **Unknown.**
-Diagnostics/ICE exist (`src/core/diagnostics.zig`, ADR 49), but a self-hosted frontend needs spans, snippets and multi-error reporting *callable from Eiwa*. Unknown whether anything beyond `Exception` is exposed.
-Action: read `src/std` for a diagnostics surface; if absent, design the minimum (span type + reporter contract) before Stage 1 lexer.
+### G5 — Diagnostics API for Eiwa code. **Deferred until the first self-hosted consumer (2026-12-17).**
+An initial `src/std/diagnostics.ei` was written and removed before commit: no consumer besides its own test, incomplete versus the Zig engine (no source snippet/gutter/caret, no colors/`NO_COLOR`/TTY, no ICE, wrote to stdout instead of stderr) and it froze the API shape too early. ADR 82 records the decision and the parity requirements; implement it with the self-hosted lexer/parser when real diagnostics exist.
 
-### G6 — No IR/golden conformance harness. **Unknown, likely gap.**
-The 1037 tests are behavioural (run and assert). Stage 1 needs structural comparison against Stage 0: `.ll` golden files per feature, normalized. `EIWA_DUMP_IR` exists; a corpus + diff tool does not (unverified).
-Action: after Slice 0, capture `.ll` for ~10 representative samples as the initial corpus.
+### G6 — IR/golden conformance harness. **Initial corpus done (ADR 83, 2026-12-17), in guardrails.**
+`samples/golden_ir/` has 10 tiny cases prefixed `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception) with extracted `.ll` goldens (625 lines, 28.5 KB). `sh scripts/ir-golden.sh` rebuilds and diffs the user-declared symbols (generated helper methods and vtables excluded; anchored symbol-name match; fails if extraction is empty); `--update` regenerates; `scripts/guardrails.sh` runs it as check 7. Limits: textual diff, anonymous lambda bodies excluded, dev pipeline only (`--no-cache`, non-release). Extend with real CLI/LSP cases before Stage 1 comparison.
 
 ### G7 — Documentation drift. **Low, partially fixed.**
 `AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md`'s module map was not re-verified against the tree.
@@ -114,8 +113,8 @@ All of:
 - Slice 0 green on macOS and Linux.
 - G4 measured: two identical builds produce identical objects, or the difference is explained and documented (12 samples green; extend corpus before Stage 1).
 - G3 measured: 40k-line project compiled; wall time and peak RSS recorded here (synthetic done 2026-12-17; re-measure on the real CLI+LSP+stdlib graph before Stage 1).
-- G5 decided: span/reporter API named and available to Eiwa.
-- G6 started: initial `.ll` golden corpus committed.
+- G5 decided: deferred to the first self-hosted consumer; parity requirements recorded (ADR 82).
+- G6 started: initial `.ll` golden corpus committed (done: `samples/golden_ir` + `scripts/ir-golden.sh`, ADR 83, guardrails check 7; extend corpus before Stage 1).
 - `docs/architecture.md` module map verified; stage-bump checklist updated in the same PR.
 
 ## Non-goals

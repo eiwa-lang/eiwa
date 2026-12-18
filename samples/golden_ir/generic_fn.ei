@@ -1,0 +1,7 @@
+fun GoldenIdentity<T>(v: T): T = v
+
+fun GoldenFirst<T>(a: T, b: T): T = a
+
+init {
+    println(GoldenIdentity(7).toString() + "," + GoldenFirst("a", "b"))
+}
