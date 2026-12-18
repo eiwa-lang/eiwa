@@ -19,7 +19,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 | Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 82) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1055 native tests pass; 2 env failures (httpbin network only; LSP e2e passes with `lsp/bin/eiwa-lsp` built) | high |
+| Test coverage | 1059 native tests pass; 2 env failures (httpbin network only; LSP e2e passes with `lsp/bin/eiwa-lsp` built) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,10 +29,11 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # 1055 pass; 2 env-fail (httpbin network), 2026-12-18
+./bin/eiwac test                                   # 1059 pass; 2 env-fail (httpbin network), 2026-12-18
 ./bin/eiwac test selfhost/test/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_struct_test.ei  # self-hosted struct/vtable wrappers (slice 4, 3 tests)
+./bin/eiwac test selfhost/test/llvm_attrs_atomics_test.ei  # attrs + atomics (slice 5, 4 tests)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
 sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 83)
@@ -104,7 +105,7 @@ If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → 
 2. Globals, string constants, allocas/loads/stores with opaque-pointer discipline (§starter 2026-12-18: package `selfhost/` with `selfhost/src/llvm_native.ei` (raw `NativeLLVM` lib block) and `selfhost/src/llvm.ei` (`Llvm` wrappers for context/module/builder, int types, globals, string constants, `alloca`/`load`/`store`/`add`/`ret`, `verify` returning `String?` error, `printToString` copying+disposing, `printToFile` returning `String?`); `selfhost/test/llvm_test.ei` covers IR text, verifier error path and printToFile — AST lowering and golden parity still to come).
 3. Control flow: blocks, `br`/`condbr`/`switch`, `phi` (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` bindings/wrappers for `int1`, `LLVMBuildICmp` with `enum IntPredicate` mapped by `predicateCode` (`32 + ordinal`), `LLVMBuildBr`/`CondBr`, `LLVMBuildPhi`+`LLVMAddIncoming`, `LLVMBuildSwitch`+`LLVMAddCase`; `selfhost/test/llvm_cfg_test.ei` covers conditional branch + phi, switch and all 10 predicate opcodes — AST lowering and golden parity still to come).
 4. Structs/unions/vtables (ADR 47/73) — the hard one; needs named recursive structs (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` wrappers for `LLVMPointerTypeInContext`, anonymous/named structs, `LLVMStructSetBody`, `LLVMConstNull`/`LLVMConstStructInContext`, `LLVMBuildStructGEP2`, `LLVMBuildExtractValue`/`InsertValue`; `selfhost/test/llvm_struct_test.ei` covers recursive `Node`, struct value ops and a constant-struct vtable global — AST lowering of type/union/vtable layouts and golden parity still to come).
-5. Attributes, atomics, exception frames.
+5. Attributes, atomics, exception frames (§starter 2026-12-18: attributes via `attributeReturnIndex`/`attributeFunctionIndex`, `enumAttributeKind`, `enumAttribute` (throws on kind 0 / unknown name), `stringAttribute`, `addAttributeAtIndex`, `addParamAttribute` (maps param index to C index+1), `addFunctionAttribute`; atomics via `AtomicOrdering` (`atomicOrderingCode`), `AtomicRMWOp` (`atomicRMWCode`), `buildAtomicRMW`, `buildAtomicCmpXchg`; `selfhost/test/llvm_attrs_atomics_test.ei` covers param/return/function enum/string attrs, unknown-attr rejection, all ordering and RMW codes, 11 integer RMW IR ops and cmpxchg — exception-frame layout/setjmp-longjmp lowering still pending).
 6. Target machine, object emission, link driver.
 7. Pass pipeline (`LLVMRunPasses`) + IR dumps.
 8. JIT.

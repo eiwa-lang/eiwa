@@ -1,4 +1,5 @@
 import { NativeLLVM } from "llvm_native"
+import { Exception } from "std.exceptions"
 import { NativeMemory, NativeString, Standard } from "std.core"
 
 fun copyAndDisposeMessage(raw: Pointer): String {
@@ -28,7 +29,68 @@ enum IntPredicate {
 
 fun predicateCode(predicate: IntPredicate): Int = 32 + predicate.ordinal
 
+enum AtomicOrdering {
+    NOT_ATOMIC,
+    UNORDERED,
+    MONOTONIC,
+    ACQUIRE,
+    RELEASE,
+    ACQUIRE_RELEASE,
+    SEQ_CST
+}
+
+fun atomicOrderingCode(ordering: AtomicOrdering): Int {
+    return when (ordering) {
+        AtomicOrdering.NOT_ATOMIC -> 0
+        AtomicOrdering.UNORDERED -> 1
+        AtomicOrdering.MONOTONIC -> 2
+        AtomicOrdering.ACQUIRE -> 4
+        AtomicOrdering.RELEASE -> 5
+        AtomicOrdering.ACQUIRE_RELEASE -> 6
+        AtomicOrdering.SEQ_CST -> 7
+        else -> 0
+    }
+}
+
+enum AtomicRMWOp {
+    XCHG,
+    ADD,
+    SUB,
+    AND,
+    NAND,
+    OR,
+    XOR,
+    MAX,
+    MIN,
+    UMAX,
+    UMIN,
+    FADD,
+    FSUB
+}
+
+fun atomicRMWCode(op: AtomicRMWOp): Int {
+    return when (op) {
+        AtomicRMWOp.XCHG -> 0
+        AtomicRMWOp.ADD -> 1
+        AtomicRMWOp.SUB -> 2
+        AtomicRMWOp.AND -> 3
+        AtomicRMWOp.NAND -> 4
+        AtomicRMWOp.OR -> 5
+        AtomicRMWOp.XOR -> 6
+        AtomicRMWOp.MAX -> 7
+        AtomicRMWOp.MIN -> 8
+        AtomicRMWOp.UMAX -> 9
+        AtomicRMWOp.UMIN -> 10
+        AtomicRMWOp.FADD -> 11
+        AtomicRMWOp.FSUB -> 12
+        else -> 0
+    }
+}
+
 object Llvm {
+    val attributeReturnIndex: Int = 0
+    val attributeFunctionIndex: Int = -1
+
     fun contextCreate(): Pointer = NativeLLVM.contextCreate()
 
     fun contextDispose(ctx: Pointer): Void = NativeLLVM.contextDispose(ctx)
@@ -140,4 +202,25 @@ object Llvm {
         }
         return null
     }
+
+    fun enumAttributeKind(name: String): Int = NativeLLVM.getEnumAttributeKindForName(name, name.length)
+
+    fun enumAttribute(ctx: Pointer, kindId: Int, value: Int = 0): Pointer {
+        if (kindId == 0) {
+            throw Exception("Unknown LLVM enum attribute kind")
+        }
+        return NativeLLVM.createEnumAttribute(ctx, kindId, value)
+    }
+
+    fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = NativeLLVM.createStringAttribute(ctx, key, key.length, value, value.length)
+
+    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, index, attr)
+
+    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, paramIndex + 1, attr)
+
+    fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, -1, attr)
+
+    fun buildAtomicRMW(builder: Pointer, op: AtomicRMWOp, ptr: Pointer, value: Pointer, ordering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicRMW(builder, atomicRMWCode(op), ptr, value, atomicOrderingCode(ordering), if (singleThread) 1 else 0)
+
+    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: AtomicOrdering, failureOrdering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicCmpXchg(builder, ptr, cmp, newVal, atomicOrderingCode(successOrdering), atomicOrderingCode(failureOrdering), if (singleThread) 1 else 0)
 }

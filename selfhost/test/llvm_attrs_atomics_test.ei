@@ -1,0 +1,153 @@
+import { assert } from "std.core"
+import { Llvm, AtomicOrdering, AtomicRMWOp, atomicOrderingCode, atomicRMWCode } from ".selfhost.src.llvm"
+
+test "selfhost slice 5: enum and string attributes" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("attrs", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 1)
+    val fn = Llvm.addFunction(mod, "f", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    Llvm.buildRet(builder, Llvm.getParam(fn, 0))
+
+    val noundefKind = Llvm.enumAttributeKind("noundef")
+    assert(noundefKind > 0)
+    Llvm.addParamAttribute(fn, 0, Llvm.enumAttribute(ctx, noundefKind))
+
+    val nounwindKind = Llvm.enumAttributeKind("nounwind")
+    assert(nounwindKind > 0)
+    Llvm.addFunctionAttribute(fn, Llvm.enumAttribute(ctx, nounwindKind))
+    Llvm.addFunctionAttribute(fn, Llvm.stringAttribute(ctx, "frame-pointer", "all"))
+
+    val gTy = Llvm.functionType(i64, null, 0)
+    val g = Llvm.addFunction(mod, "g", gTy)
+    val gEntry = Llvm.appendBlock(ctx, g, "entry")
+    Llvm.positionAtEnd(builder, gEntry)
+    Llvm.buildRet(builder, Llvm.constInt(i64, 0))
+    Llvm.addAttributeAtIndex(g, Llvm.attributeReturnIndex, Llvm.enumAttribute(ctx, noundefKind))
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("i64 noundef %0") >= 0)
+    assert(ir.indexOf("define noundef i64 @g()") >= 0)
+    assert(ir.indexOf("nounwind") >= 0)
+    assert(ir.indexOf("\"frame-pointer\"=\"all\"") >= 0)
+
+    assert(Llvm.enumAttributeKind("definitely_not_an_attribute") == 0)
+    var threw = false
+    try {
+        Llvm.enumAttribute(ctx, 0)
+    } catch {
+        threw = true
+    }
+    assert(threw)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost slice 5: atomic ordering codes" {
+    assert(atomicOrderingCode(AtomicOrdering.NOT_ATOMIC) == 0)
+    assert(atomicOrderingCode(AtomicOrdering.UNORDERED) == 1)
+    assert(atomicOrderingCode(AtomicOrdering.MONOTONIC) == 2)
+    assert(atomicOrderingCode(AtomicOrdering.ACQUIRE) == 4)
+    assert(atomicOrderingCode(AtomicOrdering.RELEASE) == 5)
+    assert(atomicOrderingCode(AtomicOrdering.ACQUIRE_RELEASE) == 6)
+    assert(atomicOrderingCode(AtomicOrdering.SEQ_CST) == 7)
+    assert(atomicRMWCode(AtomicRMWOp.XCHG) == 0)
+    assert(atomicRMWCode(AtomicRMWOp.ADD) == 1)
+    assert(atomicRMWCode(AtomicRMWOp.SUB) == 2)
+    assert(atomicRMWCode(AtomicRMWOp.AND) == 3)
+    assert(atomicRMWCode(AtomicRMWOp.NAND) == 4)
+    assert(atomicRMWCode(AtomicRMWOp.OR) == 5)
+    assert(atomicRMWCode(AtomicRMWOp.XOR) == 6)
+    assert(atomicRMWCode(AtomicRMWOp.MAX) == 7)
+    assert(atomicRMWCode(AtomicRMWOp.MIN) == 8)
+    assert(atomicRMWCode(AtomicRMWOp.UMAX) == 9)
+    assert(atomicRMWCode(AtomicRMWOp.UMIN) == 10)
+    assert(atomicRMWCode(AtomicRMWOp.FADD) == 11)
+    assert(atomicRMWCode(AtomicRMWOp.FSUB) == 12)
+}
+
+test "selfhost slice 5: integer atomicrmw operations" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("rmw", ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val ptr = Llvm.pointerType(ctx)
+
+    val ops: List<AtomicRMWOp> = [AtomicRMWOp.XCHG, AtomicRMWOp.ADD, AtomicRMWOp.SUB, AtomicRMWOp.AND, AtomicRMWOp.NAND, AtomicRMWOp.OR, AtomicRMWOp.XOR, AtomicRMWOp.MAX, AtomicRMWOp.MIN, AtomicRMWOp.UMAX, AtomicRMWOp.UMIN]
+    val names: List<String> = ["xchg", "add", "sub", "and", "nand", "or", "xor", "max", "min", "umax", "umin"]
+
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptr as Int)
+    Standard.storeInt64(params + 8, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 2)
+    val builder = Llvm.createBuilder(ctx)
+
+    var i = 0
+    while (i < 11) {
+        val fn = Llvm.addFunction(mod, "rmw_" + names.get(i), fnTy)
+        val entry = Llvm.appendBlock(ctx, fn, "entry")
+        Llvm.positionAtEnd(builder, entry)
+        val p = Llvm.getParam(fn, 0)
+        val v = Llvm.getParam(fn, 1)
+        val rmw = Llvm.buildAtomicRMW(builder, ops.get(i), p, v, AtomicOrdering.SEQ_CST)
+        Llvm.buildRet(builder, rmw)
+        i = i + 1
+    }
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    var j = 0
+    while (j < 11) {
+        assert(ir.indexOf("atomicrmw " + names.get(j) + " ptr") >= 0)
+        j = j + 1
+    }
+    assert(ir.indexOf("seq_cst") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost slice 5: atomicrmw cmpxchg" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("cas", ctx)
+    val i1 = Llvm.int1Type(ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val ptr = Llvm.pointerType(ctx)
+
+    val fields = Standard.gcMalloc(16)
+    Standard.storeInt64(fields, i64 as Int)
+    Standard.storeInt64(fields + 8, i1 as Int)
+    val resultTy = Llvm.structType(ctx, fields, 2)
+
+    val params = Standard.gcMalloc(24)
+    Standard.storeInt64(params, ptr as Int)
+    Standard.storeInt64(params + 8, i64 as Int)
+    Standard.storeInt64(params + 16, i64 as Int)
+    val fnTy = Llvm.functionType(resultTy, params, 3)
+    val fn = Llvm.addFunction(mod, "cas", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    val p = Llvm.getParam(fn, 0)
+    val cmp = Llvm.getParam(fn, 1)
+    val newVal = Llvm.getParam(fn, 2)
+    val cx = Llvm.buildAtomicCmpXchg(builder, p, cmp, newVal, AtomicOrdering.SEQ_CST, AtomicOrdering.ACQUIRE)
+    Llvm.buildRet(builder, cx)
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("cmpxchg ptr %0, i64 %1, i64 %2 seq_cst acquire") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

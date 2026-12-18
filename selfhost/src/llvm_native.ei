@@ -133,4 +133,23 @@ lib NativeLLVM {
     @Alias("LLVMPrintModuleToFile")
     @Int32
     fun printModuleToFile(mod: Pointer, path: String, errSlot: Pointer): Int
+
+    @Alias("LLVMGetEnumAttributeKindForName")
+    @Int32
+    fun getEnumAttributeKindForName(name: String, length: Int): Int
+
+    @Alias("LLVMCreateEnumAttribute")
+    fun createEnumAttribute(ctx: Pointer, @Int32 kindId: Int, value: Int): Pointer
+
+    @Alias("LLVMCreateStringAttribute")
+    fun createStringAttribute(ctx: Pointer, key: String, @Int32 kLen: Int, value: String, @Int32 vLen: Int): Pointer
+
+    @Alias("LLVMAddAttributeAtIndex")
+    fun addAttributeAtIndex(fn: Pointer, @Int32 index: Int, attr: Pointer): Void
+
+    @Alias("LLVMBuildAtomicRMW")
+    fun buildAtomicRMW(builder: Pointer, @Int32 op: Int, ptr: Pointer, value: Pointer, @Int32 ordering: Int, @Int32 singleThread: Int): Pointer
+
+    @Alias("LLVMBuildAtomicCmpXchg")
+    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, @Int32 successOrdering: Int, @Int32 failureOrdering: Int, @Int32 singleThread: Int): Pointer
 }
