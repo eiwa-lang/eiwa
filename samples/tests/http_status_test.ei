@@ -8,6 +8,8 @@ test "http.status: HttpStatus maps to numeric codes" {
     assert(httpStatusCode(HttpStatus.MOVED_PERMANENTLY) == 301)
     assert(httpStatusCode(HttpStatus.NOT_FOUND) == 404)
     assert(httpStatusCode(HttpStatus.INTERNAL_SERVER_ERROR) == 500)
+    assert(HttpStatus.NOT_FOUND.value == 404)
+    assert(HttpStatus.byValue(201) == HttpStatus.CREATED)
 }
 
 test "http.status: HttpStatus maps to reason phrases" {

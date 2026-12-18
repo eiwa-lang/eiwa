@@ -361,6 +361,28 @@ pub fn extractBaseType(t: *const EiwaType) *const EiwaType {
     };
 }
 
+/// Scalar kind allowed as a typed enum value (`enum E: T`).
+pub const EnumScalarKind = enum { int, double, bool, string };
+
+pub fn enumScalarKind(t: EiwaType) ?EnumScalarKind {
+    const base = extractBaseType(&t).*;
+    return switch (base) {
+        .Int => .int,
+        .Double => .double,
+        .Bool => .bool,
+        .String => .string,
+        .Custom => |n| blk: {
+            const short = EiwaType.shortName(n);
+            if (std.mem.eql(u8, short, "Int")) break :blk .int;
+            if (std.mem.eql(u8, short, "Double")) break :blk .double;
+            if (std.mem.eql(u8, short, "Bool")) break :blk .bool;
+            if (std.mem.eql(u8, short, "String")) break :blk .string;
+            break :blk null;
+        },
+        else => null,
+    };
+}
+
 /// Project `Union(T, Null)` to `T`.
 pub fn stripNull(t: *const EiwaType) *const EiwaType {
     return switch (t.*) {

@@ -1598,5 +1598,31 @@ Regras que decorrem disso:
 **Razão:**
 O que o desenvolvedor escreve no próprio arquivo deve vencer o que foi injetado implicitamente — é a regra que torna scripts e DSLs previsíveis e é a do Kotlin para default imports. Empate no mesmo nível é ambíguo por intenção, então falhar alto é melhor que um desempate silencioso (o estado atual já escolhe silenciosamente no caso de `object`, e o resultado é um erro enganoso longe da causa). A decisão não muda mangling, backend nem semântica de tipos; muda apenas a resolução de nomes, e restaura a promessa do ADR 26.
 
+## ADR 80: Valores tipados em `enum` (`enum E: T { V = expr }`)
+**Status:** Implementado (branch `feat/enum-values`, 2026-12-18)
+**Data:** Dezembro 2026
+**Referência:** ADR 33/66 (`enum`), ADR 72/73 (`union`), ADR 76/77 (`init {}`)
+
+**Contexto:**
+1. `std.http` mantinha de-para manuais (`httpStatusCode` com `when` de 22 braços e `httpStatusFromCode` inverso) só para associar `HttpStatus` a códigos HTTP; qualquer enum com valor externo repetia o mesmo boilerplate.
+2. `enum` só tinha variantes sem payload; `union` é soma fechada de `type`s com serde e exige declarar `type`+`Serializable`, pesado demais para “variante com um valor fixo”.
+3. Parâmetros nomeados de construtor estilo Kotlin (`enum class X(val code: Int)`) foram rejeitados por serem feios/verborrágicos; o objetivo é um único valor já conhecido por variante.
+
+**Decisão:**
+1. **Sintaxe:** `enum E: T { V = expr, ... }`. `:` no cabeçalho declara o **tipo estático do valor** de cada variante — não é implementação de contrato pelo enum. `T` permitido na v1: `Int`, `String`, `Bool`, `Double`, `type` concreto não-genérico ou `contract`; `union`, instância genérica, nullable e função são rejeitados.
+2. **Valores:** com cabeçalho, toda variante exige `= expr`; `=` sem cabeçalho é `TypeError` posicionado; um valor por variante, sem campos nomeados/múltiplos valores/enum genérico. Enum sem cabeçalho mantém a forma original.
+3. **Expressões:** literais (incluindo `-` em `Int`/`Double`) e chamadas de construtor; avaliadas **uma vez no startup**, antes de inicializadores de `object` e do `init` do usuário, em ordem de declaração. Na v1 o checker rejeita chamadas de função/método e referências diretas a membro de `object`, variável/global, enum (variantes/`byValue`) e `.value` de outro enum — evita ler estado não inicializado, inclusive indiretamente via função.
+4. **Acesso e identidade:** variante expõe `.value: T` (singleton compartilhado). `.name`, `.ordinal`, `toString()`/template, `when`/`==` continuam baseados na identidade/nome da variante; sem conversão implícita enum ↔ valor; o enum não vira `T`.
+5. **Lookup reverso:** `E.byValue(v: T): E?` apenas para enums escalares (`Int`/`String`/`Bool`/`Double`), igualdade exata, espelhando `byName`/`byOrdinal`.
+6. **Duplicatas:** nomes duplicados são erro em todo enum; valores literais escalares duplicados são erro; duplicatas não-escalares não são checadas estaticamente.
+7. **Serde fora da v1:** `enum` continua não-`Serializable` e sem wire sintetizado.
+8. **Runtime:** enum tipado ganha quarto campo `value` no layout `{_desc, ordinal, name, value}` (fat pointer para `contract`); a instância passa a ser alocada no heap coletável e os globals de variante entram em `GC_add_roots` no AOT; `emitEnumInitializers` emite as expressões de valor; reachability caminha `enum_decl`. `byValue` é um helper linear de comparação emitido só para escalares.
+9. **`std.http`:** `HttpStatus` vira `enum HttpStatus: Int`; `httpStatusCode`/`httpStatusFromCode` viram wrappers finos sobre `.value`/`byValue` (compatibilidade); `httpStatusReason` permanece `when`.
+
+**Razão:**
+Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar construtores: o caso comum “variante + valor escalar/objeto/contrato” ganha sintaxe, checagem e lookup reaproveitando identidade, `when` e helpers já existentes de `enum`.
+
+**Cobertura:** `samples/tests/enum_value_test.ei` (Int/String/Bool/Double, `.value`, `byValue`, construtor/contrato/concreto, shape de tipo com 4 campos), `samples/tests/http_status_test.ei` (`.value`/`byValue`), xfails `enum_value_duplicate`, `enum_value_missing`, `enum_value_noheader`, `enum_value_ref`, `enum_value_call`, `enum_value_byvalue`, `enum_duplicate_variant`. Docs: `docs/language_tour.md` §11.9; MCP `docs.ei` §15/`lessons_data.ei` lições 16/33/34/35; lição 34 da página (`example/home`).
+
 
 

@@ -23,6 +23,16 @@ const llvm = c_bindings.llvm;
 pub const FailedLookup = struct { name: []const u8, line: usize, column: usize };
 pub threadlocal var last_failed_lookup: ?FailedLookup = null;
 
+fn isEnumStructInfo(s_info: anytype) bool {
+    const names = s_info.field_names;
+    if (names.len < 3 or names.len > 4) return false;
+    if (!std.mem.eql(u8, names[0], "_desc")) return false;
+    if (!std.mem.eql(u8, names[1], "ordinal")) return false;
+    if (!std.mem.eql(u8, names[2], "name")) return false;
+    if (names.len == 4 and !std.mem.eql(u8, names[3], "value")) return false;
+    return true;
+}
+
 fn isCoreAutoContract(name: []const u8) bool {
     var short_name = name;
     if (std.mem.lastIndexOfScalar(u8, name, '_')) |idx| {
@@ -801,7 +811,7 @@ fn emitExpressionRaw(
                     }
                 }
                 if (s_info_opt) |s_info| {
-                    if (s_info.field_names.len == 3 and std.mem.eql(u8, s_info.field_names[1], "ordinal") and std.mem.eql(u8, s_info.field_names[2], "name")) {
+                    if (isEnumStructInfo(s_info)) {
                         if (std.mem.eql(u8, get.name, "toString")) {
                             const real_obj = if (llvm.LLVMGetTypeKind(llvm.LLVMTypeOf(obj_val)) == llvm.LLVMStructTypeKind)
                                 llvm.LLVMBuildExtractValue(builder, obj_val, 0, "fat_obj_ptr")
@@ -3256,7 +3266,7 @@ fn emitExpressionRaw(
                         }
                         if (type_name.len > 0) {
                             if (structs.get(type_name)) |s_info| {
-                                if (s_info.field_names.len == 3 and std.mem.eql(u8, s_info.field_names[1], "ordinal") and std.mem.eql(u8, s_info.field_names[2], "name")) {
+                                if (isEnumStructInfo(s_info)) {
                                     if (std.mem.eql(u8, g.name, "toString")) {
                                         const obj_val = try emitExpression(ctx, mod, builder, scope, structs, libs, g.object);
                                         const field_ptr = llvm.LLVMBuildStructGEP2(builder, s_info.struct_type, obj_val, 2, "enum_name_ptr");
@@ -4870,7 +4880,7 @@ fn enumNameForTemplate(
         }
     }
     const s_info = s_info_opt orelse return null;
-    if (s_info.field_names.len != 3 or !std.mem.eql(u8, s_info.field_names[1], "ordinal") or !std.mem.eql(u8, s_info.field_names[2], "name")) return null;
+    if (!isEnumStructInfo(s_info)) return null;
 
     const ptr_t = llvm.LLVMPointerTypeInContext(ctx, 0);
     const real_obj = if (llvm.LLVMGetTypeKind(llvm.LLVMTypeOf(val)) == llvm.LLVMStructTypeKind)

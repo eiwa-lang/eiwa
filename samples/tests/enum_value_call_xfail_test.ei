@@ -1,0 +1,12 @@
+// XFAIL: enum value initializers only allow literals and constructor calls in v1.
+fun nextCode(): Int {
+    return 1
+}
+
+enum Called: Int {
+    A = nextCode()
+}
+
+init {
+    println(Called.A.value)
+}

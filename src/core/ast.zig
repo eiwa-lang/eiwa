@@ -153,6 +153,9 @@ pub const WhenCase = struct {
 pub const EnumVariant = struct {
     name: []const u8,
     ordinal: usize,
+    line: usize = 0,
+    column: usize = 0,
+    value: ?*ASTNode = null,
 };
 
 pub const UnionScalar = enum {
@@ -297,6 +300,7 @@ pub const ASTNodeType = union(enum) {
     enum_decl: struct {
         annotations: []const Annotation,
         name: []const u8,
+        value_type: ?*const ASTTypeRef = null,
         variants: []const EnumVariant,
         resolved_c_name: ?[]const u8 = null,
     },

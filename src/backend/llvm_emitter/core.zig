@@ -1080,6 +1080,11 @@ pub const LLVMEmitter = struct {
                                 try self.collectCallees(ib, &reachable, &worklist);
                             }
                         }
+                        if (stmt.data == .enum_decl) {
+                            for (stmt.data.enum_decl.variants) |variant| {
+                                if (variant.value) |val| try self.collectCallees(val, &reachable, &worklist);
+                            }
+                        }
                     }
                 }
                 for (ast_root.data.program.statements) |stmt| {
@@ -2145,26 +2150,34 @@ pub const LLVMEmitter = struct {
             for (modules.items) |m| {
                 if (m.data != .program) continue;
                 for (m.data.program.statements) |stmt| {
-                    if (stmt.data != .object_decl) continue;
-                    const obj = stmt.data.object_decl;
-                    if (!self.matchesTarget(obj.platform_targets)) continue;
-                    const obj_c_name = obj.resolved_c_name orelse (obj.name orelse "Object");
-                    for (obj.members) |member| {
-                        if (member.data != .var_decl) continue;
-                        const v = member.data.var_decl;
-                        const var_name = if (v.resolved_c_name) |rcn| rcn else std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ obj_c_name, v.name }) catch continue;
-                        defer if (v.resolved_c_name == null) self.allocator.free(var_name);
-                        const var_name_z = self.allocator.dupeZ(u8, var_name) catch continue;
-                        defer self.allocator.free(var_name_z);
-                        const global_var = llvm.LLVMGetNamedGlobal(mod, var_name_z.ptr) orelse continue;
-                        if (llvm.LLVMIsDeclaration(global_var) != 0) continue;
-                        const g_type = llvm.LLVMGlobalGetValueType(global_var);
-                        const base_ptr = llvm.LLVMBuildBitCast(self.builder, global_var, ptr_type, "root_base");
-                        const size_val = llvm.LLVMSizeOf(g_type);
-                        var end_idx = [_]llvm.LLVMValueRef{size_val};
-                        const end_ptr = llvm.LLVMBuildGEP2(self.builder, i8_type, base_ptr, &end_idx, 1, "root_end");
-                        var rargs = [_]llvm.LLVMValueRef{ base_ptr, end_ptr };
-                        _ = llvm.LLVMBuildCall2(self.builder, roots_type, gc_roots, &rargs, 2, "");
+                    if (stmt.data == .object_decl) {
+                        const obj = stmt.data.object_decl;
+                        if (!self.matchesTarget(obj.platform_targets)) continue;
+                        const obj_c_name = obj.resolved_c_name orelse (obj.name orelse "Object");
+                        for (obj.members) |member| {
+                            if (member.data != .var_decl) continue;
+                            const v = member.data.var_decl;
+                            const var_name = if (v.resolved_c_name) |rcn| rcn else std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ obj_c_name, v.name }) catch continue;
+                            defer if (v.resolved_c_name == null) self.allocator.free(var_name);
+                            const var_name_z = self.allocator.dupeZ(u8, var_name) catch continue;
+                            defer self.allocator.free(var_name_z);
+                            const global_var = llvm.LLVMGetNamedGlobal(mod, var_name_z.ptr) orelse continue;
+                            if (llvm.LLVMIsDeclaration(global_var) != 0) continue;
+                            self.addGCRootGlobal(global_var, ptr_type, i8_type, roots_type, gc_roots);
+                        }
+                    } else if (stmt.data == .enum_decl) {
+                        // Enum variant globals point at collectable enum instances.
+                        const ed = stmt.data.enum_decl;
+                        const enum_c_name = ed.resolved_c_name orelse ed.name;
+                        for (ed.variants) |variant| {
+                            const v_name = std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ enum_c_name, variant.name }) catch continue;
+                            defer self.allocator.free(v_name);
+                            const v_name_z = self.allocator.dupeZ(u8, v_name) catch continue;
+                            defer self.allocator.free(v_name_z);
+                            const global_var = llvm.LLVMGetNamedGlobal(mod, v_name_z.ptr) orelse continue;
+                            if (llvm.LLVMIsDeclaration(global_var) != 0) continue;
+                            self.addGCRootGlobal(global_var, ptr_type, i8_type, roots_type, gc_roots);
+                        }
                     }
                 }
             }
@@ -2208,6 +2221,16 @@ pub const LLVMEmitter = struct {
             const r = llvm.LLVMBuildCall2(self.builder, real_main_type, real_main, null, 0, "prog_ret");
             _ = llvm.LLVMBuildRet(self.builder, r);
         }
+    }
+
+    fn addGCRootGlobal(self: *LLVMEmitter, global_var: llvm.LLVMValueRef, ptr_type: llvm.LLVMTypeRef, i8_type: llvm.LLVMTypeRef, roots_type: llvm.LLVMTypeRef, gc_roots: llvm.LLVMValueRef) void {
+        const g_type = llvm.LLVMGlobalGetValueType(global_var);
+        const base_ptr = llvm.LLVMBuildBitCast(self.builder, global_var, ptr_type, "root_base");
+        const size_val = llvm.LLVMSizeOf(g_type);
+        var end_idx = [_]llvm.LLVMValueRef{size_val};
+        const end_ptr = llvm.LLVMBuildGEP2(self.builder, i8_type, base_ptr, &end_idx, 1, "root_end");
+        var rargs = [_]llvm.LLVMValueRef{ base_ptr, end_ptr };
+        _ = llvm.LLVMBuildCall2(self.builder, roots_type, gc_roots, &rargs, 2, "");
     }
 
     /// Exposes the program argv to `Process.args()` (eiwa_args_count/eiwa_args_get).
@@ -2289,18 +2312,24 @@ pub const LLVMEmitter = struct {
         const i64_type = llvm.LLVMInt64TypeInContext(self.context);
 
         const struct_type = llvm.LLVMStructCreateNamed(self.context, struct_name_z.ptr);
-        var field_types = [_]llvm.LLVMTypeRef{ ptr_type, i64_type, ptr_type };
-        llvm.LLVMStructSetBody(struct_type, &field_types, 3, 0);
-
+        var field_types = [_]llvm.LLVMTypeRef{ ptr_type, i64_type, ptr_type, ptr_type };
+        var field_count: usize = 3;
         var field_names = ArrayList([]const u8).init(self.allocator);
         try field_names.append("_desc");
         try field_names.append("ordinal");
         try field_names.append("name");
+        if (ed.value_type) |vt_ref| {
+            const resolved_vt = vt_ref.resolved_type orelse return error.EnumValueTypeUnresolved;
+            field_types[3] = types_mapping.getLLVMTypeWithContracts(self.context, resolved_vt.*, self.contracts_ast);
+            field_count = 4;
+            try field_names.append("value");
+        }
+        llvm.LLVMStructSetBody(struct_type, &field_types, @intCast(field_count), 0);
 
         try self.structs.put(name, .{
             .struct_type = struct_type,
             .field_names = try field_names.toOwnedSlice(),
-            .field_types = try self.allocator.dupe(llvm.LLVMTypeRef, &field_types),
+            .field_types = try self.allocator.dupe(llvm.LLVMTypeRef, field_types[0..field_count]),
         });
 
         for (ed.variants) |variant| {
@@ -2317,6 +2346,13 @@ pub const LLVMEmitter = struct {
 
         try self.emitEnumByOrdinal(mod, name, ed.variants, define);
         try self.emitEnumByName(mod, name, ed.variants, define);
+        if (ed.value_type) |vt_ref| {
+            if (vt_ref.resolved_type) |resolved_vt| {
+                if (ts.enumScalarKind(resolved_vt.*)) |sk| {
+                    try self.emitEnumByValue(mod, name, ed.variants, define, sk);
+                }
+            }
+        }
         try self.emitEnumList(mod, name, ed.variants, define, "list");
         try self.emitEnumList(mod, name, ed.variants, define, "values");
     }
@@ -2434,6 +2470,72 @@ pub const LLVMEmitter = struct {
         _ = llvm.LLVMBuildRet(self.builder, llvm.LLVMConstNull(ptr_type));
     }
 
+    fn emitEnumByValue(self: *LLVMEmitter, mod: llvm.LLVMModuleRef, enum_name: []const u8, variants: []const ast.EnumVariant, define: bool, kind: ts.EnumScalarKind) !void {
+        const fn_name = try std.fmt.allocPrint(self.allocator, "{s}_byValue", .{enum_name});
+        defer self.allocator.free(fn_name);
+        const fn_name_z = try self.allocator.dupeZ(u8, fn_name);
+        defer self.allocator.free(fn_name_z);
+
+        const s_info = self.structs.get(enum_name) orelse return error.EnumStructNotFound;
+        if (s_info.field_types.len < 4) return error.EnumValueFieldMissing;
+        const val_type = s_info.field_types[3];
+        const ptr_type = llvm.LLVMPointerTypeInContext(self.context, 0);
+        var param_types = [_]llvm.LLVMTypeRef{val_type};
+        const fn_type = llvm.LLVMFunctionType(ptr_type, &param_types, 1, 0);
+
+        const func = llvm.LLVMGetNamedFunction(mod, fn_name_z.ptr) orelse llvm.LLVMAddFunction(mod, fn_name_z.ptr, fn_type);
+        if (!self.enumHelperShouldEmit(func, define)) return;
+
+        const saved_bb = llvm.LLVMGetInsertBlock(self.builder);
+        defer if (saved_bb) |bb| llvm.LLVMPositionBuilderAtEnd(self.builder, bb);
+
+        const entry_bb = llvm.LLVMAppendBasicBlockInContext(self.context, func, "entry");
+        llvm.LLVMPositionBuilderAtEnd(self.builder, entry_bb);
+
+        const target_val = llvm.LLVMGetParam(func, 0);
+        var seq_fn: ?llvm.LLVMValueRef = null;
+        var seq_ft: ?llvm.LLVMTypeRef = null;
+        if (kind == .string) {
+            const f = llvm.LLVMGetNamedFunction(mod, "eiwa_string_equals") orelse return error.StringEqualsNotFound;
+            seq_fn = f;
+            seq_ft = llvm.LLVMGlobalGetValueType(f);
+        }
+
+        for (variants) |variant| {
+            const v_name = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ enum_name, variant.name });
+            defer self.allocator.free(v_name);
+            const v_name_z = try self.allocator.dupeZ(u8, v_name);
+            defer self.allocator.free(v_name_z);
+
+            const global = llvm.LLVMGetNamedGlobal(mod, v_name_z.ptr) orelse llvm.LLVMAddGlobal(mod, ptr_type, v_name_z.ptr);
+            const variant_val = llvm.LLVMBuildLoad2(self.builder, ptr_type, global, "v_val");
+
+            const value_ptr = llvm.LLVMBuildStructGEP2(self.builder, s_info.struct_type, variant_val, 3, "v_value_gep");
+            const field_val = llvm.LLVMBuildLoad2(self.builder, val_type, value_ptr, "v_value");
+
+            const is_eq = switch (kind) {
+                .int, .bool => llvm.LLVMBuildICmp(self.builder, llvm.LLVMIntEQ, target_val, field_val, "value_eq"),
+                .double => llvm.LLVMBuildFCmp(self.builder, llvm.LLVMRealOEQ, target_val, field_val, "value_eq"),
+                .string => blk: {
+                    var seq_args = [_]llvm.LLVMValueRef{ target_val, field_val };
+                    break :blk llvm.LLVMBuildCall2(self.builder, seq_ft.?, seq_fn.?, &seq_args, 2, "value_eq");
+                },
+            };
+
+            const match_bb = llvm.LLVMAppendBasicBlockInContext(self.context, func, "match");
+            const next_bb = llvm.LLVMAppendBasicBlockInContext(self.context, func, "next");
+
+            _ = llvm.LLVMBuildCondBr(self.builder, is_eq, match_bb, next_bb);
+
+            llvm.LLVMPositionBuilderAtEnd(self.builder, match_bb);
+            _ = llvm.LLVMBuildRet(self.builder, variant_val);
+
+            llvm.LLVMPositionBuilderAtEnd(self.builder, next_bb);
+        }
+
+        _ = llvm.LLVMBuildRet(self.builder, llvm.LLVMConstNull(ptr_type));
+    }
+
     fn emitEnumList(self: *LLVMEmitter, mod: llvm.LLVMModuleRef, enum_name: []const u8, variants: []const ast.EnumVariant, define: bool, fn_base_name: []const u8) !void {
         const fn_name = try std.fmt.allocPrint(self.allocator, "{s}_{s}", .{ enum_name, fn_base_name });
         defer self.allocator.free(fn_name);
@@ -2511,6 +2613,10 @@ pub const LLVMEmitter = struct {
 
         const gc_func = getHeapUncollectableAllocFn(mod);
         const gc_type = llvm.LLVMGlobalGetValueType(gc_func);
+        const heap_func = getHeapAllocFn(mod);
+        const heap_type = llvm.LLVMGlobalGetValueType(heap_func);
+        var init_scope = std.StringHashMap(llvm.LLVMValueRef).init(self.allocator);
+        defer init_scope.deinit();
 
         for (modules.items) |m| {
             if (m.data != .program) continue;
@@ -2528,8 +2634,8 @@ pub const LLVMEmitter = struct {
 
                     if (llvm.LLVMGetNamedGlobal(mod, v_name_z.ptr)) |global| {
                         const size_val = llvm.LLVMSizeOf(s_info.struct_type);
-                        var gc_args = [_]llvm.LLVMValueRef{size_val};
-                        const inst_ptr = llvm.LLVMBuildCall2(self.builder, gc_type, gc_func, &gc_args, 1, "enum_inst");
+                        var heap_args = [_]llvm.LLVMValueRef{size_val};
+                        const inst_ptr = llvm.LLVMBuildCall2(self.builder, heap_type, heap_func, &heap_args, 1, "enum_inst");
 
                         // Field 0: _desc (null)
                         const desc_ptr = llvm.LLVMBuildStructGEP2(self.builder, s_info.struct_type, inst_ptr, 0, "enum_desc");
@@ -2563,6 +2669,43 @@ pub const LLVMEmitter = struct {
 
                         const name_ptr = llvm.LLVMBuildStructGEP2(self.builder, s_info.struct_type, inst_ptr, 2, "enum_name");
                         _ = llvm.LLVMBuildStore(self.builder, str_inst, name_ptr);
+
+                        if (ed.value_type) |vt_ref| {
+                            const value_node = variant.value orelse return error.EnumVariantValueMissing;
+                            const target_rt = vt_ref.resolved_type orelse return error.EnumValueTypeUnresolved;
+                            var val = try expression.emitExpression(self.context, mod, self.builder, &init_scope, &self.structs, &self.libs, value_node);
+                            const field_llvm_type = s_info.field_types[3];
+                            if (types_mapping.isContractType(target_rt.*, self.contracts_ast)) {
+                                if (llvm.LLVMGetTypeKind(llvm.LLVMTypeOf(val)) != llvm.LLVMStructTypeKind) {
+                                    const target_base = ts.extractBaseType(target_rt).*;
+                                    const contract_name = switch (target_base) {
+                                        .Custom => |n| n,
+                                        .GenericInstance => |gi| gi.base_name,
+                                        else => "",
+                                    };
+                                    const concrete_name = blk: {
+                                        const init_rt = value_node.resolved_type orelse break :blk "";
+                                        const init_base = ts.extractBaseType(init_rt).*;
+                                        break :blk switch (init_base) {
+                                            .Custom => |n| n,
+                                            .GenericInstance => |gi| gi.base_name,
+                                            .String => "String",
+                                            .Int => "Int",
+                                            .Double => "Double",
+                                            .Bool => "Bool",
+                                            else => "",
+                                        };
+                                    };
+                                    if (contract_name.len > 0 and concrete_name.len > 0) {
+                                        val = try expression.coerceToContract(self.context, mod, self.builder, val, concrete_name, contract_name);
+                                    }
+                                }
+                            } else if (llvm.LLVMGetTypeKind(llvm.LLVMTypeOf(val)) == llvm.LLVMIntegerTypeKind and llvm.LLVMGetTypeKind(field_llvm_type) == llvm.LLVMDoubleTypeKind) {
+                                val = llvm.LLVMBuildSIToFP(self.builder, val, field_llvm_type, "enum_int_to_double");
+                            }
+                            const value_ptr = llvm.LLVMBuildStructGEP2(self.builder, s_info.struct_type, inst_ptr, 3, "enum_value");
+                            _ = llvm.LLVMBuildStore(self.builder, val, value_ptr);
+                        }
 
                         _ = llvm.LLVMBuildStore(self.builder, inst_ptr, global);
                     }
@@ -3261,6 +3404,11 @@ pub const LLVMEmitter = struct {
                     if (prop.initializer) |init_node| try self.collectCallees(init_node, reachable, worklist);
                 }
                 for (t.init_blocks) |ib| try self.collectCallees(ib, reachable, worklist);
+            },
+            .enum_decl => |e| {
+                for (e.variants) |variant| {
+                    if (variant.value) |val| try self.collectCallees(val, reachable, worklist);
+                }
             },
             else => {},
         }

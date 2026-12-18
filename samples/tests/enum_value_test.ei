@@ -1,0 +1,116 @@
+import { assert } from "std.exceptions"
+
+enum HttpStatus: Int {
+    OK = 200,
+    CREATED = 201,
+    NOT_FOUND = 404,
+    INTERNAL_SERVER_ERROR = 500
+}
+
+enum Label: String {
+    HOME = "home",
+    ABOUT = "about"
+}
+
+enum Flag: Bool {
+    YES = true,
+    NO = false
+}
+
+enum Ratio: Double {
+    HALF = 0.5,
+    ONE = 1.0,
+    TWO = 2
+}
+
+contract Vehicle {
+    fun describe(): String
+}
+
+type VCar(val model: String) : Vehicle {
+    implement fun describe(): String {
+        return "car:" + this.model
+    }
+}
+
+type VBike(val cc: Int) : Vehicle {
+    implement fun describe(): String {
+        return "bike:" + this.cc.toString()
+    }
+}
+
+enum Vehicles: Vehicle {
+    BMW = VCar("BMW"),
+    CHEVY = VCar("CHEVY"),
+    CALOY = VBike(1)
+}
+
+enum CarModels: VCar {
+    RED = VCar("red"),
+    BLUE = VCar("blue")
+}
+
+test "enum value: Int values, properties and identity" {
+    assert(HttpStatus.OK.value == 200)
+    assert(HttpStatus.CREATED.value == 201)
+    assert(HttpStatus.NOT_FOUND.value == 404)
+    assert(HttpStatus.OK.name == "OK")
+    assert(HttpStatus.CREATED.ordinal == 1)
+    assert(HttpStatus.OK.toString() == "OK")
+    assert("${HttpStatus.NOT_FOUND}" == "NOT_FOUND")
+    assert(HttpStatus.OK == HttpStatus.OK)
+    assert(HttpStatus.OK != HttpStatus.CREATED)
+}
+
+test "enum value: Int byValue and legacy lookups" {
+    assert(HttpStatus.byValue(200) == HttpStatus.OK)
+    assert(HttpStatus.byValue(500) == HttpStatus.INTERNAL_SERVER_ERROR)
+    assert(HttpStatus.byValue(999) == null)
+    assert(HttpStatus.byValue(404)!!.name == "NOT_FOUND")
+    assert(HttpStatus.byName("CREATED") == HttpStatus.CREATED)
+    assert(HttpStatus.byOrdinal(2) == HttpStatus.NOT_FOUND)
+    assert(HttpStatus.values().size() == 4)
+    assert(HttpStatus.list()[1] == HttpStatus.CREATED)
+}
+
+test "enum value: String, Bool and Double scalars" {
+    assert(Label.HOME.value == "home")
+    assert(Label.byValue("about") == Label.ABOUT)
+    assert(Label.byValue("nope") == null)
+
+    assert(Flag.YES.value == true)
+    assert(Flag.NO.value == false)
+    assert(Flag.byValue(false) == Flag.NO)
+    assert(Flag.byValue(true) == Flag.YES)
+
+    assert(Ratio.HALF.value == 0.5)
+    assert(Ratio.TWO.value == 2.0)
+    assert(Ratio.byValue(1.0) == Ratio.ONE)
+    assert(Ratio.byValue(9.0) == null)
+}
+
+test "enum value: concrete type header" {
+    assert(CarModels.RED.value.model == "red")
+    assert(CarModels.BLUE.value.model == "blue")
+    assert(CarModels.RED.name == "RED")
+}
+
+test "enum value: contract header holds heterogeneous implementations" {
+    assert(Vehicles.BMW.value.describe() == "car:BMW")
+    assert(Vehicles.CHEVY.value.describe() == "car:CHEVY")
+    assert(Vehicles.CALOY.value.describe() == "bike:1")
+    val v: Vehicle = Vehicles.BMW.value
+    assert(v.describe() == "car:BMW")
+    assert(Vehicles.BMW != Vehicles.CHEVY)
+    assert(Vehicles.BMW.name == "BMW")
+    assert("${Vehicles.CALOY}" == "CALOY")
+}
+
+type Row(val id: Int, val ordinal: Int, val name: String, val extra: Int)
+
+test "enum value: 4-field type with ordinal/name is not misread as enum" {
+    val r = Row(1, 2, "fieldName", 4)
+    assert(r.name == "fieldName")
+    assert(r.toString() != "fieldName")
+    assert("${r}" != "fieldName")
+}

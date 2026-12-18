@@ -1,0 +1,8 @@
+// XFAIL: `= value` without an enum value type header must fail compilation.
+enum NoHeader {
+    A = 1
+}
+
+init {
+    println(NoHeader.A.name)
+}

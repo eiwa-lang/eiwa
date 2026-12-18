@@ -1,0 +1,9 @@
+// XFAIL: typed enum variants must all provide an explicit value.
+enum Missing: Int {
+    A = 1,
+    B
+}
+
+init {
+    println(Missing.A.value)
+}

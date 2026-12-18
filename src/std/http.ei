@@ -35,58 +35,32 @@ fun writeCallback(contents: Pointer, size: Int, nmemb: Int, userp: Pointer): Int
     return n
 }
 
-enum HttpStatus {
-    OK,
-    CREATED,
-    ACCEPTED,
-    NO_CONTENT,
-    MOVED_PERMANENTLY,
-    FOUND,
-    SEE_OTHER,
-    NOT_MODIFIED,
-    TEMPORARY_REDIRECT,
-    PERMANENT_REDIRECT,
-    BAD_REQUEST,
-    UNAUTHORIZED,
-    FORBIDDEN,
-    NOT_FOUND,
-    METHOD_NOT_ALLOWED,
-    CONFLICT,
-    PAYLOAD_TOO_LARGE,
-    UNPROCESSABLE_ENTITY,
-    TOO_MANY_REQUESTS,
-    INTERNAL_SERVER_ERROR,
-    BAD_GATEWAY,
-    SERVICE_UNAVAILABLE
+enum HttpStatus: Int {
+    OK = 200,
+    CREATED = 201,
+    ACCEPTED = 202,
+    NO_CONTENT = 204,
+    MOVED_PERMANENTLY = 301,
+    FOUND = 302,
+    SEE_OTHER = 303,
+    NOT_MODIFIED = 304,
+    TEMPORARY_REDIRECT = 307,
+    PERMANENT_REDIRECT = 308,
+    BAD_REQUEST = 400,
+    UNAUTHORIZED = 401,
+    FORBIDDEN = 403,
+    NOT_FOUND = 404,
+    METHOD_NOT_ALLOWED = 405,
+    CONFLICT = 409,
+    PAYLOAD_TOO_LARGE = 413,
+    UNPROCESSABLE_ENTITY = 422,
+    TOO_MANY_REQUESTS = 429,
+    INTERNAL_SERVER_ERROR = 500,
+    BAD_GATEWAY = 502,
+    SERVICE_UNAVAILABLE = 503
 }
 
-fun httpStatusCode(status: HttpStatus): Int {
-    return when (status) {
-        HttpStatus.OK -> 200
-        HttpStatus.CREATED -> 201
-        HttpStatus.ACCEPTED -> 202
-        HttpStatus.NO_CONTENT -> 204
-        HttpStatus.MOVED_PERMANENTLY -> 301
-        HttpStatus.FOUND -> 302
-        HttpStatus.SEE_OTHER -> 303
-        HttpStatus.NOT_MODIFIED -> 304
-        HttpStatus.TEMPORARY_REDIRECT -> 307
-        HttpStatus.PERMANENT_REDIRECT -> 308
-        HttpStatus.BAD_REQUEST -> 400
-        HttpStatus.UNAUTHORIZED -> 401
-        HttpStatus.FORBIDDEN -> 403
-        HttpStatus.NOT_FOUND -> 404
-        HttpStatus.METHOD_NOT_ALLOWED -> 405
-        HttpStatus.CONFLICT -> 409
-        HttpStatus.PAYLOAD_TOO_LARGE -> 413
-        HttpStatus.UNPROCESSABLE_ENTITY -> 422
-        HttpStatus.TOO_MANY_REQUESTS -> 429
-        HttpStatus.INTERNAL_SERVER_ERROR -> 500
-        HttpStatus.BAD_GATEWAY -> 502
-        HttpStatus.SERVICE_UNAVAILABLE -> 503
-        else -> 500
-    }
-}
+fun httpStatusCode(status: HttpStatus) = status.value
 
 fun httpStatusReason(status: HttpStatus): String {
     return when (status) {
@@ -116,33 +90,7 @@ fun httpStatusReason(status: HttpStatus): String {
     }
 }
 
-fun httpStatusFromCode(code: Int): HttpStatus? {
-    return when (code) {
-        200 -> HttpStatus.OK
-        201 -> HttpStatus.CREATED
-        202 -> HttpStatus.ACCEPTED
-        204 -> HttpStatus.NO_CONTENT
-        301 -> HttpStatus.MOVED_PERMANENTLY
-        302 -> HttpStatus.FOUND
-        303 -> HttpStatus.SEE_OTHER
-        304 -> HttpStatus.NOT_MODIFIED
-        307 -> HttpStatus.TEMPORARY_REDIRECT
-        308 -> HttpStatus.PERMANENT_REDIRECT
-        400 -> HttpStatus.BAD_REQUEST
-        401 -> HttpStatus.UNAUTHORIZED
-        403 -> HttpStatus.FORBIDDEN
-        404 -> HttpStatus.NOT_FOUND
-        405 -> HttpStatus.METHOD_NOT_ALLOWED
-        409 -> HttpStatus.CONFLICT
-        413 -> HttpStatus.PAYLOAD_TOO_LARGE
-        422 -> HttpStatus.UNPROCESSABLE_ENTITY
-        429 -> HttpStatus.TOO_MANY_REQUESTS
-        500 -> HttpStatus.INTERNAL_SERVER_ERROR
-        502 -> HttpStatus.BAD_GATEWAY
-        503 -> HttpStatus.SERVICE_UNAVAILABLE
-        else -> null
-    }
-}
+fun httpStatusFromCode(code: Int): HttpStatus? = HttpStatus.byValue(code)
 
 type Response(val status: Int, val body: String) {
     fun kind(): HttpStatus? {

@@ -1,0 +1,12 @@
+// XFAIL: enum value initializers cannot reference object/global state.
+object Config {
+    val port = 8080
+}
+
+enum FromObject: Int {
+    A = Config.port
+}
+
+init {
+    println(FromObject.A.value)
+}

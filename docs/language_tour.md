@@ -1487,6 +1487,74 @@ assert(all.size() == 4)
 assert(all[0].name == "NORTH")
 ```
 
+#### Typed Enum Values (`enum E: T`)
+
+An enum may declare the static type of its variant values with `: T`:
+
+```kotlin
+enum HttpStatus: Int {
+    OK = 200,
+    CREATED = 201,
+    NOT_FOUND = 404
+}
+
+val code = HttpStatus.NOT_FOUND.value // Int
+val status = HttpStatus.byValue(404)  // HttpStatus? (OK for scalar value types)
+```
+
+Rules:
+- `T` is the **static type of every variant value** (`Int`, `String`, `Bool`,
+  `Double`, a concrete non-generic `type`, or a `contract`). It is not a
+  contract implemented by the enum itself: `Vehicles.BMW` is a `Vehicles`,
+  and `Vehicles.BMW.value` is the declared `Vehicle`. Unions, generic
+  instances, nullable types and function types are rejected (v1).
+- When the header is present, **every** variant requires `= expr`; missing a
+  value, or using `=` on an untyped enum, is a positioned `TypeError`. Plain
+  enums (`enum Direction { NORTH, EAST }`) keep the original no-value form.
+- `expr` may be a literal (including unary `-` on numeric literals) or a
+  constructor call. Values are evaluated **once at startup**, before
+  `object` initializers and user `init`, in declaration order; function/method
+  calls and direct references to object/global members, variables and another
+  enum's variants/values are rejected by the checker (v1 guarantees no
+  dependency on uninitialized startup state).
+- Each variant exposes `.value: T`, a shared singleton (mutating a mutable
+  value is visible everywhere). `.name`, `.ordinal`, `toString()`/template
+  interpolation and `when`/`==` keep using the variant identity/name; comparisons
+  between enums stay identity comparisons, and there is **no implicit
+  conversion** between an enum and its value type.
+- `Enum.byValue(v: T): Enum?` is synthesized only for scalar value types
+  (`Int`, `String`, `Bool`, `Double`) and mirrors `byName`/`byOrdinal`
+  (nullable lookup, exact equality). For `type`/`contract`-valued enums use
+  `.value`, `byName` and `byOrdinal`.
+- Variant names must be unique in every enum. Duplicate **scalar literal**
+  values are a compile-time error; duplicate non-scalar values are not
+  statically checked.
+- Enums are not `Serializable` in v1 (no synthesized enum serde).
+
+```kotlin
+contract Vehicle { fun describe(): String }
+
+type Car(val model: String) : Vehicle {
+    implement fun describe(): String = "car:" + this.model
+}
+
+type Bike(val cc: Int) : Vehicle {
+    implement fun describe(): String = "bike:" + this.cc.toString()
+}
+
+enum Vehicles: Vehicle {
+    BMW = Car("BMW"),
+    CALOY = Bike(1)
+}
+
+val v = Vehicles.BMW.value // Vehicle (fat pointer)
+assert(v.describe() == "car:BMW")
+```
+
+`std.http` uses this feature: `enum HttpStatus: Int` maps to `.value`, and
+`HttpStatus.byValue(code)` handles the reverse lookup (`httpStatusCode` /
+`httpStatusFromCode` remain as thin compatibility wrappers).
+
 ### 11.10 Closed Unions (`union`)
 
 A `union` is a closed sum: a value of exactly one of N member types, each

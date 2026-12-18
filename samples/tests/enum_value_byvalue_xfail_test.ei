@@ -1,0 +1,16 @@
+// XFAIL: byValue is only available for scalar-valued enums.
+contract VFun {
+    fun f(): Int
+}
+
+type VImpl(val n: Int) : VFun {
+    implement fun f(): Int = n
+}
+
+enum VEnum: VFun {
+    A = VImpl(1)
+}
+
+init {
+    println(VEnum.byValue(VImpl(1))?.name ?: "none")
+}

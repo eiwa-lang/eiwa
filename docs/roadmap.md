@@ -2032,6 +2032,14 @@ Semântica alvo:
 - [x] **Task 101.3:** Emissor executa inits de `type` no ctor após fields; inits de `object` no startup após member vars; `hasTaskOrAwait`/`containsAwait`/`containsTrueSuspend` cobrem `init_decl`.
 - [x] **Verify:** `zig build` + `zig build test` verdes; manual single-init + genéricos + erros limpos + `object` qualificado.
 
+### Phase 102: Valores tipados em `enum` (`enum E: T`) (COMPLETED)
+- [x] **Task 102.1:** AST/parser: `enum_decl.value_type`, `EnumVariant.value`/posição, `:` + `parseType()` no cabeçalho, `= expr` por variante, erro de separador ausente.
+- [x] **Task 102.2:** TypeChecker: valida `T` (escalares, `type` concreto, `contract`; rejeita union/genérico/nullable/função), exige `= expr` em enum tipado, rejeita `=` sem cabeçalho, valida compatibilidade, nomes duplicados (todo enum) e valores literais escalares duplicados (hash maps lineares), restringe inicializador a literais/construtor (rejeita chamadas de função/método e referências a object/global/variável/outro enum/`.value` de enum), expõe `.value` e `byValue` escalar com helper único em `type_system`.
+- [x] **Task 102.3:** Emitter: campo `value` no struct de enum (fat pointer para contrato), inicializadores de valor no shim, instância em heap coletável + variant globals em `GC_add_roots` (helper único de root range), helper `{Enum}_byValue` para escalares, reachability de `enum_decl`, shape checks de enum exigem `_desc` e 3/4 campos canônicos.
+- [x] **Task 102.4:** `std.http` migrado para `enum HttpStatus: Int`; `httpStatusCode`/`httpStatusFromCode` wrappers finos; `httpStatusReason` inalterado.
+- [x] **Task 102.5:** Docs (`language_tour` §11.9, ADR 80, roadmap), MCP (`docs.ei`/`lessons_data.ei`, catálogo sincronizado em 35 lições), lição 34 da página, testes (`enum_value_test.ei` + 7 xfails + `http_status_test.ei`).
+- [x] **Verify:** `zig build`, `zig build test`, suíte `eiwac test` e smoke AOT (`eiwac build`) verdes.
+
 ---
 
 ## ✅ Known Bugs — Coroutines (Todos Resolvidos)

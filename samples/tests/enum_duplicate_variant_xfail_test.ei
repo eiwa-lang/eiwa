@@ -1,0 +1,9 @@
+// XFAIL: duplicate enum variant names must fail compilation.
+enum DupName {
+    A,
+    A
+}
+
+init {
+    println(DupName.A.name)
+}

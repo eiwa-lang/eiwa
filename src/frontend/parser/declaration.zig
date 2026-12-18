@@ -886,20 +886,38 @@ pub fn enumDeclaration(self: *Parser, annotations: []ast.Annotation) anyerror!*A
     try self.consume(.identifier, "Expected enum name.");
     const enum_name = self.previous.lexeme;
 
+    var value_type: ?*const ast.ASTTypeRef = null;
+    if (self.match(.colon)) {
+        value_type = try self.parseType();
+    }
+
     try self.consume(.l_brace, "Expected '{' before enum body.");
     var variants = ArrayList(ast.EnumVariant).init(self.allocator);
     var ordinal: usize = 0;
 
     while (!self.check(.r_brace) and !self.check(.eof)) {
         try self.consume(.identifier, "Expected enum variant name.");
+        const variant_name = self.previous.lexeme;
+        const variant_line = self.previous.line;
+        const variant_col = self.previous.column;
+        var value: ?*ASTNode = null;
+        if (self.match(.eq)) {
+            value = try self.expression();
+        }
         try variants.append(.{
-            .name = self.previous.lexeme,
+            .name = variant_name,
             .ordinal = ordinal,
+            .line = variant_line,
+            .column = variant_col,
+            .value = value,
         });
         ordinal += 1;
 
         if (self.match(.comma)) {
             // optional trailing or separating comma
+        } else if (!self.check(.r_brace)) {
+            self.errorAtCurrent("Expected ',' or '}' after enum variant.");
+            return error.ParseError;
         }
     }
     try self.consume(.r_brace, "Expected '}' after enum body.");
@@ -907,6 +925,7 @@ pub fn enumDeclaration(self: *Parser, annotations: []ast.Annotation) anyerror!*A
     return try self.createNodeAt(.{ .enum_decl = .{
         .annotations = annotations,
         .name = enum_name,
+        .value_type = value_type,
         .variants = try variants.toOwnedSlice(),
         .resolved_c_name = null,
     } }, line, col);

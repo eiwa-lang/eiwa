@@ -383,6 +383,32 @@ pub fn inferGetExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaT
                     .c_name = try std.fmt.allocPrint(self.allocator, "{s}_byOrdinal", .{actual_class_name}),
                 } };
                 prop_type = fn_type;
+            } else if (std.mem.eql(u8, g.name, "byValue")) {
+                const vt_ref = ed.value_type orelse {
+                    self.reportError(node.line, node.column, "TypeError: Enum '{s}' has no value type; byValue is unavailable.", .{class_name});
+                    return error.TypeError;
+                };
+                const value_type = try self.resolveTypeRef(vt_ref);
+                if (type_system.enumScalarKind(value_type.*) == null) {
+                    self.reportError(node.line, node.column, "TypeError: Enum '{s}' byValue is only available for scalar value types (Int, String, Bool, Double).", .{class_name});
+                    return error.TypeError;
+                }
+                const fn_type = try self.allocator.create(EiwaType);
+                const elem_type = try self.allocator.create(EiwaType);
+                elem_type.* = .{ .Custom = actual_class_name };
+                const null_type = try self.allocator.create(EiwaType);
+                null_type.* = .Null;
+                const ret_type = try self.allocator.create(EiwaType);
+                ret_type.* = .{ .Union = .{
+                    .left = elem_type,
+                    .right = null_type,
+                } };
+                fn_type.* = .{ .Function = .{
+                    .params = try self.allocator.dupe(*const EiwaType, &.{value_type}),
+                    .return_type = ret_type,
+                    .c_name = try std.fmt.allocPrint(self.allocator, "{s}_byValue", .{actual_class_name}),
+                } };
+                prop_type = fn_type;
             } else {
                 var found_variant = false;
                 for (ed.variants) |variant| {
@@ -498,8 +524,15 @@ pub fn inferGetExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaT
                 }
             }
         }
-        if (self.enums_ast.get(actual_name) != null) {
-            if (std.mem.eql(u8, g.name, "ordinal")) {
+        if (self.enums_ast.get(actual_name)) |enum_node| {
+            const ed_value_type = enum_node.data.enum_decl.value_type;
+            if (std.mem.eql(u8, g.name, "value")) {
+                const vt_ref = ed_value_type orelse {
+                    self.reportError(node.line, node.column, "TypeError: Enum '{s}' has no value type; declare 'enum {s}: T' to use .value.", .{ actual_name, enum_node.data.enum_decl.name });
+                    return error.TypeError;
+                };
+                prop_type = try self.resolveTypeRef(vt_ref);
+            } else if (std.mem.eql(u8, g.name, "ordinal")) {
                 const int_t = try self.allocator.create(EiwaType);
                 int_t.* = .Int;
                 prop_type = int_t;

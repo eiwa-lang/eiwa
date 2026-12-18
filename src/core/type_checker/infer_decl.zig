@@ -1654,7 +1654,271 @@ pub fn inferEnumDecl(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Eiwa
     }
 
     try self.enums_ast.put(actual_c_name, node);
+
+    // Variant names must be unique in every enum.
+    var variant_names = std.StringHashMap(void).init(self.allocator);
+    defer variant_names.deinit();
+    for (ed.variants) |variant| {
+        if (variant_names.contains(variant.name)) {
+            const err_line = if (variant.line > 0) variant.line else node.line;
+            const err_col = if (variant.column > 0) variant.column else node.column;
+            self.reportError(err_line, err_col, "TypeError: Duplicate enum variant '{s}' in enum '{s}'.", .{ variant.name, ed.name });
+            return error.TypeError;
+        }
+        try variant_names.put(variant.name, {});
+    }
+
+    if (ed.value_type) |vt_ref| {
+        const value_type = try validateEnumValueType(self, node, ed.name, vt_ref);
+        var lit_arena = std.heap.ArenaAllocator.init(self.allocator);
+        defer lit_arena.deinit();
+        var scalar_lits = std.StringHashMap(void).init(lit_arena.allocator());
+        defer scalar_lits.deinit();
+        const scalar_kind = type_system.enumScalarKind(value_type.*);
+
+        for (ed.variants) |variant| {
+            const err_line = if (variant.line > 0) variant.line else node.line;
+            const err_col = if (variant.column > 0) variant.column else node.column;
+            const val_node = variant.value orelse {
+                self.reportError(err_line, err_col, "TypeError: Enum variant '{s}' requires a value of type {f}.", .{ variant.name, value_type.* });
+                return error.TypeError;
+            };
+
+            try checkEnumInitRefs(self, val_node, ed.name, false);
+            val_node.expected_type = value_type;
+            val_node.resolved_type = null;
+            const actual = try self.inferNode(val_node, scope);
+            if (!self.isCompatible(value_type, actual)) {
+                self.reportError(val_node.line, val_node.column, "TypeError: Enum variant '{s}' expects {f} but found {f}.", .{ variant.name, value_type.*, actual.* });
+                return error.TypeError;
+            }
+            try checkEnumInitRefs(self, val_node, ed.name, true);
+
+            if (scalar_kind) |sk| {
+                if (try extractEnumLiteralKey(val_node, sk, lit_arena.allocator())) |key| {
+                    if (scalar_lits.contains(key)) {
+                        self.reportError(val_node.line, val_node.column, "TypeError: Duplicate value for enum variant '{s}' in enum '{s}'.", .{ variant.name, ed.name });
+                        return error.TypeError;
+                    }
+                    try scalar_lits.put(key, {});
+                }
+            }
+        }
+    } else {
+        // Untyped enums keep the original no-value form.
+        for (ed.variants) |variant| {
+            if (variant.value) |val_node| {
+                self.reportError(val_node.line, val_node.column, "TypeError: Enum '{s}' has no value type; declare 'enum {s}: T' to assign values.", .{ ed.name, ed.name });
+                return error.TypeError;
+            }
+        }
+    }
+
     t.* = .Void;
+}
+
+fn validateEnumValueType(self: *TypeChecker, node: *ASTNode, enum_name: []const u8, vt_ref: *const ast.ASTTypeRef) anyerror!*const EiwaType {
+    if (vt_ref.is_nullable) {
+        self.reportError(node.line, node.column, "TypeError: Enum '{s}' value type cannot be nullable.", .{enum_name});
+        return error.TypeError;
+    }
+    if (vt_ref.is_function or vt_ref.is_array or vt_ref.union_types.len > 0 or vt_ref.generic_args.len > 0) {
+        self.reportError(node.line, node.column, "TypeError: Unsupported value type for enum '{s}': use a scalar, concrete type or contract.", .{enum_name});
+        return error.TypeError;
+    }
+    const resolved = try self.resolveTypeRef(vt_ref);
+    switch (resolved.*) {
+        .Int, .Double, .Bool, .String => return resolved,
+        .Custom => |name| {
+            if (type_system.enumScalarKind(resolved.*) != null) return resolved;
+            const actual = self.alias_map.get(name) orelse name;
+            if (self.enums_ast.contains(actual)) {
+                self.reportError(node.line, node.column, "TypeError: Enum '{s}' value type cannot be another enum ('{s}').", .{ enum_name, vt_ref.name });
+                return error.TypeError;
+            }
+            if (self.contracts_ast.contains(actual)) return resolved;
+            if (self.classes_ast.get(actual)) |cn| {
+                if (cn.data == .type_decl) return resolved;
+            }
+            self.reportError(node.line, node.column, "TypeError: Unknown or unsupported value type '{s}' for enum '{s}'.", .{ vt_ref.name, enum_name });
+            return error.TypeError;
+        },
+        .GenericInstance => {
+            self.reportError(node.line, node.column, "TypeError: Generic value types are not supported for enum '{s}'.", .{enum_name});
+            return error.TypeError;
+        },
+        .Union => {
+            self.reportError(node.line, node.column, "TypeError: Union or nullable value types are not supported for enum '{s}'.", .{enum_name});
+            return error.TypeError;
+        },
+        else => {
+            self.reportError(node.line, node.column, "TypeError: Unsupported value type for enum '{s}': use a scalar, concrete type or contract.", .{enum_name});
+            return error.TypeError;
+        },
+    }
+}
+
+fn checkEnumInitRefs(self: *TypeChecker, expr: *ASTNode, enum_name: []const u8, check_resolved: bool) anyerror!void {
+    switch (expr.data) {
+        .unary_expr => |u| try checkEnumInitRefs(self, u.operand, enum_name, check_resolved),
+        .binary_expr => |b| {
+            try checkEnumInitRefs(self, b.left, enum_name, check_resolved);
+            try checkEnumInitRefs(self, b.right, enum_name, check_resolved);
+        },
+        .call_expr => |c| {
+            if (!enumInitCalleeIsConstructor(self, c.callee)) {
+                self.reportError(expr.line, expr.column, "TypeError: Enum '{s}' value initializer only supports literals and constructor calls in v1.", .{enum_name});
+                return error.TypeError;
+            }
+            for (c.arguments) |arg| try checkEnumInitRefs(self, arg, enum_name, check_resolved);
+        },
+        .identifier => |i| {
+            if (check_resolved and i.resolved_c_name == null) {
+                self.reportError(expr.line, expr.column, "TypeError: Enum '{s}' value initializer cannot reference variable or global state '{s}'.", .{ enum_name, i.name });
+                return error.TypeError;
+            }
+        },
+        .named_arg => |na| try checkEnumInitRefs(self, na.value, enum_name, check_resolved),
+        .get_expr => |g| {
+            if (g.object.data == .identifier) {
+                const id = g.object.data.identifier;
+                const actual = self.alias_map.get(id.name) orelse id.name;
+                if (self.objects_ast.contains(actual)) {
+                    self.reportError(expr.line, expr.column, "TypeError: Enum '{s}' value initializer cannot reference object/global member '{s}.{s}'.", .{ enum_name, id.name, g.name });
+                    return error.TypeError;
+                }
+                if (self.enums_ast.contains(actual)) {
+                    self.reportError(expr.line, expr.column, "TypeError: Enum '{s}' value initializer cannot reference enum '{s}'.", .{ enum_name, id.name });
+                    return error.TypeError;
+                }
+            }
+            if (check_resolved and std.mem.eql(u8, g.name, "value")) {
+                if (g.object.resolved_type) |ort| {
+                    const base = type_system.extractBaseType(ort).*;
+                    if (base == .Custom) {
+                        const actual = self.alias_map.get(base.Custom) orelse base.Custom;
+                        if (self.enums_ast.contains(actual)) {
+                            self.reportError(expr.line, expr.column, "TypeError: Enum '{s}' value initializer cannot reference the value of enum '{s}'.", .{ enum_name, actual });
+                            return error.TypeError;
+                        }
+                    }
+                }
+            }
+            try checkEnumInitRefs(self, g.object, enum_name, check_resolved);
+        },
+        .set_expr => |s| {
+            try checkEnumInitRefs(self, s.object, enum_name, check_resolved);
+            try checkEnumInitRefs(self, s.value, enum_name, check_resolved);
+        },
+        .index_expr => |i| {
+            try checkEnumInitRefs(self, i.object, enum_name, check_resolved);
+            try checkEnumInitRefs(self, i.index, enum_name, check_resolved);
+        },
+        .index_set_expr => |i| {
+            try checkEnumInitRefs(self, i.object, enum_name, check_resolved);
+            try checkEnumInitRefs(self, i.index, enum_name, check_resolved);
+            try checkEnumInitRefs(self, i.value, enum_name, check_resolved);
+        },
+        .ternary_expr => |t| {
+            try checkEnumInitRefs(self, t.condition, enum_name, check_resolved);
+            try checkEnumInitRefs(self, t.then_branch, enum_name, check_resolved);
+            if (t.else_branch) |e| try checkEnumInitRefs(self, e, enum_name, check_resolved);
+        },
+        .as_expr => |a| try checkEnumInitRefs(self, a.value, enum_name, check_resolved),
+        .is_expr => |i| try checkEnumInitRefs(self, i.value, enum_name, check_resolved),
+        .string_template => |st| {
+            for (st.parts) |part| try checkEnumInitRefs(self, part, enum_name, check_resolved);
+        },
+        .array_literal => |a| {
+            for (a.elements) |elem| try checkEnumInitRefs(self, elem, enum_name, check_resolved);
+        },
+        .map_literal => |m| {
+            for (m.elements) |elem| try checkEnumInitRefs(self, elem, enum_name, check_resolved);
+        },
+        .if_expr => |i| {
+            try checkEnumInitRefs(self, i.condition, enum_name, check_resolved);
+            try checkEnumInitRefs(self, i.then_branch, enum_name, check_resolved);
+            if (i.else_branch) |e| try checkEnumInitRefs(self, e, enum_name, check_resolved);
+        },
+        .when_expr => |w| {
+            if (w.subject) |s| try checkEnumInitRefs(self, s, enum_name, check_resolved);
+            for (w.cases) |c| {
+                for (c.conds) |cond| try checkEnumInitRefs(self, cond, enum_name, check_resolved);
+                try checkEnumInitRefs(self, c.body, enum_name, check_resolved);
+            }
+        },
+        .block => |b| {
+            for (b.statements) |s| try checkEnumInitRefs(self, s, enum_name, check_resolved);
+        },
+        .try_stmt => |t| {
+            try checkEnumInitRefs(self, t.body, enum_name, check_resolved);
+            for (t.catches) |c| try checkEnumInitRefs(self, c.body, enum_name, check_resolved);
+        },
+        .lambda_expr => |l| {
+            for (l.body) |s| try checkEnumInitRefs(self, s, enum_name, check_resolved);
+        },
+        else => {},
+    }
+}
+
+fn enumInitCalleeIsConstructor(self: *TypeChecker, callee: *ASTNode) bool {
+    if (callee.data != .identifier) return false;
+    const id = callee.data.identifier;
+    return enumInitIsCtorName(self, id.name) or
+        (if (id.resolved_c_name) |rcn| enumInitIsCtorName(self, rcn) else false);
+}
+
+fn enumInitIsCtorName(self: *TypeChecker, name: []const u8) bool {
+    const actual = self.alias_map.get(name) orelse name;
+    if (self.classes_ast.get(actual)) |cn| {
+        if (cn.data == .type_decl) return true;
+    }
+    return false;
+}
+
+fn extractEnumLiteralKey(expr: *ASTNode, kind: type_system.EnumScalarKind, alloc: std.mem.Allocator) !?[]const u8 {
+    switch (kind) {
+        .int => {
+            switch (expr.data) {
+                .int_literal => |v| return try std.fmt.allocPrint(alloc, "{d}", .{v}),
+                .unary_expr => |u| {
+                    if (u.operator == .minus and u.operand.data == .int_literal) {
+                        return try std.fmt.allocPrint(alloc, "{d}", .{-u.operand.data.int_literal});
+                    }
+                    return null;
+                },
+                else => return null,
+            }
+        },
+        .double => {
+            var value: ?f64 = null;
+            switch (expr.data) {
+                .double_literal => |v| value = v,
+                .int_literal => |v| value = @floatFromInt(v),
+                .unary_expr => |u| {
+                    if (u.operator != .minus) return null;
+                    if (u.operand.data == .double_literal) value = -u.operand.data.double_literal
+                    else if (u.operand.data == .int_literal) value = @floatFromInt(-u.operand.data.int_literal);
+                },
+                else => return null,
+            }
+            const dv = value orelse return null;
+            const norm = if (dv == 0.0) 0.0 else dv;
+            return try std.fmt.allocPrint(alloc, "{x}", .{@as(u64, @bitCast(norm))});
+        },
+        .bool => {
+            return switch (expr.data) {
+                .bool_literal => |v| if (v) "true" else "false",
+                else => null,
+            };
+        },
+        .string => {
+            return switch (expr.data) {
+                .string_literal => |s| try alloc.dupe(u8, s),
+                else => null,
+            };
+        },
+    }
 }
 
 pub fn inferUnionDecl(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaType) anyerror!void {
