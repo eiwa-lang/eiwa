@@ -2059,7 +2059,7 @@ lib NativeSign {
 }
 ```
 
-Only `lib` parameters accept `@Int32`, and only on `Int` (see ADR 80).
+Only `lib` parameters accept `@Int32`, and only on `Int` (see ADR 81).
 
 ### 16.1 Self-Contained Library Bindings
 

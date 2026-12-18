@@ -7,7 +7,7 @@ This doc records what is verified today, what blocks self-hosting, and the next 
 
 ## Verdict
 
-The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 81, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification, diagnostics API deferred until the first self-hosted consumer (ADR 82), and extending the golden corpus to the real CLI/LSP graph.
+The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification, diagnostics API deferred until the first self-hosted consumer (ADR 83), and extending the golden corpus to the real CLI/LSP graph.
 
 So: do **not** start porting passes. Verify Slice 0 on Linux first, then start the slice ladder; the diagnostics API lands together with the first self-hosted frontend.
 
@@ -16,10 +16,10 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 | Lexical/syntactic/semantic stability | OK | high |
 | Module/package/import behaviour | OK (`cli/src/main.ei` in Eiwa, `eiwa.yaml`) | high |
 | Type system + generics | OK (monomorphization in `type_checker/`) | high |
-| Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 82) | low |
-| Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
+| Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 83) | low |
+| Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 82) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1064 native tests pass on 2026-12-18 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
+| Test coverage | 1070 native tests pass on 2026-12-18 (all green after rebasing onto main's typed-enum feature; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,7 +29,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # ALL 1064 passed (httpbin reachable), 2026-12-18
+./bin/eiwac test                                   # ALL 1070 passed (httpbin reachable), 2026-12-18
 ./bin/eiwac test selfhost/test/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
 ./bin/eiwac test selfhost/test/llvm_struct_test.ei  # self-hosted struct/vtable wrappers (slice 4, 3 tests)
@@ -39,23 +39,23 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ./bin/eiwac test selfhost/test/llvm_jit_test.ei     # MCJIT execute + addresses (slice 8, 1 test)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
-sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 83)
+sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 84)
 find src -name '*.zig' -exec cat {} + | wc -l      # 41509 Zig lines; emitter subtree ~14.7k
 find src/std -name '*.ei' -exec cat {} + | wc -l   # 7800 Eiwa lines (stdlib)
 find lsp   -name '*.ei' -exec cat {} + | wc -l     # 3781 (language server, Eiwa)
 find cli   -name '*.ei' -exec cat {} + | wc -l     # 1697 (developer CLI, Eiwa)
-./bin/eiwac test samples/tests/bitwise_ops_test.ei # bitwise G1 coverage (ADR 81)
+./bin/eiwac test samples/tests/bitwise_ops_test.ei # bitwise G1 coverage (ADR 82)
 ls samples/tests/*_test.ei | wc -l                 # 239 files -> 1037 test blocks
 ```
 
 ## Gaps (ranked)
 
-### G1 — Bitwise operators. **Resolved (ADR 81, 2026-12-17).**
+### G1 — Bitwise operators. **Resolved (ADR 82, 2026-12-17).**
 `&`, `|`, `^`, `~`, `<<`, `>>` work on `Int` only (`Double` is a `TypeError`); `>>` is arithmetic (sign-preserving); `List<List<Int>>` still parses (`>>` is recognized from two `>` tokens in expressions). Tests: `samples/tests/bitwise_ops_test.ei` and `bitwise_double_xfail_test.ei`. Pending: logical right shift (`>>>`) and custom-type overloading, neither needed for the compiler port.
 
 ### G2 — LLVM C API from Eiwa is unproven. **Resolved on macOS by Slice 0 (2026-12-17); Linux pending.**
-The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 80); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works with `-L<llvm>/lib -lLLVM-21`; the C compile phase now filters link-only CLI flags (`-L`/`-l`/`-Wl,`, 2026-12-17) so no clang "unused during compilation" warnings are printed while the link still receives them (`--help` and tour §16.2 document the split; guardrails check 8 fails on the warning). Still unproven: Linux link flags, `LLVMBool` return values in the negative range, callbacks.
-Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` is `LLVMAbortProcessAction` and aborts the whole process even inside the JIT host. `@Int32` used to apply to **all** `Int` parameters of a function, making `LLVMConstInt(Ty, unsigned long long, LLVMBool)` unrepresentable — fixed by ADR 80 (per-position `@Int32`).
+The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 81); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works with `-L<llvm>/lib -lLLVM-21`; the C compile phase now filters link-only CLI flags (`-L`/`-l`/`-Wl,`, 2026-12-17) so no clang "unused during compilation" warnings are printed while the link still receives them (`--help` and tour §16.2 document the split; guardrails check 8 fails on the warning). Still unproven: Linux link flags, `LLVMBool` return values in the negative range, callbacks.
+Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` is `LLVMAbortProcessAction` and aborts the whole process even inside the JIT host. `@Int32` used to apply to **all** `Int` parameters of a function, making `LLVMConstInt(Ty, unsigned long long, LLVMBool)` unrepresentable — fixed by ADR 81 (per-position `@Int32`).
 
 ### G3 — Scale. **Measured on a 40,603-line synthetic project (2026-12-17); corpus is limited.**
 Generator: 40 modules × ~1000 lines (generic function `wrap<T>`, enum, type, chained `step_k` functions with `while`/`%`/string literals) plus a `main` calling one exported function per module. Cold-build results (`EIWA_CACHE_DIR` fresh, `--release` off): real 0.84 / 0.86 / 0.83 s (median 0.84s, spread 0.83–0.86), user ~0.84s, peak RSS 429.9 / 428.0 / 430.7 MB (≈411 MiB). `--release`: 1.53s, 488 MB. Output binary ran and printed the expected `153150`. Limits: bodies are arithmetic/while heavy — no collections, contracts/skills, unions, or generics beyond `wrap<T>`; not the real CLI/LSP codebases. Re-measure on the real CLI+LSP+stdlib graph before Stage 1.
@@ -66,9 +66,9 @@ Real Eiwa artifacts (cold cache, default build, 2026-12-18): developer CLI `cli/
 Two cold-cache `--release` builds of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: debug-mode builds (`mem2reg`) and cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
 
 ### G5 — Diagnostics API for Eiwa code. **Deferred until the first self-hosted consumer (2026-12-17).**
-An initial `src/std/diagnostics.ei` was written and removed before commit: no consumer besides its own test, incomplete versus the Zig engine (no source snippet/gutter/caret, no colors/`NO_COLOR`/TTY, no ICE, wrote to stdout instead of stderr) and it froze the API shape too early. ADR 82 records the decision and the parity requirements; implement it with the self-hosted lexer/parser when real diagnostics exist.
+An initial `src/std/diagnostics.ei` was written and removed before commit: no consumer besides its own test, incomplete versus the Zig engine (no source snippet/gutter/caret, no colors/`NO_COLOR`/TTY, no ICE, wrote to stdout instead of stderr) and it froze the API shape too early. ADR 83 records the decision and the parity requirements; implement it with the self-hosted lexer/parser when real diagnostics exist.
 
-### G6 — IR/golden conformance harness. **Initial corpus done (ADR 83, 2026-12-17), in guardrails.**
+### G6 — IR/golden conformance harness. **Initial corpus done (ADR 84, 2026-12-17), in guardrails.**
 `samples/golden_ir/` has 10 tiny cases prefixed `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception) with extracted `.ll` goldens (625 lines, 28.5 KB). `sh scripts/ir-golden.sh` rebuilds and diffs the user-declared symbols (generated helper methods and vtables excluded; anchored symbol-name match; fails if extraction is empty); `--update` regenerates; `scripts/guardrails.sh` runs it as check 7. Limits: textual diff, anonymous lambda bodies excluded, dev pipeline only (`--no-cache`, non-release). Extend with real CLI/LSP cases before Stage 1 comparison.
 
 ### G7 — Documentation drift. **Resolved (2026-12-18).**
@@ -99,16 +99,16 @@ lib NativeLLVM {
 ```
 
 Acceptance met on macOS: `run` writes `.ll` with `define i32 @f()` and `declare i32 @g(i32)`; `build` links and runs; error out-param is read and disposed with `LLVMDisposeMessage`.
-Traps found: `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` = `LLVMAbortProcessAction` aborts the process; `eiwac run` (JIT) resolves LLVM symbols because the `eiwac` host already links libLLVM, but a `build` binary needs explicit `-L/-l`. The `@Int32`-on-all-`Int`-params trap was fixed by ADR 80 (per-position annotation).
+Traps found: `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` = `LLVMAbortProcessAction` aborts the process; `eiwac run` (JIT) resolves LLVM symbols because the `eiwac` host already links libLLVM, but a `build` binary needs explicit `-L/-l`. The `@Int32`-on-all-`Int`-params trap was fixed by ADR 81 (per-position annotation).
 If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → add a tiny C wrapper (the `src/runtime/third_party/` pattern); string conversion missing → add it to `std/core.ei`; bitwise needed → close G1 first.
 
 ## Slice ladder (after Slice 0; one PR each)
 
 1. Context/module/builder/int/ptr/function types; emit one function (§done by Slice 0).
 2. Globals, string constants, allocas/loads/stores with opaque-pointer discipline (§starter 2026-12-18: package `selfhost/` with `selfhost/src/llvm_native.ei` (raw `NativeLLVM` lib block) and `selfhost/src/llvm.ei` (`Llvm` wrappers for context/module/builder, int types, globals, string constants, `alloca`/`load`/`store`/`add`/`ret`, `verify` returning `String?` error, `printToString` copying+disposing, `printToFile` returning `String?`); `selfhost/test/llvm_test.ei` covers IR text, verifier error path and printToFile — AST lowering and golden parity still to come).
-3. Control flow: blocks, `br`/`condbr`/`switch`, `phi` (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` bindings/wrappers for `int1`, `LLVMBuildICmp` with `enum IntPredicate` mapped by `predicateCode` (`32 + ordinal`), `LLVMBuildBr`/`CondBr`, `LLVMBuildPhi`+`LLVMAddIncoming`, `LLVMBuildSwitch`+`LLVMAddCase`; `selfhost/test/llvm_cfg_test.ei` covers conditional branch + phi, switch and all 10 predicate opcodes — AST lowering and golden parity still to come).
+3. Control flow: blocks, `br`/`condbr`/`switch`, `phi` (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` bindings/wrappers for `int1`, `LLVMBuildICmp` with typed `enum IntPredicate: Int` (C codes via `.value`), `LLVMBuildBr`/`CondBr`, `LLVMBuildPhi`+`LLVMAddIncoming`, `LLVMBuildSwitch`+`LLVMAddCase`; `selfhost/test/llvm_cfg_test.ei` covers conditional branch + phi, switch and all 10 predicate opcodes — AST lowering and golden parity still to come).
 4. Structs/unions/vtables (ADR 47/73) — the hard one; needs named recursive structs (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` wrappers for `LLVMPointerTypeInContext`, anonymous/named structs, `LLVMStructSetBody`, `LLVMConstNull`/`LLVMConstStructInContext`, `LLVMBuildStructGEP2`, `LLVMBuildExtractValue`/`InsertValue`; `selfhost/test/llvm_struct_test.ei` covers recursive `Node`, struct value ops and a constant-struct vtable global — AST lowering of type/union/vtable layouts and golden parity still to come).
-5. Attributes, atomics, exception frames (§starter 2026-12-18: attributes via `attributeReturnIndex`/`attributeFunctionIndex`, `enumAttributeKind`, `enumAttribute` (throws on kind 0 / unknown name), `stringAttribute`, `addAttributeAtIndex`, `addParamAttribute` (maps param index to C index+1), `addFunctionAttribute`; atomics via `AtomicOrdering` (`atomicOrderingCode`), `AtomicRMWOp` (`atomicRMWCode`), `buildAtomicRMW`, `buildAtomicCmpXchg`; `selfhost/test/llvm_attrs_atomics_test.ei` covers param/return/function enum/string attrs, unknown-attr rejection, all ordering and RMW codes, 11 integer RMW IR ops and cmpxchg — exception-frame layout/setjmp-longjmp lowering still pending).
+5. Attributes, atomics, exception frames (§starter 2026-12-18: attributes via `attributeReturnIndex`/`attributeFunctionIndex`, `enumAttributeKind`, `enumAttribute` (throws on kind 0 / unknown name), `stringAttribute`, `addAttributeAtIndex`, `addParamAttribute` (maps param index to C index+1), `addFunctionAttribute`; atomics via typed `enum AtomicOrdering: Int` and `enum AtomicRMWOp: Int` (codes via `.value`), `buildAtomicRMW`, `buildAtomicCmpXchg`; `selfhost/test/llvm_attrs_atomics_test.ei` covers param/return/function enum/string attrs, unknown-attr rejection, all ordering/RMW enum values, 11 integer RMW IR ops and cmpxchg — exception-frame layout/setjmp-longjmp lowering still pending).
 6. Target machine, object emission, link driver (§starter 2026-12-18: `initializeTargets` (AArch64/X86 per-target init symbols), `defaultTargetTriple`, `hostCPUName`/`hostCPUFeatures`, `targetFromTriple` (throws with copied LLVM error), `createTargetMachine` (`CodeGenOptLevel`/`RelocMode`/`CodeModel` enums), `createTargetDataLayout`/`copyStringRepOfTargetData`, `setTarget`/`setDataLayout`, `emitToFile` (`CodeGenFileType` ASSEMBLY/OBJECT, returns `String?` error), dispose target machine/data; `selfhost/test/llvm_target_test.ei` emits `.o` and `.s` and checks the write-error path — external link-driver invocation `cc`/`zig cc` still pending).
 7. Pass pipeline (`LLVMRunPasses`) + IR dumps (§starter 2026-12-18: `Llvm.runPasses(mod, pipeline, tm)` creates/disposes `LLVMPassBuilderOptions`, returns `String?` from `LLVMGetErrorMessage` copied+disposed via `LLVMDisposeErrorMessage`; `printToString`/`printToFile` cover dumps; `selfhost/test/llvm_passes_test.ei` runs `mem2reg` and asserts alloca removed + verifies, and checks invalid-pipeline error — dev/release pipeline selection (`mem2reg` vs `default<O3>`, `EIWA_OPT_PIPELINE`) still belongs to the future driver).
 8. JIT (§starter 2026-12-18: `linkInMCJIT`, `createExecutionEngine(mod)` (takes module ownership, throws `Exception` with copied error), `functionAddress`, `globalValueAddress`, `addGlobalMapping`, `disposeExecutionEngine`; `selfhost/test/llvm_jit_test.ei` creates MCJIT, resolves `add`/`g`, executes `add(20, 22) == 42` through a C trampoline and disposes engine+context — GC-root registration/global mapping policy and driver integration still pending).
@@ -118,12 +118,12 @@ Each slice gates on: verifier-clean module, normalized `.ll` equal to Stage 0 on
 ## Definition of "ready to start Stage 1"
 
 All of:
-- G1 resolved (bitwise operators shipped, ADR 81).
+- G1 resolved (bitwise operators shipped, ADR 82).
 - Slice 0 green on macOS and Linux.
 - G4 measured: two identical builds produce identical objects, or the difference is explained and documented (12 samples green; extend corpus before Stage 1).
 - G3 measured: 40k-line project compiled; wall time and peak RSS recorded here (synthetic done 2026-12-17; re-measure on the real CLI+LSP+stdlib graph before Stage 1).
-- G5 decided: deferred to the first self-hosted consumer; parity requirements recorded (ADR 82).
-- G6 started: initial `.ll` golden corpus committed (done: `samples/golden_ir` + `scripts/ir-golden.sh`, ADR 83, guardrails check 7; extend corpus before Stage 1).
+- G5 decided: deferred to the first self-hosted consumer; parity requirements recorded (ADR 83).
+- G6 started: initial `.ll` golden corpus committed (done: `samples/golden_ir` + `scripts/ir-golden.sh`, ADR 84, guardrails check 7; extend corpus before Stage 1).
 - `docs/architecture.md` module map verified (done 2026-12-18); stage-bump checklist updated in the same PR.
 
 ## Non-goals

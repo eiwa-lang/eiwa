@@ -1174,7 +1174,7 @@ Validação: `leave_test.ei` 12/12 (inclui regressão `val break = 1`) +
 `samples/`, `src/std/` e `language_tour.md` (só histórico/roadmap).
 
 ## ADR 70: Anotação `@Int32` para `int` de 32 bits no FFI
-**Status:** Aprovado (testes) — **emendado pelo ADR 80** (anotação passou a ser por posição: função = só retorno, parâmetro = só aquele parâmetro)
+**Status:** Aprovado (testes) — **emendado pelo ADR 81** (anotação passou a ser por posição: função = só retorno, parâmetro = só aquele parâmetro)
 **Data:** Setembro 2026
 
 **Contexto:**
@@ -1626,7 +1626,7 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 
 
-## ADR 80: `@Int32` por posição (parâmetro e retorno) no FFI
+## ADR 81: `@Int32` por posição (parâmetro e retorno) no FFI
 
 **Status:** Aprovado (testes)
 **Data:** Dezembro 2026
@@ -1651,7 +1651,7 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 **Pendências:**
 - `unsigned` de 32 bits em retorno (ex.: `LLVMGetEnumAttributeKindForName`) deveria zero-estender; `@Int32` hoje sign-estende. Os valores reais são pequenos; se aparecer caso com bit 31, introduzir `@UInt32` (ou largura+sign na anotação).
 
-## ADR 81: Operadores bitwise em `Int` (`&`, `|`, `^`, `~`, `<<`, `>>`)
+## ADR 82: Operadores bitwise em `Int` (`&`, `|`, `^`, `~`, `<<`, `>>`)
 
 **Status:** Aprovado (testes)
 **Data:** Dezembro 2026
@@ -1673,9 +1673,9 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 **Pendências:**
 - Shift lógico à direita (`>>>`) e operador `~`/bitwise sobrecarregável para tipos customizados (hoje só `Int`, como os demais operadores primitivos).
-- `@UInt32`/unsigned no FFI continua independente (ver ADR 80).
+- `@UInt32`/unsigned no FFI continua independente (ver ADR 81).
 
-## ADR 82: API mínima de diagnósticos em Eiwa (`std.diagnostics`) — adiada
+## ADR 83: API mínima de diagnósticos em Eiwa (`std.diagnostics`) — adiada
 
 **Status:** Adiado (2026-12-17) — só implementar junto com o primeiro consumidor self-hosted
 **Data:** Dezembro 2026
@@ -1691,7 +1691,7 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 **Revisão (2026-12-17):** uma primeira implementação de `src/std/diagnostics.ei` foi criada e removida antes do commit: não tinha consumidor real (só o próprio teste), congelava a API antes do lexer self-hosted e estava longe da paridade com o motor Zig (ADR 49): sem trecho de código/gutter/caret, sem cores/`NO_COLOR`/TTY, sem `printICE`, e `TextReporter` escrevendo em stdout. Quando o frontend self-hosted começar a reportar, implementar em `std.diagnostics` com paridade (stderr, snippet com caret, `NO_COLOR`) e sem campos especulativos.
 
-## ADR 83: Corpus inicial de IR golden (`samples/golden_ir`)
+## ADR 84: Corpus inicial de IR golden (`samples/golden_ir`)
 
 **Status:** Aprovado (testes)
 **Data:** Dezembro 2026

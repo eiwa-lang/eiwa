@@ -29,109 +29,75 @@ fun copyAndDisposeErrorMessage(raw: Pointer): String {
     return s
 }
 
-enum IntPredicate {
-    EQ,
-    NE,
-    UGT,
-    UGE,
-    ULT,
-    ULE,
-    SGT,
-    SGE,
-    SLT,
-    SLE
+enum IntPredicate: Int {
+    EQ = 32,
+    NE = 33,
+    UGT = 34,
+    UGE = 35,
+    ULT = 36,
+    ULE = 37,
+    SGT = 38,
+    SGE = 39,
+    SLT = 40,
+    SLE = 41
 }
 
-fun predicateCode(predicate: IntPredicate): Int = 32 + predicate.ordinal
-
-enum AtomicOrdering {
-    NOT_ATOMIC,
-    UNORDERED,
-    MONOTONIC,
-    ACQUIRE,
-    RELEASE,
-    ACQUIRE_RELEASE,
-    SEQ_CST
+enum AtomicOrdering: Int {
+    NOT_ATOMIC = 0,
+    UNORDERED = 1,
+    MONOTONIC = 2,
+    ACQUIRE = 4,
+    RELEASE = 5,
+    ACQUIRE_RELEASE = 6,
+    SEQ_CST = 7
 }
 
-fun atomicOrderingCode(ordering: AtomicOrdering): Int {
-    return when (ordering) {
-        AtomicOrdering.NOT_ATOMIC -> 0
-        AtomicOrdering.UNORDERED -> 1
-        AtomicOrdering.MONOTONIC -> 2
-        AtomicOrdering.ACQUIRE -> 4
-        AtomicOrdering.RELEASE -> 5
-        AtomicOrdering.ACQUIRE_RELEASE -> 6
-        AtomicOrdering.SEQ_CST -> 7
-        else -> 0
-    }
+enum AtomicRMWOp: Int {
+    XCHG = 0,
+    ADD = 1,
+    SUB = 2,
+    AND = 3,
+    NAND = 4,
+    OR = 5,
+    XOR = 6,
+    MAX = 7,
+    MIN = 8,
+    UMAX = 9,
+    UMIN = 10,
+    FADD = 11,
+    FSUB = 12
 }
 
-enum AtomicRMWOp {
-    XCHG,
-    ADD,
-    SUB,
-    AND,
-    NAND,
-    OR,
-    XOR,
-    MAX,
-    MIN,
-    UMAX,
-    UMIN,
-    FADD,
-    FSUB
+enum CodeGenOptLevel: Int {
+    NONE = 0,
+    LESS = 1,
+    DEFAULT = 2,
+    AGGRESSIVE = 3
 }
 
-enum CodeGenOptLevel {
-    NONE,
-    LESS,
-    DEFAULT,
-    AGGRESSIVE
+enum RelocMode: Int {
+    DEFAULT = 0,
+    STATIC = 1,
+    PIC = 2,
+    DYNAMIC_NO_PIC = 3,
+    ROPI = 4,
+    RWPI = 5,
+    ROPI_RWPI = 6
 }
 
-enum RelocMode {
-    DEFAULT,
-    STATIC,
-    PIC,
-    DYNAMIC_NO_PIC,
-    ROPI,
-    RWPI,
-    ROPI_RWPI
+enum CodeModel: Int {
+    DEFAULT = 0,
+    JIT_DEFAULT = 1,
+    TINY = 2,
+    SMALL = 3,
+    KERNEL = 4,
+    MEDIUM = 5,
+    LARGE = 6
 }
 
-enum CodeModel {
-    DEFAULT,
-    JIT_DEFAULT,
-    TINY,
-    SMALL,
-    KERNEL,
-    MEDIUM,
-    LARGE
-}
-
-enum CodeGenFileType {
-    ASSEMBLY,
-    OBJECT
-}
-
-fun atomicRMWCode(op: AtomicRMWOp): Int {
-    return when (op) {
-        AtomicRMWOp.XCHG -> 0
-        AtomicRMWOp.ADD -> 1
-        AtomicRMWOp.SUB -> 2
-        AtomicRMWOp.AND -> 3
-        AtomicRMWOp.NAND -> 4
-        AtomicRMWOp.OR -> 5
-        AtomicRMWOp.XOR -> 6
-        AtomicRMWOp.MAX -> 7
-        AtomicRMWOp.MIN -> 8
-        AtomicRMWOp.UMAX -> 9
-        AtomicRMWOp.UMIN -> 10
-        AtomicRMWOp.FADD -> 11
-        AtomicRMWOp.FSUB -> 12
-        else -> 0
-    }
+enum CodeGenFileType: Int {
+    ASSEMBLY = 0,
+    OBJECT = 1
 }
 
 object Llvm {
@@ -203,7 +169,7 @@ object Llvm {
 
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
 
-    fun buildICmp(builder: Pointer, predicate: IntPredicate, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildICmp(builder, predicateCode(predicate), lhs, rhs, name)
+    fun buildICmp(builder: Pointer, predicate: IntPredicate, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildICmp(builder, predicate.value, lhs, rhs, name)
 
     fun buildBr(builder: Pointer, dest: Pointer): Pointer = NativeLLVM.buildBr(builder, dest)
 
@@ -268,9 +234,9 @@ object Llvm {
 
     fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, -1, attr)
 
-    fun buildAtomicRMW(builder: Pointer, op: AtomicRMWOp, ptr: Pointer, value: Pointer, ordering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicRMW(builder, atomicRMWCode(op), ptr, value, atomicOrderingCode(ordering), if (singleThread) 1 else 0)
+    fun buildAtomicRMW(builder: Pointer, op: AtomicRMWOp, ptr: Pointer, value: Pointer, ordering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicRMW(builder, op.value, ptr, value, ordering.value, if (singleThread) 1 else 0)
 
-    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: AtomicOrdering, failureOrdering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicCmpXchg(builder, ptr, cmp, newVal, atomicOrderingCode(successOrdering), atomicOrderingCode(failureOrdering), if (singleThread) 1 else 0)
+    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: AtomicOrdering, failureOrdering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicCmpXchg(builder, ptr, cmp, newVal, successOrdering.value, failureOrdering.value, if (singleThread) 1 else 0)
 
     fun initializeTargets(): Void {
         if (Llvm.targetsInitialized) {
@@ -314,7 +280,7 @@ object Llvm {
     }
 
     fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, optLevel: CodeGenOptLevel = CodeGenOptLevel.NONE, relocMode: RelocMode = RelocMode.DEFAULT, codeModel: CodeModel = CodeModel.DEFAULT): Pointer {
-        val tm = NativeLLVM.createTargetMachine(target, triple, cpu, features, optLevel.ordinal, relocMode.ordinal, codeModel.ordinal)
+        val tm = NativeLLVM.createTargetMachine(target, triple, cpu, features, optLevel.value, relocMode.value, codeModel.value)
         if (tm == null) {
             throw Exception("Failed to create LLVM target machine")
         }
@@ -337,7 +303,7 @@ object Llvm {
         val err = Memory.alloc<IntVar> {
             it.set(0)
         }
-        val rc = NativeLLVM.targetMachineEmitToFile(tm, mod, path, fileType.ordinal, err.ptr)
+        val rc = NativeLLVM.targetMachineEmitToFile(tm, mod, path, fileType.value, err.ptr)
         if (rc != 0) {
             val msg = err.get() as Pointer
             if (msg == null) {

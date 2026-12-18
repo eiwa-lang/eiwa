@@ -1,5 +1,5 @@
 import { assert } from "std.core"
-import { Llvm, AtomicOrdering, AtomicRMWOp, atomicOrderingCode, atomicRMWCode } from ".selfhost.src.llvm"
+import { Llvm, AtomicOrdering, AtomicRMWOp } from ".selfhost.src.llvm"
 
 test "selfhost slice 5: enum and string attributes" {
     val ctx = Llvm.contextCreate()
@@ -52,27 +52,27 @@ test "selfhost slice 5: enum and string attributes" {
     Llvm.contextDispose(ctx)
 }
 
-test "selfhost slice 5: atomic ordering codes" {
-    assert(atomicOrderingCode(AtomicOrdering.NOT_ATOMIC) == 0)
-    assert(atomicOrderingCode(AtomicOrdering.UNORDERED) == 1)
-    assert(atomicOrderingCode(AtomicOrdering.MONOTONIC) == 2)
-    assert(atomicOrderingCode(AtomicOrdering.ACQUIRE) == 4)
-    assert(atomicOrderingCode(AtomicOrdering.RELEASE) == 5)
-    assert(atomicOrderingCode(AtomicOrdering.ACQUIRE_RELEASE) == 6)
-    assert(atomicOrderingCode(AtomicOrdering.SEQ_CST) == 7)
-    assert(atomicRMWCode(AtomicRMWOp.XCHG) == 0)
-    assert(atomicRMWCode(AtomicRMWOp.ADD) == 1)
-    assert(atomicRMWCode(AtomicRMWOp.SUB) == 2)
-    assert(atomicRMWCode(AtomicRMWOp.AND) == 3)
-    assert(atomicRMWCode(AtomicRMWOp.NAND) == 4)
-    assert(atomicRMWCode(AtomicRMWOp.OR) == 5)
-    assert(atomicRMWCode(AtomicRMWOp.XOR) == 6)
-    assert(atomicRMWCode(AtomicRMWOp.MAX) == 7)
-    assert(atomicRMWCode(AtomicRMWOp.MIN) == 8)
-    assert(atomicRMWCode(AtomicRMWOp.UMAX) == 9)
-    assert(atomicRMWCode(AtomicRMWOp.UMIN) == 10)
-    assert(atomicRMWCode(AtomicRMWOp.FADD) == 11)
-    assert(atomicRMWCode(AtomicRMWOp.FSUB) == 12)
+test "selfhost slice 5: atomic ordering and RMW values" {
+    assert(AtomicOrdering.NOT_ATOMIC.value == 0)
+    assert(AtomicOrdering.UNORDERED.value == 1)
+    assert(AtomicOrdering.MONOTONIC.value == 2)
+    assert(AtomicOrdering.ACQUIRE.value == 4)
+    assert(AtomicOrdering.RELEASE.value == 5)
+    assert(AtomicOrdering.ACQUIRE_RELEASE.value == 6)
+    assert(AtomicOrdering.SEQ_CST.value == 7)
+    assert(AtomicRMWOp.XCHG.value == 0)
+    assert(AtomicRMWOp.ADD.value == 1)
+    assert(AtomicRMWOp.SUB.value == 2)
+    assert(AtomicRMWOp.AND.value == 3)
+    assert(AtomicRMWOp.NAND.value == 4)
+    assert(AtomicRMWOp.OR.value == 5)
+    assert(AtomicRMWOp.XOR.value == 6)
+    assert(AtomicRMWOp.MAX.value == 7)
+    assert(AtomicRMWOp.MIN.value == 8)
+    assert(AtomicRMWOp.UMAX.value == 9)
+    assert(AtomicRMWOp.UMIN.value == 10)
+    assert(AtomicRMWOp.FADD.value == 11)
+    assert(AtomicRMWOp.FSUB.value == 12)
 }
 
 test "selfhost slice 5: integer atomicrmw operations" {

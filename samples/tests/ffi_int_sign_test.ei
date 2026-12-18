@@ -34,7 +34,7 @@ test "ffi: C int param round-trips through per-parameter @Int32" {
     assert(NativeIntSignTest.echoInt(100000) == 100000)
 }
 
-test "ffi: per-position @Int32 with mixed int/long long params (ADR 80)" {
+test "ffi: per-position @Int32 with mixed int/long long params (ADR 81)" {
     assert(NativeIntSignTest.mixInt(-2, 1000000000000, -3) == 999999999995)
 }
 
