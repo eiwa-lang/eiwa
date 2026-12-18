@@ -46,6 +46,18 @@ lib NativeLLVM {
     @Alias("LLVMConstStructInContext")
     fun constStructInContext(ctx: Pointer, values: Pointer, @Int32 count: Int, @Int32 packed: Int): Pointer
 
+    @Alias("LLVMArrayType2")
+    fun arrayType2(elementType: Pointer, count: Int): Pointer
+
+    @Alias("LLVMGetNamedFunction")
+    fun getNamedFunction(mod: Pointer, name: String): Pointer
+
+    @Alias("LLVMGlobalGetValueType")
+    fun globalGetValueType(value: Pointer): Pointer
+
+    @Alias("LLVMBuildCall2")
+    fun buildCall2(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer, @Int32 argCount: Int, name: String): Pointer
+
     @Alias("LLVMFunctionType")
     fun functionType(ret: Pointer, params: Pointer, @Int32 count: Int, @Int32 vararg: Int): Pointer
 

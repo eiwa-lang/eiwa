@@ -133,6 +133,12 @@ object Llvm {
 
     fun constStruct(ctx: Pointer, values: Pointer, count: Int, packed: Int = 0): Pointer = NativeLLVM.constStructInContext(ctx, values, count, packed)
 
+    fun arrayType(elementType: Pointer, count: Int): Pointer = NativeLLVM.arrayType2(elementType, count)
+
+    fun getNamedFunction(mod: Pointer, name: String): Pointer = NativeLLVM.getNamedFunction(mod, name)
+
+    fun globalValueType(value: Pointer): Pointer = NativeLLVM.globalGetValueType(value)
+
     fun functionType(ret: Pointer, params: Pointer, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
 
     fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer = NativeLLVM.addFunction(mod, name, fnTy)
@@ -160,6 +166,8 @@ object Llvm {
     fun buildLoad(builder: Pointer, ty: Pointer, ptr: Pointer, name: String = ""): Pointer = NativeLLVM.buildLoad2(builder, ty, ptr, name)
 
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
+
+    fun buildCall(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer, count: Int, name: String = ""): Pointer = NativeLLVM.buildCall2(builder, fnTy, fn, args, count, name)
 
     fun buildStructGEP(builder: Pointer, ty: Pointer, ptr: Pointer, index: Int, name: String = ""): Pointer = NativeLLVM.buildStructGEP2(builder, ty, ptr, index, name)
 
