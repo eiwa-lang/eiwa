@@ -12,6 +12,9 @@ lib NativeLLVM {
     @Alias("LLVMDisposeModule")
     fun disposeModule(mod: Pointer): Void
 
+    @Alias("LLVMInt1TypeInContext")
+    fun int1Type(ctx: Pointer): Pointer
+
     @Alias("LLVMInt32TypeInContext")
     fun int32Type(ctx: Pointer): Pointer
 
@@ -65,6 +68,27 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildAdd")
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildICmp")
+    fun buildICmp(builder: Pointer, @Int32 predicate: Int, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildBr")
+    fun buildBr(builder: Pointer, dest: Pointer): Pointer
+
+    @Alias("LLVMBuildCondBr")
+    fun buildCondBr(builder: Pointer, cond: Pointer, thenBlock: Pointer, elseBlock: Pointer): Pointer
+
+    @Alias("LLVMBuildPhi")
+    fun buildPhi(builder: Pointer, ty: Pointer, name: String): Pointer
+
+    @Alias("LLVMAddIncoming")
+    fun addIncoming(phi: Pointer, values: Pointer, blocks: Pointer, @Int32 count: Int): Void
+
+    @Alias("LLVMBuildSwitch")
+    fun buildSwitch(builder: Pointer, value: Pointer, defaultBlock: Pointer, @Int32 cases: Int): Pointer
+
+    @Alias("LLVMAddCase")
+    fun addCase(switchInst: Pointer, onValue: Pointer, destBlock: Pointer): Void
 
     @Alias("LLVMBuildRet")
     fun buildRet(builder: Pointer, value: Pointer): Pointer

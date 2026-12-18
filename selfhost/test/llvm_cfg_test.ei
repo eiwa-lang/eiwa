@@ -1,0 +1,141 @@
+import { assert } from "std.core"
+import { Llvm, IntPredicate } from ".selfhost.src.llvm"
+
+test "selfhost slice 3: conditional branch and phi" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("cfg", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, i64 as Int)
+    Standard.storeInt64(params + 8, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 2)
+    val fn = Llvm.addFunction(mod, "pick", fnTy)
+
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val thenBB = Llvm.appendBlock(ctx, fn, "then")
+    val elseBB = Llvm.appendBlock(ctx, fn, "else")
+    val mergeBB = Llvm.appendBlock(ctx, fn, "merge")
+
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    val a = Llvm.getParam(fn, 0)
+    val b = Llvm.getParam(fn, 1)
+    val cond = Llvm.buildICmp(builder, IntPredicate.SLT, a, b, "lt")
+    Llvm.buildCondBr(builder, cond, thenBB, elseBB)
+
+    Llvm.positionAtEnd(builder, thenBB)
+    Llvm.buildBr(builder, mergeBB)
+
+    Llvm.positionAtEnd(builder, elseBB)
+    Llvm.buildBr(builder, mergeBB)
+
+    Llvm.positionAtEnd(builder, mergeBB)
+    val result = Llvm.buildPhi(builder, i64, "res")
+    val vals = Standard.gcMalloc(16)
+    Standard.storeInt64(vals, a as Int)
+    Standard.storeInt64(vals + 8, b as Int)
+    val blocks = Standard.gcMalloc(16)
+    Standard.storeInt64(blocks, thenBB as Int)
+    Standard.storeInt64(blocks + 8, elseBB as Int)
+    Llvm.addIncoming(result, vals, blocks, 2)
+    Llvm.buildRet(builder, result)
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("define i64 @pick(i64") >= 0)
+    assert(ir.indexOf("icmp slt i64") >= 0)
+    assert(ir.indexOf("br i1 %lt, label %then, label %else") >= 0)
+    assert(ir.indexOf("phi i64") >= 0)
+    assert(ir.indexOf("%then") >= 0)
+    assert(ir.indexOf("%else") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost slice 3: switch cases" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("switch", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 1)
+    val fn = Llvm.addFunction(mod, "classify", fnTy)
+
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val one = Llvm.appendBlock(ctx, fn, "one")
+    val two = Llvm.appendBlock(ctx, fn, "two")
+    val def = Llvm.appendBlock(ctx, fn, "def")
+
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    val x = Llvm.getParam(fn, 0)
+    val sw = Llvm.buildSwitch(builder, x, def, 2)
+    Llvm.addCase(sw, Llvm.constInt(i64, 1), one)
+    Llvm.addCase(sw, Llvm.constInt(i64, 2), two)
+
+    Llvm.positionAtEnd(builder, one)
+    Llvm.buildRet(builder, Llvm.constInt(i64, 10))
+
+    Llvm.positionAtEnd(builder, two)
+    Llvm.buildRet(builder, Llvm.constInt(i64, 20))
+
+    Llvm.positionAtEnd(builder, def)
+    Llvm.buildRet(builder, Llvm.constInt(i64, 0))
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("switch i64 %0") >= 0)
+    assert(ir.indexOf("label %one") >= 0)
+    assert(ir.indexOf("label %two") >= 0)
+    assert(ir.indexOf("ret i64 10") >= 0)
+    assert(ir.indexOf("ret i64 20") >= 0)
+    assert(ir.indexOf("ret i64 0") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost slice 3: every integer predicate maps to its opcode" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("preds", ctx)
+    val i1 = Llvm.int1Type(ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val preds: List<IntPredicate> = [IntPredicate.EQ, IntPredicate.NE, IntPredicate.UGT, IntPredicate.UGE, IntPredicate.ULT, IntPredicate.ULE, IntPredicate.SGT, IntPredicate.SGE, IntPredicate.SLT, IntPredicate.SLE]
+    val names: List<String> = ["eq", "ne", "ugt", "uge", "ult", "ule", "sgt", "sge", "slt", "sle"]
+
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, i64 as Int)
+    Standard.storeInt64(params + 8, i64 as Int)
+    val fnTy = Llvm.functionType(i1, params, 2)
+    val builder = Llvm.createBuilder(ctx)
+
+    var i = 0
+    while (i < 10) {
+        val fn = Llvm.addFunction(mod, "cmp_" + names.get(i), fnTy)
+        val entry = Llvm.appendBlock(ctx, fn, "entry")
+        Llvm.positionAtEnd(builder, entry)
+        val a = Llvm.getParam(fn, 0)
+        val b = Llvm.getParam(fn, 1)
+        val cmp = Llvm.buildICmp(builder, preds.get(i), a, b, "cmp")
+        Llvm.buildRet(builder, cmp)
+        i = i + 1
+    }
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    var j = 0
+    while (j < 10) {
+        assert(ir.indexOf("icmp " + names.get(j) + " i64") >= 0)
+        j = j + 1
+    }
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

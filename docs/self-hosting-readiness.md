@@ -19,7 +19,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 | Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 82) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 81) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1049 native tests pass; 2 env failures (httpbin network only; LSP e2e passes with `lsp/bin/eiwa-lsp` built) | high |
+| Test coverage | 1052 native tests pass; 2 env failures (httpbin network only; LSP e2e passes with `lsp/bin/eiwa-lsp` built) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,8 +29,9 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # 1049 pass; 2 env-fail (httpbin network), 2026-12-18
+./bin/eiwac test                                   # 1052 pass; 2 env-fail (httpbin network), 2026-12-18
 ./bin/eiwac test selfhost/test/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
+./bin/eiwac test selfhost/test/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
 sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 83)
@@ -100,7 +101,7 @@ If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → 
 
 1. Context/module/builder/int/ptr/function types; emit one function (§done by Slice 0).
 2. Globals, string constants, allocas/loads/stores with opaque-pointer discipline (§starter 2026-12-18: package `selfhost/` with `selfhost/src/llvm_native.ei` (raw `NativeLLVM` lib block) and `selfhost/src/llvm.ei` (`Llvm` wrappers for context/module/builder, int types, globals, string constants, `alloca`/`load`/`store`/`add`/`ret`, `verify` returning `String?` error, `printToString` copying+disposing, `printToFile` returning `String?`); `selfhost/test/llvm_test.ei` covers IR text, verifier error path and printToFile — AST lowering and golden parity still to come).
-3. Control flow: blocks, `br`/`condbr`/`switch`, `phi`.
+3. Control flow: blocks, `br`/`condbr`/`switch`, `phi` (§starter 2026-12-18: `selfhost/src/llvm_native.ei` + `llvm.ei` bindings/wrappers for `int1`, `LLVMBuildICmp` with `enum IntPredicate` mapped by `predicateCode` (`32 + ordinal`), `LLVMBuildBr`/`CondBr`, `LLVMBuildPhi`+`LLVMAddIncoming`, `LLVMBuildSwitch`+`LLVMAddCase`; `selfhost/test/llvm_cfg_test.ei` covers conditional branch + phi, switch and all 10 predicate opcodes — AST lowering and golden parity still to come).
 4. Structs/unions/vtables (ADR 47/73) — the hard one; needs named recursive structs.
 5. Attributes, atomics, exception frames.
 6. Target machine, object emission, link driver.

@@ -13,6 +13,21 @@ fun copyAndDisposeMessage(raw: Pointer): String {
     return String(copy, len)
 }
 
+enum IntPredicate {
+    EQ,
+    NE,
+    UGT,
+    UGE,
+    ULT,
+    ULE,
+    SGT,
+    SGE,
+    SLT,
+    SLE
+}
+
+fun predicateCode(predicate: IntPredicate): Int = 32 + predicate.ordinal
+
 object Llvm {
     fun contextCreate(): Pointer = NativeLLVM.contextCreate()
 
@@ -21,6 +36,8 @@ object Llvm {
     fun moduleCreate(name: String, ctx: Pointer): Pointer = NativeLLVM.moduleCreate(name, ctx)
 
     fun disposeModule(mod: Pointer): Void = NativeLLVM.disposeModule(mod)
+
+    fun int1Type(ctx: Pointer): Pointer = NativeLLVM.int1Type(ctx)
 
     fun int32Type(ctx: Pointer): Pointer = NativeLLVM.int32Type(ctx)
 
@@ -57,6 +74,20 @@ object Llvm {
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
 
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
+
+    fun buildICmp(builder: Pointer, predicate: IntPredicate, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildICmp(builder, predicateCode(predicate), lhs, rhs, name)
+
+    fun buildBr(builder: Pointer, dest: Pointer): Pointer = NativeLLVM.buildBr(builder, dest)
+
+    fun buildCondBr(builder: Pointer, cond: Pointer, thenBlock: Pointer, elseBlock: Pointer): Pointer = NativeLLVM.buildCondBr(builder, cond, thenBlock, elseBlock)
+
+    fun buildPhi(builder: Pointer, ty: Pointer, name: String = ""): Pointer = NativeLLVM.buildPhi(builder, ty, name)
+
+    fun addIncoming(phi: Pointer, values: Pointer, blocks: Pointer, count: Int): Void = NativeLLVM.addIncoming(phi, values, blocks, count)
+
+    fun buildSwitch(builder: Pointer, value: Pointer, defaultBlock: Pointer, cases: Int): Pointer = NativeLLVM.buildSwitch(builder, value, defaultBlock, cases)
+
+    fun addCase(switchInst: Pointer, onValue: Pointer, destBlock: Pointer): Void = NativeLLVM.addCase(switchInst, onValue, destBlock)
 
     fun buildRet(builder: Pointer, value: Pointer): Pointer = NativeLLVM.buildRet(builder, value)
 
