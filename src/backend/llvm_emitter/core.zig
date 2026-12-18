@@ -5130,6 +5130,42 @@ pub const LLVMEmitter = struct {
         return std.fmt.allocPrint(self.allocator, "{s}/.eiwa/cache/cobjs", .{std.mem.span(home)}) catch null;
     }
 
+    fn appendHostMacOSDepFlags(self: *LLVMEmitter, argv: *ArrayList([]const u8), for_link: bool) !void {
+        var prefix: ?[]const u8 = null;
+        for ([_][*:0]const u8{ "GC_PATH", "LIBGC_PATH" }) |key| {
+            if (std.c.getenv(key)) |p_z| {
+                prefix = std.mem.sliceTo(p_z, 0);
+                break;
+            }
+        }
+        if (prefix == null) {
+            if (std.c.getenv("HOMEBREW_PREFIX")) |p_z| {
+                const p = std.mem.sliceTo(p_z, 0);
+                if (p.len > 0) prefix = p;
+            }
+        }
+        if (prefix == null and builtin.os.tag == .macos) {
+            for ([_][]const u8{ "/opt/homebrew", "/usr/local" }) |cand| {
+                const probe = try std.fmt.allocPrint(self.allocator, "{s}/lib/libgc.dylib", .{cand});
+                defer self.allocator.free(probe);
+                const probe_z = try self.allocator.dupeZ(u8, probe);
+                defer self.allocator.free(probe_z);
+                if (std.c.access(probe_z.ptr, 0) == 0) {
+                    prefix = cand;
+                    break;
+                }
+            }
+        }
+        const p = prefix orelse return;
+        const inc = try std.fmt.allocPrint(self.allocator, "{s}/include", .{p});
+        try argv.appendSlice(&[_][]const u8{ "-I", inc });
+        if (for_link) {
+            const lib = try std.fmt.allocPrint(self.allocator, "{s}/lib", .{p});
+            try argv.appendSlice(&[_][]const u8{ "-L", lib });
+            try argv.append(try std.fmt.allocPrint(self.allocator, "-Wl,-rpath,{s}", .{lib}));
+        }
+    }
+
     fn appendCCBaseFlags(
         self: *LLVMEmitter,
         argv: *ArrayList([]const u8),
@@ -5146,9 +5182,7 @@ pub const LLVMEmitter = struct {
         }
         try argv.appendSlice(&[_][]const u8{ opt_flag, "-fwrapv" });
         if (is_host and builtin.target.os.tag == .macos) {
-            const brew = if (builtin.target.cpu.arch == .aarch64) "/opt/homebrew" else "/usr/local";
-            try argv.appendSlice(&[_][]const u8{ "-I", brew ++ "/include" });
-            if (for_link) try argv.appendSlice(&[_][]const u8{ "-L", brew ++ "/lib" });
+            try self.appendHostMacOSDepFlags(argv, for_link);
         } else if (is_host and (builtin.target.os.tag == .windows or builtin.os.tag == .windows)) {
             var found = false;
             for ([_][*:0]const u8{ "GC_PATH", "LLVM_PATH", "MINGW_PREFIX", "MSYSTEM_PREFIX" }) |key| {
@@ -5582,8 +5616,7 @@ pub const LLVMEmitter = struct {
                 try cc_argv.appendSlice(&[_][]const u8{"-Wl,--no-as-needed"});
             }
             if (builtin.target.os.tag == .macos) {
-                const brew = if (builtin.target.cpu.arch == .aarch64) "/opt/homebrew" else "/usr/local";
-                try cc_argv.appendSlice(&[_][]const u8{ "-I", brew ++ "/include", "-L", brew ++ "/lib" });
+                try self.appendHostMacOSDepFlags(&cc_argv, true);
             }
             try cc_argv.appendSlice(&[_][]const u8{ "-o", work_filename });
             for (self.cli_c_flags) |flag| try cc_argv.append(flag);

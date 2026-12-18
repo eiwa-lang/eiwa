@@ -69,7 +69,6 @@ jobs:
             llvmdev=21.1.8 libllvm21=21.1.8 bdw-gc=8.2.12
           echo "LLVM_PATH=$DEPS_PREFIX" >> "$GITHUB_ENV"
           echo "GC_PATH=$DEPS_PREFIX" >> "$GITHUB_ENV"
-          echo "DYLD_LIBRARY_PATH=$DEPS_PREFIX/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" >> "$GITHUB_ENV"
 
       - name: Install deps (Windows)
         if: runner.os == 'Windows'
