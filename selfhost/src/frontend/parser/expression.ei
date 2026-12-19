@@ -1,0 +1,213 @@
+import { List, MutableList } from "std.collections"
+import { Exception } from "std.exceptions"
+import { TokenKind } from ".frontend.token"
+import {
+    Expr,
+    ExprKind,
+    binaryExpr,
+    boolExpr,
+    callExpr,
+    doubleExpr,
+    identExpr,
+    indexExpr,
+    intExpr,
+    memberExpr,
+    methodCallExpr,
+    stringExpr,
+    unaryExpr
+} from ".frontend.ast"
+import { Parser } from ".frontend.parser.core"
+
+fun parsePrimary(p: Parser): Expr {
+    if (p.check(TokenKind.IntLiteral)) {
+        val token = p.advance()
+        return intExpr(p.parseIntLexeme(token.lexeme), token.line, token.col)
+    }
+    if (p.check(TokenKind.DoubleLiteral)) {
+        val token = p.advance()
+        return doubleExpr(token.lexeme, token.line, token.col)
+    }
+    if (p.check(TokenKind.StringLiteral)) {
+        val token = p.advance()
+        return stringExpr(token.lexeme, token.line, token.col)
+    }
+    if (p.check(TokenKind.BoolLiteral)) {
+        val token = p.advance()
+        return boolExpr(token.lexeme == "true", token.line, token.col)
+    }
+    if (p.check(TokenKind.Identifier)) {
+        val token = p.advance()
+        return identExpr(token.lexeme, token.line, token.col)
+    }
+    if (p.match(TokenKind.LParen)) {
+        val inner = parseExpression(p)
+        p.expect(TokenKind.RParen, "')'")
+        return inner
+    }
+    val token = p.peek()
+    throw Exception("Expected expression at ${token.line}:${token.col}")
+}
+
+fun parseArgumentList(p: Parser): List<Expr> {
+    val args = MutableList<Expr>()
+    if (!p.check(TokenKind.RParen)) {
+        loop {
+            args.add(parseExpression(p))
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+        }
+    }
+    p.expect(TokenKind.RParen, "')' after arguments")
+    return args.freeze()
+}
+
+fun parsePostfix(p: Parser): Expr {
+    var expr = parsePrimary(p)
+    loop {
+        if (p.match(TokenKind.LParen)) {
+            val args = parseArgumentList(p)
+            if (expr.kind == ExprKind.Identifier) {
+                expr = callExpr(expr.name, args, expr.line, expr.col)
+            } else if (expr.kind == ExprKind.Member) {
+                val receiver = expr.receiver
+                if (receiver == null) {
+                    throw Exception("Invalid method call target at ${expr.line}:${expr.col}")
+                }
+                expr = methodCallExpr(receiver, expr.name, args, expr.line, expr.col)
+            } else {
+                throw Exception("Invalid call target at ${expr.line}:${expr.col}")
+            }
+        } else if (p.match(TokenKind.Dot)) {
+            val member = p.expect(TokenKind.Identifier, "member name after '.'")
+            expr = memberExpr(expr, member.lexeme, member.line, member.col)
+        } else if (p.match(TokenKind.LBracket)) {
+            val index = parseExpression(p)
+            p.expect(TokenKind.RBracket, "']' after index")
+            expr = indexExpr(expr, index, expr.line, expr.col)
+        } else {
+            leave
+        }
+    }
+    return expr
+}
+
+fun parseUnary(p: Parser): Expr {
+    if (p.check(TokenKind.Minus) || p.check(TokenKind.Bang) || p.check(TokenKind.Tilde)) {
+        val token = p.advance()
+        val operand = parseUnary(p)
+        return unaryExpr(token.kind, operand, token.line, token.col)
+    }
+    return parsePostfix(p)
+}
+
+fun parseMultiplicative(p: Parser): Expr {
+    var left = parseUnary(p)
+    while (p.check(TokenKind.Star) || p.check(TokenKind.Slash) || p.check(TokenKind.Percent)) {
+        val op = p.advance()
+        val right = parseUnary(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseAdditive(p: Parser): Expr {
+    var left = parseMultiplicative(p)
+    while (p.check(TokenKind.Plus) || p.check(TokenKind.Minus)) {
+        val op = p.advance()
+        val right = parseMultiplicative(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseShift(p: Parser): Expr {
+    var left = parseAdditive(p)
+    loop {
+        if (p.check(TokenKind.ShiftLeft)) {
+            val op = p.advance()
+            val right = parseAdditive(p)
+            left = binaryExpr(op.kind, left, right, op.line, op.col)
+        } else if (p.check(TokenKind.Greater) && p.peekNext().kind == TokenKind.Greater) {
+            val op = p.advance()
+            p.advance()
+            val right = parseAdditive(p)
+            left = binaryExpr(TokenKind.ShiftRight, left, right, op.line, op.col)
+        } else {
+            leave
+        }
+    }
+    return left
+}
+
+fun parseBitwiseAnd(p: Parser): Expr {
+    var left = parseShift(p)
+    while (p.check(TokenKind.Amp)) {
+        val op = p.advance()
+        val right = parseShift(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseBitwiseXor(p: Parser): Expr {
+    var left = parseBitwiseAnd(p)
+    while (p.check(TokenKind.Caret)) {
+        val op = p.advance()
+        val right = parseBitwiseAnd(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseBitwiseOr(p: Parser): Expr {
+    var left = parseBitwiseXor(p)
+    while (p.check(TokenKind.Pipe)) {
+        val op = p.advance()
+        val right = parseBitwiseXor(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseComparison(p: Parser): Expr {
+    var left = parseBitwiseOr(p)
+    while (p.check(TokenKind.Less) || p.check(TokenKind.LessEq) || p.check(TokenKind.Greater) || p.check(TokenKind.GreaterEq)) {
+        val op = p.advance()
+        val right = parseBitwiseOr(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseEquality(p: Parser): Expr {
+    var left = parseComparison(p)
+    while (p.check(TokenKind.EqEq) || p.check(TokenKind.BangEq)) {
+        val op = p.advance()
+        val right = parseComparison(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseLogicalAnd(p: Parser): Expr {
+    var left = parseEquality(p)
+    while (p.check(TokenKind.AndAnd)) {
+        val op = p.advance()
+        val right = parseEquality(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseLogicalOr(p: Parser): Expr {
+    var left = parseLogicalAnd(p)
+    while (p.check(TokenKind.OrOr)) {
+        val op = p.advance()
+        val right = parseLogicalAnd(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseExpression(p: Parser): Expr = parseLogicalOr(p)

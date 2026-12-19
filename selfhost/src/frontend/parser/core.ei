@@ -1,0 +1,60 @@
+import { List } from "std.collections"
+import { Exception } from "std.exceptions"
+import { NativeMemory } from "std.core"
+import { Ascii } from ".support.ascii"
+import { Token, TokenKind } from ".frontend.token"
+
+type Parser(var tokens: List<Token>, var pos: Int = 0) {
+    fun peek(): Token {
+        if (pos >= tokens.size()) {
+            return Token(TokenKind.Eof, "", 0, 0)
+        }
+        return tokens.get(pos)
+    }
+
+    fun peekNext(): Token {
+        if (pos + 1 >= tokens.size()) {
+            return Token(TokenKind.Eof, "", 0, 0)
+        }
+        return tokens.get(pos + 1)
+    }
+
+    fun atEnd(): Bool = peek().kind == TokenKind.Eof
+
+    fun check(kind: TokenKind): Bool = peek().kind == kind
+
+    fun advance(): Token {
+        val token = peek()
+        if (pos < tokens.size()) {
+            pos = pos + 1
+        }
+        return token
+    }
+
+    fun match(kind: TokenKind): Bool {
+        if (check(kind)) {
+            advance()
+            return true
+        }
+        return false
+    }
+
+    fun expect(kind: TokenKind, what: String): Token {
+        if (check(kind)) {
+            return advance()
+        }
+        val token = peek()
+        throw Exception("Expected $what at ${token.line}:${token.col}, got '${token.lexeme}'")
+    }
+
+    fun parseIntLexeme(text: String): Int {
+        var result = 0
+        repeat(text.length) { i ->
+            val c = NativeMemory.readByte(text.ptr, i)
+            if (c >= Ascii.Zero && c <= Ascii.Nine) {
+                result = result * 10 + (c - Ascii.Zero)
+            }
+        }
+        return result
+    }
+}

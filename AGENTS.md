@@ -66,7 +66,7 @@ zig build test
 * [samples/](samples/): Example scripts and syntax tests.
 * [samples/tests/](samples/tests/): Automated toolchain test cases (`*_test.ei`, run by `./bin/eiwac test`).
 * [cli/src/](cli/src/) and [lsp/src/](lsp/src/): The developer CLI and the language server — both written in Eiwa.
-* [selfhost/](selfhost/): Stage 1 self-hosted compiler package (Eiwa) — layered as `src/support/` (`ascii.ei`), `src/frontend/` (`token.ei`, `lexer.ei`, `ast.ei`, `parser.ei`), `src/sema/` (`checker.ei` starter) and `src/backend/` (`llvm_native.ei`, `llvm.ei`, `link.ei`); tests mirror layers in `test/frontend/`, `test/sema/`, `test/backend/` (future `test/driver/`).
+* [selfhost/](selfhost/): Stage 1 self-hosted compiler package (Eiwa) — layered as `src/support/` (`ascii.ei`), `src/frontend/` (`token.ei`, `lexer.ei`, `ast.ei`, `parser.ei` + `parser/{core,expression,statement,declaration}.ei`), `src/sema/` (`checker.ei` starter) and `src/backend/` (`llvm_native.ei`, `llvm.ei`, `link.ei`); tests mirror layers in `test/frontend/`, `test/sema/`, `test/backend/` (future `test/driver/`).
 
 ### Self-Hosted Package Layout & Rules (`selfhost/`)
 
