@@ -91,17 +91,22 @@ object LlvmCodegen {
         val mod = Llvm.moduleCreate("eiwa", ctx)
         val builder = Llvm.createBuilder(ctx)
         val i64 = Llvm.int64Type(ctx)
-        for (module.functions) { fn ->
-            emitIrFunction(ctx, mod, builder, i64, fn)
-        }
-        val err = Llvm.verify(mod)
-        if (err != null) {
+        var ir = ""
+        try {
+            for (module.functions) { fn ->
+                emitIrFunction(ctx, mod, builder, i64, fn)
+            }
+            val err = Llvm.verify(mod)
+            if (err != null) {
+                throw Exception("LLVM verification failed: ${err}")
+            }
+            ir = Llvm.printToString(mod)
+        } catch (e: Exception) {
             Llvm.disposeBuilder(builder)
             Llvm.disposeModule(mod)
             Llvm.contextDispose(ctx)
-            throw Exception("LLVM verification failed: ${err}")
+            throw e
         }
-        val ir = Llvm.printToString(mod)
         Llvm.disposeBuilder(builder)
         Llvm.disposeModule(mod)
         Llvm.contextDispose(ctx)

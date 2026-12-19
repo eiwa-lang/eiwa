@@ -65,4 +65,7 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Int): Int = a - 1", "unsupported binary operator")
     expectLowerError("fun f(a: Int): Int {\nval x = 1\nreturn x\n}", "single return")
     expectLowerError("fun f(a: Int): Int = missing", "unknown parameter")
+    expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
+    expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
+    expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")
 }

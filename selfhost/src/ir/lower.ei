@@ -117,7 +117,23 @@ fun lowerFunction(funDecl: FunDecl): IrFunction {
     return IrFunction(funDecl.name, paramTypes.freeze(), IrType.IntType, lowerExpr(bodyExpr, funDecl.params))
 }
 
+fun rejectUnsupportedProgramSections(program: Program): Void {
+    if (program.imports.size() > 0) {
+        val importDecl = program.imports.get(0)
+        throw Exception("IR lowering does not support imports yet at ${importDecl.line}:${importDecl.col}")
+    }
+    val initBlock = program.init
+    if (initBlock != null) {
+        throw Exception("IR lowering does not support init blocks yet at ${initBlock.line}:${initBlock.col}")
+    }
+    if (program.tests.size() > 0) {
+        val testDecl = program.tests.get(0)
+        throw Exception("IR lowering does not support test blocks yet at ${testDecl.line}:${testDecl.col}")
+    }
+}
+
 fun lowerProgram(program: Program): IrModule {
+    rejectUnsupportedProgramSections(program)
     val functions = MutableList<IrFunction>()
     for (program.functions) { funDecl ->
         functions.add(lowerFunction(funDecl))

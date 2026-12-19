@@ -1,13 +1,52 @@
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { lowerProgram } from ".src.ir.lower"
+import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator, IrType, irInt } from ".src.ir.module"
 import { LlvmCodegen } from ".src.backend.llvm_codegen"
+
+fun countOccurrences(text: String, needle: String): Int {
+    var count = 0
+    var start = 0
+    var found = text.indexOf(needle, start)
+    while (found >= 0) {
+        count = count + 1
+        start = found + needle.length
+        found = text.indexOf(needle, start)
+    }
+    return count
+}
 
 test "selfhost codegen: arith golden parity" {
     val module = lowerProgram(parse("fun GoldenAdd(a: Int, b: Int): Int = a + b\n\nfun GoldenBits(a: Int, b: Int): Int {\n    return ((a & b) | (a << 2)) ^ (b >> 1)\n}\n\nfun GoldenNot(a: Int): Int = ~a"))
     val ir = LlvmCodegen.emit(module)
 
-    assert(ir.indexOf("define i64 @GoldenAdd_Int_Int(i64 %0, i64 %1) {\nentry:\n  %addtmp = add i64 %0, %1\n  ret i64 %addtmp\n}") >= 0)
-    assert(ir.indexOf("define i64 @GoldenBits_Int_Int(i64 %0, i64 %1) {\nentry:\n  %bitandtmp = and i64 %0, %1\n  %shltmp = shl i64 %0, 2\n  %bitortmp = or i64 %bitandtmp, %shltmp\n  %ashrtmp = ashr i64 %1, 1\n  %bitxortmp = xor i64 %bitortmp, %ashrtmp\n  ret i64 %bitxortmp\n}") >= 0)
-    assert(ir.indexOf("define i64 @GoldenNot_Int(i64 %0) {\nentry:\n  %bittmp = xor i64 %0, -1\n  ret i64 %bittmp\n}") >= 0)
+    val addIr = "define i64 @GoldenAdd_Int_Int(i64 %0, i64 %1) {\nentry:\n  %addtmp = add i64 %0, %1\n  ret i64 %addtmp\n}"
+    val bitsIr = "define i64 @GoldenBits_Int_Int(i64 %0, i64 %1) {\nentry:\n  %bitandtmp = and i64 %0, %1\n  %shltmp = shl i64 %0, 2\n  %bitortmp = or i64 %bitandtmp, %shltmp\n  %ashrtmp = ashr i64 %1, 1\n  %bitxortmp = xor i64 %bitortmp, %ashrtmp\n  ret i64 %bitxortmp\n}"
+    val notIr = "define i64 @GoldenNot_Int(i64 %0) {\nentry:\n  %bittmp = xor i64 %0, -1\n  ret i64 %bittmp\n}"
+    assert(countOccurrences(ir, "define ") == 3)
+    assert(countOccurrences(ir, addIr) == 1)
+    assert(countOccurrences(ir, bitsIr) == 1)
+    assert(countOccurrences(ir, notIr) == 1)
+}
+
+test "selfhost codegen: masks runtime shift counts" {
+    val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
+    val ir = LlvmCodegen.emit(module)
+
+    assert(ir.indexOf("define i64 @Shift_Int_Int(i64 %0, i64 %1) {\nentry:\n  %shlmask = and i64 %1, 63\n  %shltmp = shl i64 %0, %shlmask\n  ret i64 %shltmp\n}") >= 0)
+    assert(ir.indexOf("define i64 @Ashift_Int_Int(i64 %0, i64 %1) {\nentry:\n  %ashrmask = and i64 %1, 63\n  %ashrtmp = ashr i64 %0, %ashrmask\n  ret i64 %ashrtmp\n}") >= 0)
+}
+
+test "selfhost codegen: disposes LLVM handles when emission fails" {
+    val bad = IrModule([IrFunction("bad", [], IrType.IntType, IrExpr(kind = IrExprKind.Binary, op = IrOperator.BitNot, left = irInt(1), right = irInt(2)))])
+    var caught = false
+    try {
+        LlvmCodegen.emit(bad)
+    } catch {
+        caught = true
+    }
+    assert(caught)
+
+    val good = LlvmCodegen.emit(lowerProgram(parse("fun f(): Int = 1")))
+    assert(good.indexOf("define i64 @f()") >= 0)
 }
