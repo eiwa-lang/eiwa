@@ -65,4 +65,8 @@ test "selfhost checker: rejects array literals and for loops explicitly" {
     expectTypeError("fun bad(): Int = [\"a\" of 1]", "map literals are not supported")
     expectTypeError("fun bad(items: Int): Void { for (items) { it } }", "for loops are not supported")
     expectTypeError("fun bad(): Int {\nval xs = for ([1]) { it }\nreturn 1\n}", "for loops are not supported")
+    expectTypeError("fun bad(): Void {\ntry {\n1\n}\n}", "try statements are not supported")
+    expectTypeError("fun bad(): Void {\nthrow 1\n}", "throw statements are not supported")
+    expectTypeError("fun bad(): Void {\nval x = try {\n1\n} catch {\n2\n}\n}", "try expressions are not supported")
+    expectTypeError("fun bad(): Int {\nreturn throw 1\n}", "throw expressions are not supported")
 }

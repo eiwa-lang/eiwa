@@ -14,7 +14,9 @@ enum ExprKind {
     Unary,
     Binary,
     Call,
-    For
+    For,
+    Try,
+    Throw
 }
 
 type Expr(
@@ -35,6 +37,7 @@ type Expr(
     val itemName: String = "it",
     val iterable: Expr? = null,
     val statements: List<Stmt> = [],
+    val catches: List<CatchClause> = [],
     val line: Int = 0,
     val col: Int = 0
 )
@@ -67,6 +70,10 @@ fun indexExpr(receiver: Expr, index: Expr, line: Int = 0, col: Int = 0): Expr = 
 
 fun forExpr(iterable: Expr, indexName: String, itemName: String, statements: List<Stmt>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.For, indexName = indexName, itemName = itemName, iterable = iterable, statements = statements, line = line, col = col)
 
+fun tryExpr(statements: List<Stmt>, catches: List<CatchClause>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Try, statements = statements, catches = catches, line = line, col = col)
+
+fun throwExpr(value: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Throw, operand = value, line = line, col = col)
+
 enum StmtKind {
     Expression,
     ValDecl,
@@ -76,6 +83,8 @@ enum StmtKind {
     If,
     While,
     For,
+    Try,
+    Throw,
     Leave,
     Block
 }
@@ -90,8 +99,15 @@ type Stmt(
     val value: Expr? = null,
     val statements: List<Stmt> = [],
     val elseBranch: Stmt? = null,
+    val catches: List<CatchClause> = [],
     val line: Int = 0,
     val col: Int = 0
+)
+
+type CatchClause(
+    val name: String = "",
+    val typeNames: List<String> = [],
+    val statements: List<Stmt> = []
 )
 
 fun exprStmt(expr: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Expression, expr = expr, line = line, col = col)
@@ -111,6 +127,10 @@ fun whileStmt(condition: Expr, statements: List<Stmt>, line: Int = 0, col: Int =
 fun forStmt(iterable: Expr, indexName: String, itemName: String, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.For, indexName = indexName, itemName = itemName, expr = iterable, statements = statements, line = line, col = col)
 
 fun leaveStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Leave, value = value, line = line, col = col)
+
+fun tryStmt(statements: List<Stmt>, catches: List<CatchClause>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Try, statements = statements, catches = catches, line = line, col = col)
+
+fun throwStmt(value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Throw, value = value, line = line, col = col)
 
 fun blockStmt(statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Block, statements = statements, line = line, col = col)
 

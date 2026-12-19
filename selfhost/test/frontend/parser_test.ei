@@ -672,3 +672,105 @@ test "selfhost parser: map literals and of operator" {
     assert(nestedBody.elements.size() == 1)
     assert(nestedBody.elements.get(0).kind == ExprKind.MapLiteral)
 }
+
+test "selfhost parser: try, catch and throw statements" {
+    val program = parse("fun f(flag: Bool): Void {\ntry {\nif (flag) {\nthrow boom()\n}\n} catch (e: Failure | OtherFail) {\nreport(e)\n} catch (e) {\nreport(e)\n} catch {\nreport(flag)\n}\ntry {\nreport(flag)\n}\n}\n")
+    val stmts = program.functions.get(0).body.statements
+    assert(stmts.size() == 2)
+
+    val firstTry = stmts.get(0)
+    assert(firstTry.kind == StmtKind.Try)
+    assert(firstTry.statements.size() == 1)
+    val firstCatch = firstTry.catches.get(0)
+    assert(firstCatch.name == "e")
+    assert(firstCatch.typeNames.size() == 2)
+    assert(firstCatch.typeNames.get(0) == "Failure")
+    assert(firstCatch.typeNames.get(1) == "OtherFail")
+    assert(firstCatch.statements.size() == 1)
+    assert(firstCatch.statements.get(0).kind == StmtKind.Expression)
+    val secondCatch = firstTry.catches.get(1)
+    assert(secondCatch.name == "e")
+    assert(secondCatch.typeNames.size() == 1)
+    assert(secondCatch.typeNames.get(0) == "Throwable")
+    val thirdCatch = firstTry.catches.get(2)
+    assert(thirdCatch.name == "")
+    assert(thirdCatch.typeNames.size() == 0)
+    assert(thirdCatch.statements.size() == 1)
+
+    val tryBody = firstTry.statements.get(0)
+    assert(tryBody.kind == StmtKind.If)
+    val thrown = tryBody.statements.get(0)
+    assert(thrown.kind == StmtKind.Throw)
+    val thrownValue = thrown.value
+    if (thrownValue != null) {
+        assert(thrownValue.kind == ExprKind.Call)
+        assert(thrownValue.name == "boom")
+    } else {
+        assert(false)
+    }
+
+    val bareTry = stmts.get(1)
+    assert(bareTry.kind == StmtKind.Try)
+    assert(bareTry.statements.size() == 1)
+    assert(bareTry.catches.size() == 0)
+
+    val valueProgram = parse("fun g(): Int {\nval x = try {\n1\n} catch (e: E) {\n2\n}\nx = try {\n2\n} catch {\n3\n}\nreturn throw boom()\n}\n")
+    val valueStmts = valueProgram.functions.get(0).body.statements
+    assert(valueStmts.size() == 3)
+    val valueInit = valueStmts.get(0).value
+    if (valueInit != null) {
+        assert(valueInit.kind == ExprKind.Try)
+        assert(valueInit.statements.size() == 1)
+        assert(valueInit.catches.size() == 1)
+        assert(valueInit.catches.get(0).name == "e")
+        assert(valueInit.catches.get(0).typeNames.size() == 1)
+        assert(valueInit.catches.get(0).typeNames.get(0) == "E")
+    } else {
+        assert(false)
+    }
+    val assignedTry = valueStmts.get(1).value
+    if (assignedTry != null) {
+        assert(assignedTry.kind == ExprKind.Try)
+        assert(assignedTry.catches.size() == 1)
+        assert(assignedTry.catches.get(0).name == "")
+    } else {
+        assert(false)
+    }
+    val returnedThrow = valueStmts.get(2).value
+    if (returnedThrow != null) {
+        assert(returnedThrow.kind == ExprKind.Throw)
+        val thrownCall = returnedThrow.operand
+        if (thrownCall != null) {
+            assert(thrownCall.kind == ExprKind.Call)
+            assert(thrownCall.name == "boom")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val returnedTry = parse("fun h(): Int {\nreturn try {\n1\n} catch {\n2\n}\n}")
+    val returnedTryValue = returnedTry.functions.get(0).body.statements.get(0).value
+    if (returnedTryValue != null) {
+        assert(returnedTryValue.kind == ExprKind.Try)
+    } else {
+        assert(false)
+    }
+
+    val leaveThrow = parse("fun k(): Void {\nfor (xs) {\nleave throw boom()\n}\n}")
+    val leaveValue = leaveThrow.functions.get(0).body.statements.get(0).statements.get(0).value
+    if (leaveValue != null) {
+        assert(leaveValue.kind == ExprKind.Throw)
+    } else {
+        assert(false)
+    }
+
+    var malformedCatch = false
+    try {
+        parse("fun f(): Void {\ntry {\n1\n} catch (e: ) {\n2\n}\n}")
+    } catch {
+        malformedCatch = true
+    }
+    assert(malformedCatch)
+}

@@ -248,6 +248,14 @@ type Checker(
             fail(expr.line, expr.col, "for loops are not supported by the selfhost checker yet")
             return ValueType.VoidType
         }
+        if (expr.kind == ExprKind.Try) {
+            fail(expr.line, expr.col, "try expressions are not supported by the selfhost checker yet")
+            return ValueType.VoidType
+        }
+        if (expr.kind == ExprKind.Throw) {
+            fail(expr.line, expr.col, "throw expressions are not supported by the selfhost checker yet")
+            return ValueType.VoidType
+        }
         if (expr.kind == ExprKind.Member) {
             fail(expr.line, expr.col, "member access is not supported by the selfhost checker yet")
             return ValueType.VoidType
@@ -337,6 +345,14 @@ type Checker(
         }
         if (stmt.kind == StmtKind.For) {
             fail(stmt.line, stmt.col, "for loops are not supported by the selfhost checker yet")
+        }
+        if (stmt.kind == StmtKind.Try) {
+            fail(stmt.line, stmt.col, "try statements are not supported by the selfhost checker yet")
+            return
+        }
+        if (stmt.kind == StmtKind.Throw) {
+            fail(stmt.line, stmt.col, "throw statements are not supported by the selfhost checker yet")
+            return
         }
         if (stmt.kind == StmtKind.While) {
             val condition = requireExpr(stmt.expr, stmt.line, stmt.col)

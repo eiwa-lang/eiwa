@@ -2,6 +2,7 @@ import { List, MutableList } from "std.collections"
 import { Exception } from "std.exceptions"
 import { TokenKind } from ".frontend.token"
 import {
+    CatchClause,
     Expr,
     ExprKind,
     Stmt,
@@ -14,6 +15,10 @@ import {
     ifStmt,
     leaveStmt,
     returnStmt,
+    throwExpr,
+    throwStmt,
+    tryExpr,
+    tryStmt,
     valDeclStmt,
     varDeclStmt,
     whileStmt
@@ -50,6 +55,14 @@ fun parseOptionalValueOnLine(p: Parser, line: Int, allowFor: Bool): Expr? {
     if (!p.check(TokenKind.RBrace) && !p.atEnd() && !p.check(TokenKind.Else) && p.peek().line == line) {
         if (allowFor && p.check(TokenKind.For)) {
             return parseValueFor(p)
+        }
+        if (p.check(TokenKind.Try)) {
+            return parseValueTry(p)
+        }
+        if (p.check(TokenKind.Throw)) {
+            val token = p.advance()
+            val value = parseExpression(p)
+            return throwExpr(value, token.line, token.col)
         }
         return parseExpression(p)
     }
@@ -162,7 +175,48 @@ fun parseValueExpression(p: Parser): Expr {
     if (p.check(TokenKind.For)) {
         return parseValueFor(p)
     }
+    if (p.check(TokenKind.Try)) {
+        return parseValueTry(p)
+    }
     return parseExpression(p)
+}
+
+fun parseTry(p: Parser): Stmt {
+    val token = p.expect(TokenKind.Try, "'try'")
+    val body = parseBlock(p)
+    val catches = MutableList<CatchClause>()
+    while (p.match(TokenKind.Catch)) {
+        var name = ""
+        val typeNames = MutableList<String>()
+        if (p.match(TokenKind.LParen)) {
+            name = p.expect(TokenKind.Identifier, "exception variable name").lexeme
+            if (p.match(TokenKind.Colon)) {
+                loop {
+                    typeNames.add(p.expect(TokenKind.Identifier, "exception type name").lexeme)
+                    if (!p.match(TokenKind.Pipe)) {
+                        leave
+                    }
+                }
+            } else {
+                typeNames.add("Throwable")
+            }
+            p.expect(TokenKind.RParen, "')' after catch parameter")
+        }
+        val statements = parseBlock(p)
+        catches.add(CatchClause(name = name, typeNames = typeNames.freeze(), statements = statements))
+    }
+    return tryStmt(body, catches.freeze(), token.line, token.col)
+}
+
+fun parseValueTry(p: Parser): Expr {
+    val node = parseTry(p)
+    return tryExpr(node.statements, node.catches, node.line, node.col)
+}
+
+fun parseThrow(p: Parser): Stmt {
+    val token = p.expect(TokenKind.Throw, "'throw'")
+    val value = parseExpression(p)
+    return throwStmt(value, token.line, token.col)
 }
 
 fun parseStatement(p: Parser): Stmt {
@@ -183,6 +237,12 @@ fun parseStatement(p: Parser): Stmt {
     }
     if (p.check(TokenKind.For)) {
         return parseFor(p)
+    }
+    if (p.check(TokenKind.Try)) {
+        return parseTry(p)
+    }
+    if (p.check(TokenKind.Throw)) {
+        return parseThrow(p)
     }
     if (p.check(TokenKind.Leave)) {
         return parseLeave(p)
