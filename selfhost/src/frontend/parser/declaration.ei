@@ -13,7 +13,7 @@ import {
 } from ".frontend.ast"
 import { Parser } from ".frontend.parser.core"
 import { parseExpression } from ".frontend.parser.expression"
-import { parseBlock } from ".frontend.parser.statement"
+import { parseBlock, parseValueWhen } from ".frontend.parser.statement"
 
 fun parseParam(p: Parser): Param {
     val name = p.expect(TokenKind.Identifier, "parameter name").lexeme
@@ -41,7 +41,12 @@ fun parseFun(p: Parser): FunDecl {
     var body: FunBody
     if (p.check(TokenKind.Eq)) {
         val eqToken = p.advance()
-        val expr = parseExpression(p)
+        var expr: Expr
+        if (p.check(TokenKind.When)) {
+            expr = parseValueWhen(p)
+        } else {
+            expr = parseExpression(p)
+        }
         body = FunBody(kind = FunBodyKind.Expression, expr = expr, line = eqToken.line, col = eqToken.col)
     } else if (p.check(TokenKind.LBrace)) {
         val brace = p.peek()

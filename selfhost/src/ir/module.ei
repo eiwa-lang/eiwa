@@ -7,24 +7,30 @@ enum IrType: String {
 enum IrExprKind {
     IntLiteral,
     Param,
+    Local,
     Unary,
     Binary
 }
 
 enum IrOperator {
     Add,
+    Sub,
+    SRem,
     BitAnd,
     BitOr,
     BitXor,
     ShiftLeft,
     ShiftRight,
-    BitNot
+    BitNot,
+    Eq,
+    Lt
 }
 
 type IrExpr(
     val kind: IrExprKind,
     val intValue: Int = 0,
     val paramIndex: Int = 0,
+    val localIndex: Int = 0,
     val op: IrOperator = IrOperator.Add,
     val operand: IrExpr? = null,
     val left: IrExpr? = null,
@@ -35,15 +41,45 @@ fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = 
 
 fun irParam(index: Int): IrExpr = IrExpr(kind = IrExprKind.Param, paramIndex = index)
 
+fun irLocal(index: Int): IrExpr = IrExpr(kind = IrExprKind.Local, localIndex = index)
+
 fun irUnary(op: IrOperator, operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.Unary, op = op, operand = operand)
 
 fun irBinary(op: IrOperator, left: IrExpr, right: IrExpr): IrExpr = IrExpr(kind = IrExprKind.Binary, op = op, left = left, right = right)
+
+enum IrStmtKind {
+    VarDecl,
+    Assign,
+    If,
+    While,
+    Return
+}
+
+type IrStmt(
+    val kind: IrStmtKind,
+    val localIndex: Int = 0,
+    val name: String = "",
+    val value: IrExpr? = null,
+    val condition: IrExpr? = null,
+    val body: List<IrStmt> = [],
+    val elseBody: List<IrStmt> = []
+)
+
+fun irVarDecl(index: Int, name: String, value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.VarDecl, localIndex = index, name = name, value = value)
+
+fun irAssign(index: Int, value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Assign, localIndex = index, value = value)
+
+fun irIf(condition: IrExpr, body: List<IrStmt>, elseBody: List<IrStmt>): IrStmt = IrStmt(kind = IrStmtKind.If, condition = condition, body = body, elseBody = elseBody)
+
+fun irWhile(condition: IrExpr, body: List<IrStmt>): IrStmt = IrStmt(kind = IrStmtKind.While, condition = condition, body = body)
+
+fun irReturn(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Return, value = value)
 
 type IrFunction(
     val name: String,
     val paramTypes: List<IrType>,
     val returnType: IrType,
-    val body: IrExpr
+    val body: List<IrStmt>
 )
 
 type IrModule(val functions: List<IrFunction>)

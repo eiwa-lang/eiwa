@@ -774,3 +774,95 @@ test "selfhost parser: try, catch and throw statements" {
     }
     assert(malformedCatch)
 }
+
+test "selfhost parser: when expressions and statements" {
+    val program = parse("fun f(x: Int): String {\nreturn when (x) {\n1, 2 -> \"small\"\nelse -> {\nval label = \"other\"\nlabel\n}\n}\n}\nfun g(flag: Bool, x: Int): Void {\nwhen {\nflag -> {\nval y = when (x) {\nKind.A -> 1\nelse -> 0\n}\n}\nelse -> 2\n}\n}\n")
+
+    val fReturn = program.functions.get(0).body.statements.get(0).value
+    if (fReturn != null) {
+        assert(fReturn.kind == ExprKind.When)
+        val subject = fReturn.subject
+        if (subject != null) {
+            assert(subject.kind == ExprKind.Identifier)
+            assert(subject.name == "x")
+        } else {
+            assert(false)
+        }
+        assert(fReturn.arms.size() == 2)
+        val firstArm = fReturn.arms.get(0)
+        assert(firstArm.isElse == false)
+        assert(firstArm.conditions.size() == 2)
+        assert(firstArm.conditions.get(0).kind == ExprKind.IntLiteral)
+        assert(firstArm.conditions.get(1).kind == ExprKind.IntLiteral)
+        val firstExpr = firstArm.expr
+        if (firstExpr != null) {
+            assert(firstExpr.kind == ExprKind.StringLiteral)
+        } else {
+            assert(false)
+        }
+        assert(firstArm.statements.size() == 0)
+        val elseArm = fReturn.arms.get(1)
+        assert(elseArm.isElse == true)
+        assert(elseArm.conditions.size() == 0)
+        assert(elseArm.expr == null)
+        assert(elseArm.statements.size() == 2)
+    } else {
+        assert(false)
+    }
+
+    val gWhen = program.functions.get(1).body.statements.get(0)
+    assert(gWhen.kind == StmtKind.When)
+    assert(gWhen.expr == null)
+    assert(gWhen.arms.size() == 2)
+    val flagArm = gWhen.arms.get(0)
+    assert(flagArm.conditions.size() == 1)
+    assert(flagArm.conditions.get(0).kind == ExprKind.Identifier)
+    assert(flagArm.conditions.get(0).name == "flag")
+    assert(flagArm.statements.size() == 1)
+    val nestedVal = flagArm.statements.get(0)
+    assert(nestedVal.kind == StmtKind.ValDecl)
+    val nestedWhen = nestedVal.value
+    if (nestedWhen != null) {
+        assert(nestedWhen.kind == ExprKind.When)
+        assert(nestedWhen.arms.size() == 2)
+        val enumArm = nestedWhen.arms.get(0)
+        assert(enumArm.conditions.size() == 1)
+        assert(enumArm.conditions.get(0).kind == ExprKind.Member)
+        assert(enumArm.conditions.get(0).name == "A")
+    } else {
+        assert(false)
+    }
+    val elseArm2 = gWhen.arms.get(1)
+    assert(elseArm2.isElse == true)
+    val elseExpr = elseArm2.expr
+    if (elseExpr != null) {
+        assert(elseExpr.kind == ExprKind.IntLiteral)
+    } else {
+        assert(false)
+    }
+
+    val expressionBody = parse("fun h(x: Int): Int = when (x) {\n1 -> 1\nelse -> 0\n}")
+    val bodyExpr = expressionBody.functions.get(0).body.expr
+    if (bodyExpr != null) {
+        assert(bodyExpr.kind == ExprKind.When)
+        assert(bodyExpr.arms.size() == 2)
+    } else {
+        assert(false)
+    }
+
+    var missingArrow = false
+    try {
+        parse("fun f(x: Int): Int {\nreturn when (x) {\nelse 1\n}\n}")
+    } catch {
+        missingArrow = true
+    }
+    assert(missingArrow)
+
+    var missingArm = false
+    try {
+        parse("fun f(x: Int): Int {\nreturn when (x) {\n1 ->\n}\n}")
+    } catch {
+        missingArm = true
+    }
+    assert(missingArm)
+}

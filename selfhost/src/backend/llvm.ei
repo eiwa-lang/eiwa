@@ -179,6 +179,40 @@ object Llvm {
 
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
 
+    fun buildSub(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildSub(builder, lhs, rhs, name)
+
+    fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildSRem(builder, lhs, rhs, name)
+
+    fun hasTerminator(builder: Pointer): Bool {
+        val block = NativeLLVM.getInsertBlock(builder)
+        if (block == null) {
+            return false
+        }
+        return NativeLLVM.getBasicBlockTerminator(block) != null
+    }
+
+    fun allocInEntryBlock(ctx: Pointer, builder: Pointer, ty: Pointer, name: String): Pointer {
+        val curBlock = NativeLLVM.getInsertBlock(builder)
+        if (curBlock == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val fn = NativeLLVM.getBasicBlockParent(curBlock)
+        if (fn == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val entryBlock = NativeLLVM.getEntryBasicBlock(fn)
+        val tmp = NativeLLVM.createBuilder(ctx)
+        val first = NativeLLVM.getFirstInstruction(entryBlock)
+        if (first != null) {
+            NativeLLVM.positionBuilderBefore(tmp, first)
+        } else {
+            NativeLLVM.positionAtEnd(tmp, entryBlock)
+        }
+        val slot = NativeLLVM.buildAlloca(tmp, ty, name)
+        NativeLLVM.disposeBuilder(tmp)
+        return slot
+    }
+
     fun buildNot(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildNot(builder, value, name)
 
     fun buildAnd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAnd(builder, lhs, rhs, name)

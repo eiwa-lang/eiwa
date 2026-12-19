@@ -1,7 +1,7 @@
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { lowerProgram } from ".src.ir.lower"
-import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator, IrType, irInt } from ".src.ir.module"
+import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator, IrType, irInt, irReturn } from ".src.ir.module"
 import { LlvmCodegen } from ".src.backend.llvm_codegen"
 
 fun countOccurrences(text: String, needle: String): Int {
@@ -29,6 +29,19 @@ test "selfhost codegen: arith golden parity" {
     assert(countOccurrences(ir, notIr) == 1)
 }
 
+test "selfhost codegen: control flow golden parity" {
+    val module = lowerProgram(parse("fun GoldenSumTo(n: Int): Int {\n    var total = 0\n    var i = 0\n    while (i < n) {\n        if (i % 2 == 0) {\n            total = total + i\n        } else {\n            total = total - 1\n        }\n        i = i + 1\n    }\n    return total\n}"))
+    val ir = LlvmCodegen.emit(module)
+
+    val expected = "define i64 @GoldenSumTo_Int(i64 %0) {\nentry:\n  br label %while.cond\n\nwhile.cond:                                       ; preds = %if.merge, %entry\n  %total.0 = phi i64 [ 0, %entry ], [ %total.1, %if.merge ]\n  %i.0 = phi i64 [ 0, %entry ], [ %addtmp5, %if.merge ]\n  %lttmp = icmp slt i64 %i.0, %0\n  br i1 %lttmp, label %while.body, label %while.after\n\nwhile.body:                                       ; preds = %while.cond\n  %remtmp = srem i64 %i.0, 2\n  %eqtmp = icmp eq i64 %remtmp, 0\n  br i1 %eqtmp, label %if.then, label %if.else\n\nwhile.after:                                      ; preds = %while.cond\n  ret i64 %total.0\n\nif.then:                                          ; preds = %while.body\n  %addtmp = add i64 %total.0, %i.0\n  br label %if.merge\n\nif.else:                                          ; preds = %while.body\n  %subtmp = sub i64 %total.0, 1\n  br label %if.merge\n\nif.merge:                                         ; preds = %if.else, %if.then\n  %total.1 = phi i64 [ %addtmp, %if.then ], [ %subtmp, %if.else ]\n  %addtmp5 = add i64 %i.0, 1\n  br label %while.cond\n}"
+    assert(countOccurrences(ir, "define ") == 1)
+    assert(countOccurrences(ir, expected) == 1)
+
+    val branchIr = LlvmCodegen.emit(lowerProgram(parse("fun BothReturn(x: Int): Int {\nif (x < 1) {\nreturn 1\n} else {\nreturn 2\n}\n}")))
+    assert(countOccurrences(branchIr, "define ") == 1)
+    assert(branchIr.indexOf("if.merge:                                         ; No predecessors!\n  ret i64 0") >= 0)
+}
+
 test "selfhost codegen: masks runtime shift counts" {
     val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
     val ir = LlvmCodegen.emit(module)
@@ -38,7 +51,7 @@ test "selfhost codegen: masks runtime shift counts" {
 }
 
 test "selfhost codegen: disposes LLVM handles when emission fails" {
-    val bad = IrModule([IrFunction("bad", [], IrType.IntType, IrExpr(kind = IrExprKind.Binary, op = IrOperator.BitNot, left = irInt(1), right = irInt(2)))])
+    val bad = IrModule([IrFunction("bad", [], IrType.IntType, [irReturn(IrExpr(kind = IrExprKind.Binary, op = IrOperator.BitNot, left = irInt(1), right = irInt(2)))])])
     var caught = false
     try {
         LlvmCodegen.emit(bad)

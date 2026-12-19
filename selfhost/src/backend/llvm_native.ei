@@ -115,6 +115,30 @@ lib NativeLLVM {
     @Alias("LLVMBuildAdd")
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
 
+    @Alias("LLVMBuildSub")
+    fun buildSub(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildSRem")
+    fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMGetInsertBlock")
+    fun getInsertBlock(builder: Pointer): Pointer
+
+    @Alias("LLVMGetBasicBlockTerminator")
+    fun getBasicBlockTerminator(block: Pointer): Pointer
+
+    @Alias("LLVMGetBasicBlockParent")
+    fun getBasicBlockParent(block: Pointer): Pointer
+
+    @Alias("LLVMGetEntryBasicBlock")
+    fun getEntryBasicBlock(fn: Pointer): Pointer
+
+    @Alias("LLVMGetFirstInstruction")
+    fun getFirstInstruction(block: Pointer): Pointer
+
+    @Alias("LLVMPositionBuilderBefore")
+    fun positionBuilderBefore(builder: Pointer, instr: Pointer): Void
+
     @Alias("LLVMBuildNot")
     fun buildNot(builder: Pointer, value: Pointer, name: String): Pointer
 

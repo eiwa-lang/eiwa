@@ -69,4 +69,6 @@ test "selfhost checker: rejects array literals and for loops explicitly" {
     expectTypeError("fun bad(): Void {\nthrow 1\n}", "throw statements are not supported")
     expectTypeError("fun bad(): Void {\nval x = try {\n1\n} catch {\n2\n}\n}", "try expressions are not supported")
     expectTypeError("fun bad(): Int {\nreturn throw 1\n}", "throw expressions are not supported")
+    expectTypeError("fun bad(): Int {\nreturn when (1) {\nelse -> 1\n}\n}", "when expressions are not supported")
+    expectTypeError("fun bad(): Void {\nwhen (1) {\nelse -> 1\n}\n}", "when statements are not supported")
 }

@@ -2,7 +2,12 @@ import { Exception } from "std.exceptions"
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { lowerProgram } from ".src.ir.lower"
-import { IrExprKind, IrOperator, IrType } from ".src.ir.module"
+import {
+    IrExprKind,
+    IrOperator,
+    IrStmtKind,
+    IrType
+} from ".src.ir.module"
 
 fun expectLowerError(source: String, expectedFragment: String): Void {
     var caught = false
@@ -27,33 +32,143 @@ test "selfhost ir: lowers Int arithmetic and bitwise functions" {
     assert(add.paramTypes.get(0) == IrType.IntType)
     assert(add.paramTypes.get(1) == IrType.IntType)
     assert(add.returnType == IrType.IntType)
-    assert(add.body.kind == IrExprKind.Binary)
-    assert(add.body.op == IrOperator.Add)
-    val left = add.body.left
-    val right = add.body.right
-    if (left != null && right != null) {
-        assert(left.kind == IrExprKind.Param)
-        assert(left.paramIndex == 0)
-        assert(right.kind == IrExprKind.Param)
-        assert(right.paramIndex == 1)
+    assert(add.body.size() == 1)
+    val addReturn = add.body.get(0)
+    assert(addReturn.kind == IrStmtKind.Return)
+    val addValue = addReturn.value
+    if (addValue != null) {
+        assert(addValue.kind == IrExprKind.Binary)
+        assert(addValue.op == IrOperator.Add)
+        val left = addValue.left
+        val right = addValue.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.Param)
+            assert(left.paramIndex == 0)
+            assert(right.kind == IrExprKind.Param)
+            assert(right.paramIndex == 1)
+        } else {
+            assert(false)
+        }
     } else {
         assert(false)
     }
 
     val bits = module.functions.get(1)
-    assert(bits.body.kind == IrExprKind.Binary)
-    assert(bits.body.op == IrOperator.BitXor)
+    val bitsReturn = bits.body.get(0)
+    val bitsValue = bitsReturn.value
+    if (bitsValue != null) {
+        assert(bitsValue.kind == IrExprKind.Binary)
+        assert(bitsValue.op == IrOperator.BitXor)
+    } else {
+        assert(false)
+    }
     assert(bits.paramTypes.size() == 2)
 
     val notFn = module.functions.get(2)
     assert(notFn.name == "GoldenNot")
     assert(notFn.paramTypes.size() == 1)
-    assert(notFn.body.kind == IrExprKind.Unary)
-    assert(notFn.body.op == IrOperator.BitNot)
-    val operand = notFn.body.operand
-    if (operand != null) {
-        assert(operand.kind == IrExprKind.Param)
-        assert(operand.paramIndex == 0)
+    val notReturn = notFn.body.get(0)
+    val notValue = notReturn.value
+    if (notValue != null) {
+        assert(notValue.kind == IrExprKind.Unary)
+        assert(notValue.op == IrOperator.BitNot)
+        val operand = notValue.operand
+        if (operand != null) {
+            assert(operand.kind == IrExprKind.Param)
+            assert(operand.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers statements and control flow" {
+    val module = lowerProgram(parse("fun GoldenSumTo(n: Int): Int {\nvar total = 0\nvar i = 0\nwhile (i < n) {\nif (i % 2 == 0) {\ntotal = total + i\n} else {\ntotal = total - 1\n}\ni = i + 1\n}\nreturn total\n}"))
+    val fn = module.functions.get(0)
+    assert(fn.name == "GoldenSumTo")
+    assert(fn.body.size() == 4)
+
+    val totalDecl = fn.body.get(0)
+    assert(totalDecl.kind == IrStmtKind.VarDecl)
+    assert(totalDecl.name == "total")
+    assert(totalDecl.localIndex == 0)
+    val iDecl = fn.body.get(1)
+    assert(iDecl.kind == IrStmtKind.VarDecl)
+    assert(iDecl.name == "i")
+    assert(iDecl.localIndex == 1)
+
+    val loop = fn.body.get(2)
+    assert(loop.kind == IrStmtKind.While)
+    val condition = loop.condition
+    if (condition != null) {
+        assert(condition.kind == IrExprKind.Binary)
+        assert(condition.op == IrOperator.Lt)
+        val left = condition.left
+        val right = condition.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.Local)
+            assert(left.localIndex == 1)
+            assert(right.kind == IrExprKind.Param)
+            assert(right.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    assert(loop.body.size() == 2)
+    val branch = loop.body.get(0)
+    assert(branch.kind == IrStmtKind.If)
+    val branchCondition = branch.condition
+    if (branchCondition != null) {
+        assert(branchCondition.kind == IrExprKind.Binary)
+        assert(branchCondition.op == IrOperator.Eq)
+    } else {
+        assert(false)
+    }
+    assert(branch.body.size() == 1)
+    val thenAssign = branch.body.get(0)
+    assert(thenAssign.kind == IrStmtKind.Assign)
+    assert(thenAssign.localIndex == 0)
+    val thenValue = thenAssign.value
+    if (thenValue != null) {
+        assert(thenValue.kind == IrExprKind.Binary)
+        assert(thenValue.op == IrOperator.Add)
+    } else {
+        assert(false)
+    }
+    assert(branch.elseBody.size() == 1)
+    val elseAssign = branch.elseBody.get(0)
+    assert(elseAssign.kind == IrStmtKind.Assign)
+    assert(elseAssign.localIndex == 0)
+    val elseValue = elseAssign.value
+    if (elseValue != null) {
+        assert(elseValue.kind == IrExprKind.Binary)
+        assert(elseValue.op == IrOperator.Sub)
+    } else {
+        assert(false)
+    }
+
+    val step = loop.body.get(1)
+    assert(step.kind == IrStmtKind.Assign)
+    assert(step.localIndex == 1)
+    val stepValue = step.value
+    if (stepValue != null) {
+        assert(stepValue.kind == IrExprKind.Binary)
+        assert(stepValue.op == IrOperator.Add)
+    } else {
+        assert(false)
+    }
+
+    val ret = fn.body.get(3)
+    assert(ret.kind == IrStmtKind.Return)
+    val retValue = ret.value
+    if (retValue != null) {
+        assert(retValue.kind == IrExprKind.Local)
+        assert(retValue.localIndex == 0)
     } else {
         assert(false)
     }
@@ -62,9 +177,11 @@ test "selfhost ir: lowers Int arithmetic and bitwise functions" {
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
     expectLowerError("fun f(): Int = true", "unsupported expression")
-    expectLowerError("fun f(a: Int): Int = a - 1", "unsupported binary operator")
-    expectLowerError("fun f(a: Int): Int {\nval x = 1\nreturn x\n}", "single return")
-    expectLowerError("fun f(a: Int): Int = missing", "unknown parameter")
+    expectLowerError("fun f(a: Int): Int = a * 2", "unsupported binary operator")
+    expectLowerError("fun f(a: Int): Int {\nfor (a) { it }\nreturn a\n}", "unsupported statement")
+    expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
+    expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
+    expectLowerError("fun f(a: Int): Int {\nwhile (a) {\nreturn 1\n}\nreturn 2\n}", "while condition must be Bool")
     expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
     expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
     expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")
