@@ -616,3 +616,59 @@ test "selfhost parser: array literals and for loops" {
     }
     assert(malformedHeader)
 }
+
+test "selfhost parser: map literals and of operator" {
+    val program = parse("fun f(): Int = [\"a\" of 1, \"b\" of 2 + 3]")
+    val body = exprBodyOf(program.functions.get(0))
+    assert(body.kind == ExprKind.MapLiteral)
+    assert(body.elements.size() == 2)
+    val first = body.elements.get(0)
+    assert(first.kind == ExprKind.Binary)
+    assert(first.op == TokenKind.Of)
+    val key = first.left
+    val value = first.right
+    if (key != null && value != null) {
+        assert(key.kind == ExprKind.StringLiteral)
+        assert(value.kind == ExprKind.IntLiteral)
+    } else {
+        assert(false)
+    }
+    val second = body.elements.get(1)
+    assert(second.kind == ExprKind.Binary)
+    assert(second.op == TokenKind.Of)
+    val secondValue = second.right
+    if (secondValue != null) {
+        assert(secondValue.kind == ExprKind.Binary)
+        assert(secondValue.op == TokenKind.Plus)
+    } else {
+        assert(false)
+    }
+
+    val precedence = parse("fun f(a: Int, b: Int): Bool = a of b == b")
+    val precedenceBody = exprBodyOf(precedence.functions.get(0))
+    assert(precedenceBody.kind == ExprKind.Binary)
+    assert(precedenceBody.op == TokenKind.EqEq)
+    val lhs = precedenceBody.left
+    if (lhs != null) {
+        assert(lhs.kind == ExprKind.Binary)
+        assert(lhs.op == TokenKind.Of)
+    } else {
+        assert(false)
+    }
+
+    val empty = parse("fun f(): Int = []")
+    val emptyBody = exprBodyOf(empty.functions.get(0))
+    assert(emptyBody.kind == ExprKind.ArrayLiteral)
+
+    val mixed = parse("fun f(): Int = [\"a\" of 1, 2]")
+    val mixedBody = exprBodyOf(mixed.functions.get(0))
+    assert(mixedBody.kind == ExprKind.MapLiteral)
+    assert(mixedBody.elements.size() == 2)
+    assert(mixedBody.elements.get(1).kind == ExprKind.IntLiteral)
+
+    val nested = parse("fun f(): Int = [[\"a\" of 1]]")
+    val nestedBody = exprBodyOf(nested.functions.get(0))
+    assert(nestedBody.kind == ExprKind.ArrayLiteral)
+    assert(nestedBody.elements.size() == 1)
+    assert(nestedBody.elements.get(0).kind == ExprKind.MapLiteral)
+}

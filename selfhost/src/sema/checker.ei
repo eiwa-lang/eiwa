@@ -240,6 +240,10 @@ type Checker(
             fail(expr.line, expr.col, "array literals are not supported by the selfhost checker yet")
             return ValueType.VoidType
         }
+        if (expr.kind == ExprKind.MapLiteral) {
+            fail(expr.line, expr.col, "map literals are not supported by the selfhost checker yet")
+            return ValueType.VoidType
+        }
         if (expr.kind == ExprKind.For) {
             fail(expr.line, expr.col, "for loops are not supported by the selfhost checker yet")
             return ValueType.VoidType

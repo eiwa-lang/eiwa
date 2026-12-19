@@ -62,6 +62,7 @@ test "selfhost checker: numeric promotion and String concatenation follow Stage 
 
 test "selfhost checker: rejects array literals and for loops explicitly" {
     expectTypeError("fun bad(): Int = [1, 2]", "array literals are not supported")
+    expectTypeError("fun bad(): Int = [\"a\" of 1]", "map literals are not supported")
     expectTypeError("fun bad(items: Int): Void { for (items) { it } }", "for loops are not supported")
     expectTypeError("fun bad(): Int {\nval xs = for ([1]) { it }\nreturn 1\n}", "for loops are not supported")
 }

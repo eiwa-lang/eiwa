@@ -8,6 +8,7 @@ enum ExprKind {
     BoolLiteral,
     Identifier,
     ArrayLiteral,
+    MapLiteral,
     Member,
     Index,
     Unary,
@@ -57,6 +58,8 @@ fun callExpr(name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr 
 fun methodCallExpr(receiver: Expr, name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, receiver = receiver, line = line, col = col)
 
 fun arrayExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.ArrayLiteral, elements = elements, line = line, col = col)
+
+fun mapExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.MapLiteral, elements = elements, line = line, col = col)
 
 fun memberExpr(receiver: Expr, name: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Member, name = name, receiver = receiver, line = line, col = col)
 

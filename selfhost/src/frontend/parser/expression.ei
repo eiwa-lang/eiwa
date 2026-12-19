@@ -12,6 +12,7 @@ import {
     identExpr,
     indexExpr,
     intExpr,
+    mapExpr,
     memberExpr,
     methodCallExpr,
     stringExpr,
@@ -52,7 +53,13 @@ fun parsePrimary(p: Parser): Expr {
             }
         }
         p.expect(TokenKind.RBracket, "']' after array elements")
-        return arrayExpr(elements.freeze(), token.line, token.col)
+        val frozen = elements.freeze()
+        for (frozen) { element ->
+            if (element.kind == ExprKind.Binary && element.op == TokenKind.Of) {
+                return mapExpr(frozen, token.line, token.col)
+            }
+        }
+        return arrayExpr(frozen, token.line, token.col)
     }
     if (p.match(TokenKind.LParen)) {
         val inner = parseExpression(p)
@@ -195,11 +202,21 @@ fun parseComparison(p: Parser): Expr {
     return left
 }
 
-fun parseEquality(p: Parser): Expr {
+fun parseOf(p: Parser): Expr {
     var left = parseComparison(p)
-    while (p.check(TokenKind.EqEq) || p.check(TokenKind.BangEq)) {
+    while (p.check(TokenKind.Of)) {
         val op = p.advance()
         val right = parseComparison(p)
+        left = binaryExpr(op.kind, left, right, op.line, op.col)
+    }
+    return left
+}
+
+fun parseEquality(p: Parser): Expr {
+    var left = parseOf(p)
+    while (p.check(TokenKind.EqEq) || p.check(TokenKind.BangEq)) {
+        val op = p.advance()
+        val right = parseOf(p)
         left = binaryExpr(op.kind, left, right, op.line, op.col)
     }
     return left
