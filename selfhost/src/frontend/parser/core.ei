@@ -5,18 +5,15 @@ import { Ascii } from ".support.ascii"
 import { Token, TokenKind } from ".frontend.token"
 
 type Parser(var tokens: List<Token>, var pos: Int = 0) {
-    fun peek(): Token {
-        if (pos >= tokens.size()) {
-            return Token(TokenKind.Eof, "", 0, 0)
-        }
-        return tokens.get(pos)
-    }
+    fun peek(): Token = peekAt(0)
 
-    fun peekNext(): Token {
-        if (pos + 1 >= tokens.size()) {
+    fun peekNext(): Token = peekAt(1)
+
+    fun peekAt(offset: Int): Token {
+        if (pos + offset >= tokens.size()) {
             return Token(TokenKind.Eof, "", 0, 0)
         }
-        return tokens.get(pos + 1)
+        return tokens.get(pos + offset)
     }
 
     fun atEnd(): Bool = peek().kind == TokenKind.Eof

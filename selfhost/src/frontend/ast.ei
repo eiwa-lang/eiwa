@@ -7,11 +7,13 @@ enum ExprKind {
     StringLiteral,
     BoolLiteral,
     Identifier,
+    ArrayLiteral,
     Member,
     Index,
     Unary,
     Binary,
-    Call
+    Call,
+    For
 }
 
 type Expr(
@@ -25,8 +27,13 @@ type Expr(
     val left: Expr? = null,
     val right: Expr? = null,
     val args: List<Expr> = [],
+    val elements: List<Expr> = [],
     val receiver: Expr? = null,
     val index: Expr? = null,
+    val indexName: String = "",
+    val itemName: String = "it",
+    val iterable: Expr? = null,
+    val statements: List<Stmt> = [],
     val line: Int = 0,
     val col: Int = 0
 )
@@ -49,9 +56,13 @@ fun callExpr(name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr 
 
 fun methodCallExpr(receiver: Expr, name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, receiver = receiver, line = line, col = col)
 
+fun arrayExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.ArrayLiteral, elements = elements, line = line, col = col)
+
 fun memberExpr(receiver: Expr, name: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Member, name = name, receiver = receiver, line = line, col = col)
 
 fun indexExpr(receiver: Expr, index: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Index, receiver = receiver, index = index, line = line, col = col)
+
+fun forExpr(iterable: Expr, indexName: String, itemName: String, statements: List<Stmt>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.For, indexName = indexName, itemName = itemName, iterable = iterable, statements = statements, line = line, col = col)
 
 enum StmtKind {
     Expression,
@@ -61,6 +72,7 @@ enum StmtKind {
     Return,
     If,
     While,
+    For,
     Leave,
     Block
 }
@@ -69,6 +81,8 @@ type Stmt(
     val kind: StmtKind,
     val name: String = "",
     val typeName: String = "",
+    val indexName: String = "",
+    val itemName: String = "it",
     val expr: Expr? = null,
     val value: Expr? = null,
     val statements: List<Stmt> = [],
@@ -90,6 +104,8 @@ fun returnStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = St
 fun ifStmt(condition: Expr, statements: List<Stmt>, elseBranch: Stmt?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.If, expr = condition, statements = statements, elseBranch = elseBranch, line = line, col = col)
 
 fun whileStmt(condition: Expr, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.While, expr = condition, statements = statements, line = line, col = col)
+
+fun forStmt(iterable: Expr, indexName: String, itemName: String, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.For, indexName = indexName, itemName = itemName, expr = iterable, statements = statements, line = line, col = col)
 
 fun leaveStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Leave, value = value, line = line, col = col)
 

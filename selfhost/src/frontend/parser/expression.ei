@@ -4,6 +4,7 @@ import { TokenKind } from ".frontend.token"
 import {
     Expr,
     ExprKind,
+    arrayExpr,
     binaryExpr,
     boolExpr,
     callExpr,
@@ -38,6 +39,20 @@ fun parsePrimary(p: Parser): Expr {
     if (p.check(TokenKind.Identifier)) {
         val token = p.advance()
         return identExpr(token.lexeme, token.line, token.col)
+    }
+    if (p.check(TokenKind.LBracket)) {
+        val token = p.advance()
+        val elements = MutableList<Expr>()
+        if (!p.check(TokenKind.RBracket)) {
+            loop {
+                elements.add(parseExpression(p))
+                if (!p.match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        p.expect(TokenKind.RBracket, "']' after array elements")
+        return arrayExpr(elements.freeze(), token.line, token.col)
     }
     if (p.match(TokenKind.LParen)) {
         val inner = parseExpression(p)

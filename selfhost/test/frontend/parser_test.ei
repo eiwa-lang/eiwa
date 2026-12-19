@@ -514,3 +514,105 @@ test "selfhost parser: postfix member, method calls and indexing" {
     }
     assert(badCallTarget)
 }
+
+test "selfhost parser: array literals and for loops" {
+    val program = parse("fun f(): Int = [1, 2 + 3, g()]")
+    val body = exprBodyOf(program.functions.get(0))
+    assert(body.kind == ExprKind.ArrayLiteral)
+    assert(body.elements.size() == 3)
+    assert(body.elements.get(0).kind == ExprKind.IntLiteral)
+    assert(body.elements.get(1).kind == ExprKind.Binary)
+    assert(body.elements.get(2).kind == ExprKind.Call)
+
+    val empty = parse("fun f(): Int = []")
+    val emptyBody = exprBodyOf(empty.functions.get(0))
+    assert(emptyBody.kind == ExprKind.ArrayLiteral)
+    assert(emptyBody.elements.size() == 0)
+
+    val loops = parse("fun f(): Void {\nfor (items) {\nit\n}\nfor (items) { x ->\nx\n}\nfor (items) { i, x: Int ->\nrepeat(2)\n}\n}\n")
+    val stmts = loops.functions.get(0).body.statements
+    assert(stmts.size() == 3)
+    val implicitLoop = stmts.get(0)
+    assert(implicitLoop.kind == StmtKind.For)
+    assert(implicitLoop.indexName == "")
+    assert(implicitLoop.itemName == "it")
+    assert(implicitLoop.statements.size() == 1)
+    val iterable = implicitLoop.expr
+    if (iterable != null) {
+        assert(iterable.kind == ExprKind.Identifier)
+        assert(iterable.name == "items")
+    } else {
+        assert(false)
+    }
+
+    val namedLoop = stmts.get(1)
+    assert(namedLoop.kind == StmtKind.For)
+    assert(namedLoop.indexName == "")
+    assert(namedLoop.itemName == "x")
+
+    val indexedLoop = stmts.get(2)
+    assert(indexedLoop.kind == StmtKind.For)
+    assert(indexedLoop.indexName == "i")
+    assert(indexedLoop.itemName == "x")
+    assert(indexedLoop.statements.size() == 1)
+    val nested = indexedLoop.statements.get(0)
+    assert(nested.kind == StmtKind.Expression)
+    val nestedExpr = nested.expr
+    if (nestedExpr != null) {
+        assert(nestedExpr.kind == ExprKind.Call)
+        assert(nestedExpr.args.size() == 1)
+    } else {
+        assert(false)
+    }
+
+    val valueProgram = parse("fun f(): Int {\nval first = for (items) { x -> x }\nvar second = for (items) { it }\nsecond = for (items) { i: Int, x -> x }\nreturn for (items) { x: Int -> x }\n}\n")
+    val valueStmts = valueProgram.functions.get(0).body.statements
+    assert(valueStmts.size() == 4)
+    val firstInit = valueStmts.get(0).value
+    if (firstInit != null) {
+        assert(firstInit.kind == ExprKind.For)
+        assert(firstInit.itemName == "x")
+        assert(firstInit.indexName == "")
+        assert(firstInit.statements.size() == 1)
+    } else {
+        assert(false)
+    }
+    val secondInit = valueStmts.get(1).value
+    if (secondInit != null) {
+        assert(secondInit.kind == ExprKind.For)
+        assert(secondInit.itemName == "it")
+    } else {
+        assert(false)
+    }
+    val assigned = valueStmts.get(2).value
+    if (assigned != null) {
+        assert(assigned.kind == ExprKind.For)
+        assert(assigned.indexName == "i")
+        assert(assigned.itemName == "x")
+    } else {
+        assert(false)
+    }
+    val returned = valueStmts.get(3).value
+    if (returned != null) {
+        assert(returned.kind == ExprKind.For)
+        assert(returned.itemName == "x")
+    } else {
+        assert(false)
+    }
+
+    var leaveValueFor = false
+    try {
+        parse("fun f(): Int { for (items) { leave for (items) { it } } return 0 }")
+    } catch {
+        leaveValueFor = true
+    }
+    assert(leaveValueFor)
+
+    var malformedHeader = false
+    try {
+        parse("fun f(): Void { for (items) { i, -> x } }")
+    } catch {
+        malformedHeader = true
+    }
+    assert(malformedHeader)
+}

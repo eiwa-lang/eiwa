@@ -59,3 +59,9 @@ test "selfhost checker: numeric promotion and String concatenation follow Stage 
     checkSource("fun f(): Double = 1 + 2.0\nfun g(x: Int, y: Double): Bool = x < y\nfun h(): String = \"x\" + 1\nfun k(): String = \"flag: \" + true\nfun ok(): String = \"a\" + \"b\"")
     expectTypeError("fun bad(): String = 1 + \"x\"", "invalid operands for '+'")
 }
+
+test "selfhost checker: rejects array literals and for loops explicitly" {
+    expectTypeError("fun bad(): Int = [1, 2]", "array literals are not supported")
+    expectTypeError("fun bad(items: Int): Void { for (items) { it } }", "for loops are not supported")
+    expectTypeError("fun bad(): Int {\nval xs = for ([1]) { it }\nreturn 1\n}", "for loops are not supported")
+}
