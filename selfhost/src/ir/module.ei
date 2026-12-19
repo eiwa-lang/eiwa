@@ -9,7 +9,8 @@ enum IrExprKind {
     Param,
     Local,
     Unary,
-    Binary
+    Binary,
+    Call
 }
 
 enum IrOperator {
@@ -34,7 +35,9 @@ type IrExpr(
     val op: IrOperator = IrOperator.Add,
     val operand: IrExpr? = null,
     val left: IrExpr? = null,
-    val right: IrExpr? = null
+    val right: IrExpr? = null,
+    val callName: String = "",
+    val args: List<IrExpr> = []
 )
 
 fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
@@ -46,6 +49,8 @@ fun irLocal(index: Int): IrExpr = IrExpr(kind = IrExprKind.Local, localIndex = i
 fun irUnary(op: IrOperator, operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.Unary, op = op, operand = operand)
 
 fun irBinary(op: IrOperator, left: IrExpr, right: IrExpr): IrExpr = IrExpr(kind = IrExprKind.Binary, op = op, left = left, right = right)
+
+fun irCall(callName: String, args: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.Call, callName = callName, args = args)
 
 enum IrStmtKind {
     VarDecl,
@@ -81,5 +86,13 @@ type IrFunction(
     val returnType: IrType,
     val body: List<IrStmt>
 )
+
+fun irMangledFunctionName(name: String, paramTypes: List<IrType>): String {
+    var mangled = name
+    for (paramTypes) { paramType ->
+        mangled = "${mangled}_${paramType.value}"
+    }
+    return mangled
+}
 
 type IrModule(val functions: List<IrFunction>)

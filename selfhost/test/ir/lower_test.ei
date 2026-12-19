@@ -174,6 +174,68 @@ test "selfhost ir: lowers statements and control flow" {
     }
 }
 
+test "selfhost ir: resolves and lowers same-module calls" {
+    val module = lowerProgram(parse("fun add(a: Int, b: Int): Int = a + b\nfun twice(x: Int): Int = add(x, x)\nfun caller(x: Int): Int = helper(x)\nfun helper(x: Int): Int = x + 1\nfun loop(x: Int): Int = loop(x)\nfun zero(): Int = 7\nfun callZero(): Int = zero()"))
+    assert(module.functions.size() == 7)
+    val twice = module.functions.get(1)
+    val ret = twice.body.get(0)
+    assert(ret.kind == IrStmtKind.Return)
+    val call = ret.value
+    if (call != null) {
+        assert(call.kind == IrExprKind.Call)
+        assert(call.callName == "add_Int_Int")
+        assert(call.args.size() == 2)
+        val firstArg = call.args.get(0)
+        val secondArg = call.args.get(1)
+        if (firstArg != null && secondArg != null) {
+            assert(firstArg.kind == IrExprKind.Param)
+            assert(firstArg.paramIndex == 0)
+            assert(secondArg.kind == IrExprKind.Param)
+            assert(secondArg.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val callerRet = module.functions.get(2).body.get(0)
+    val forwardCall = callerRet.value
+    if (forwardCall != null) {
+        assert(forwardCall.kind == IrExprKind.Call)
+        assert(forwardCall.callName == "helper_Int")
+        assert(forwardCall.args.size() == 1)
+        assert(forwardCall.args.get(0).kind == IrExprKind.Param)
+    } else {
+        assert(false)
+    }
+    val loopRet = module.functions.get(4).body.get(0)
+    val recursiveCall = loopRet.value
+    if (recursiveCall != null) {
+        assert(recursiveCall.kind == IrExprKind.Call)
+        assert(recursiveCall.callName == "loop_Int")
+        assert(recursiveCall.args.size() == 1)
+    } else {
+        assert(false)
+    }
+    val zeroRet = module.functions.get(5).body.get(0)
+    val zeroValue = zeroRet.value
+    if (zeroValue != null) {
+        assert(zeroValue.kind == IrExprKind.IntLiteral)
+        assert(zeroValue.intValue == 7)
+    } else {
+        assert(false)
+    }
+    val zeroCallRet = module.functions.get(6).body.get(0)
+    val zeroCall = zeroCallRet.value
+    if (zeroCall != null) {
+        assert(zeroCall.kind == IrExprKind.Call)
+        assert(zeroCall.callName == "zero")
+        assert(zeroCall.args.size() == 0)
+    } else {
+        assert(false)
+    }
+}
+
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
     expectLowerError("fun f(): Int = true", "unsupported expression")
@@ -182,6 +244,9 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
     expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
     expectLowerError("fun f(a: Int): Int {\nwhile (a) {\nreturn 1\n}\nreturn 2\n}", "while condition must be Bool")
+    expectLowerError("fun f(): Int = missing()", "unknown function 'missing'")
+    expectLowerError("fun add(a: Int, b: Int): Int = a + b\nfun f(): Int = add(1)", "expects 2 argument(s), got 1")
+    expectLowerError("fun f(x: Int): Int = x.abs()", "method calls are not supported")
     expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
     expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
     expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")

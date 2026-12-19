@@ -42,6 +42,20 @@ test "selfhost codegen: control flow golden parity" {
     assert(branchIr.indexOf("if.merge:                                         ; No predecessors!\n  ret i64 0") >= 0)
 }
 
+test "selfhost codegen: emits same-module calls" {
+    val module = lowerProgram(parse("fun caller(x: Int): Int = helper(x)\nfun helper(x: Int): Int = x + 1\nfun loop(x: Int): Int = loop(x)\nfun zero(): Int = 7\nfun callZero(): Int = zero()\nfun add(a: Int, b: Int): Int = a + b\nfun inc(x: Int): Int = add(x, 1)"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 7)
+    val expectedCall = "define i64 @inc_Int(i64 %0) {\nentry:\n  %calltmp = call i64 @add_Int_Int(i64 %0, i64 1)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedCall) == 1)
+    val expectedForward = "define i64 @caller_Int(i64 %0) {\nentry:\n  %calltmp = call i64 @helper_Int(i64 %0)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedForward) == 1)
+    val expectedRecursive = "define i64 @loop_Int(i64 %0) {\nentry:\n  %calltmp = call i64 @loop_Int(i64 %0)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedRecursive) == 1)
+    val expectedZero = "define i64 @callZero() {\nentry:\n  %calltmp = call i64 @zero()\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedZero) == 1)
+}
+
 test "selfhost codegen: masks runtime shift counts" {
     val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
     val ir = LlvmCodegen.emit(module)

@@ -9,16 +9,9 @@ import {
     IrModule,
     IrOperator,
     IrStmt,
-    IrStmtKind
+    IrStmtKind,
+    irMangledFunctionName
 } from ".ir.module"
-
-fun irMangledName(fn: IrFunction): String {
-    var name = fn.name
-    for (fn.paramTypes) { paramType ->
-        name = "${name}_${paramType.value}"
-    }
-    return name
-}
 
 fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
     val shiftMask: Int = 63
@@ -45,36 +38,56 @@ fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op:
     }
 }
 
-fun emitIrUnaryExpr(builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrUnaryExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     val operand = expr.operand
     if (operand == null) {
         throw Exception("IR codegen: missing unary operand")
     }
-    val value = emitIrExpr(builder, i64, fn, locals, localNames, operand)
+    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, operand)
     if (expr.op != IrOperator.BitNot) {
         throw Exception("IR codegen: unsupported unary operator")
     }
     return Llvm.buildNot(builder, value, "bittmp")
 }
 
-fun emitIrBinaryExpr(builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrBinaryExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     val left = expr.left
     val right = expr.right
     if (left == null || right == null) {
         throw Exception("IR codegen: missing binary operand")
     }
-    val lhs = emitIrExpr(builder, i64, fn, locals, localNames, left)
-    val rhs = emitIrExpr(builder, i64, fn, locals, localNames, right)
+    val lhs = emitIrExpr(builder, i64, mod, fn, locals, localNames, left)
+    val rhs = emitIrExpr(builder, i64, mod, fn, locals, localNames, right)
     return emitIrBinary(builder, i64, lhs, rhs, expr.op)
 }
 
-fun emitIrExpr(builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrCallExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+    val callee = Llvm.getNamedFunction(mod, expr.callName)
+    if (callee == null) {
+        throw Exception("IR codegen: unknown function '${expr.callName}'")
+    }
+    val argCount = expr.args.size()
+    var argValues: Pointer = null
+    if (argCount > 0) {
+        argValues = Standard.gcMalloc(argCount * 8)
+        repeat(argCount) { i ->
+            val argExpr = expr.args.get(i)
+            val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, argExpr)
+            Standard.storeInt64(argValues + i * 8, value as Int)
+        }
+    }
+    val fnTy = Llvm.globalValueType(callee)
+    return Llvm.buildCall(builder, fnTy, callee, argValues, argCount, "calltmp")
+}
+
+fun emitIrExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     return when (expr.kind) {
         IrExprKind.IntLiteral -> Llvm.constInt(i64, expr.intValue)
         IrExprKind.Param -> Llvm.getParam(fn, expr.paramIndex)
         IrExprKind.Local -> Llvm.buildLoad(builder, i64, locals.get(expr.localIndex), "${localNames.get(expr.localIndex)}_val")
-        IrExprKind.Unary -> emitIrUnaryExpr(builder, i64, fn, locals, localNames, expr)
-        IrExprKind.Binary -> emitIrBinaryExpr(builder, i64, fn, locals, localNames, expr)
+        IrExprKind.Unary -> emitIrUnaryExpr(builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.Binary -> emitIrBinaryExpr(builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.Call -> emitIrCallExpr(builder, i64, mod, fn, locals, localNames, expr)
         else -> {
             throw Exception("IR codegen: unsupported expression")
         }
@@ -89,33 +102,33 @@ fun emitIrStatements(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer,
     }
 }
 
-fun emitIrVarDeclStmt(ctx: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+fun emitIrVarDeclStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     val valueExpr = stmt.value
     if (valueExpr == null) {
         throw Exception("IR codegen: missing variable initializer")
     }
     val slot = Llvm.allocInEntryBlock(ctx, builder, i64, stmt.name)
-    val value = emitIrExpr(builder, i64, fn, locals, localNames, valueExpr)
+    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, valueExpr)
     Llvm.buildStore(builder, value, slot)
     locals.add(slot)
     localNames.add(stmt.name)
 }
 
-fun emitIrAssignStmt(builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+fun emitIrAssignStmt(mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     val valueExpr = stmt.value
     if (valueExpr == null) {
         throw Exception("IR codegen: missing assignment value")
     }
-    val value = emitIrExpr(builder, i64, fn, locals, localNames, valueExpr)
+    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, valueExpr)
     Llvm.buildStore(builder, value, locals.get(stmt.localIndex))
 }
 
-fun emitIrReturnStmt(builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+fun emitIrReturnStmt(mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     val valueExpr = stmt.value
     if (valueExpr == null) {
         throw Exception("IR codegen: missing return value")
     }
-    val value = emitIrExpr(builder, i64, fn, locals, localNames, valueExpr)
+    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, valueExpr)
     Llvm.buildRet(builder, value)
 }
 
@@ -124,7 +137,7 @@ fun emitIrIfStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn:
     if (conditionExpr == null) {
         throw Exception("IR codegen: missing if condition")
     }
-    val condition = emitIrExpr(builder, i64, fn, locals, localNames, conditionExpr)
+    val condition = emitIrExpr(builder, i64, mod, fn, locals, localNames, conditionExpr)
     val thenBB = Llvm.appendBlock(ctx, fn, "if.then")
     var elseBB: Pointer = null
     if (stmt.elseBody.size() > 0) {
@@ -161,7 +174,7 @@ fun emitIrWhileStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, 
     val afterBB = Llvm.appendBlock(ctx, fn, "while.after")
     Llvm.buildBr(builder, condBB)
     Llvm.positionAtEnd(builder, condBB)
-    val condition = emitIrExpr(builder, i64, fn, locals, localNames, conditionExpr)
+    val condition = emitIrExpr(builder, i64, mod, fn, locals, localNames, conditionExpr)
     Llvm.buildCondBr(builder, condition, bodyBB, afterBB)
     Llvm.positionAtEnd(builder, bodyBB)
     emitIrStatements(ctx, mod, builder, i64, fn, locals, localNames, stmt.body)
@@ -173,9 +186,9 @@ fun emitIrWhileStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, 
 
 fun emitIrStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     when (stmt.kind) {
-        IrStmtKind.VarDecl -> emitIrVarDeclStmt(ctx, builder, i64, fn, locals, localNames, stmt)
-        IrStmtKind.Assign -> emitIrAssignStmt(builder, i64, fn, locals, localNames, stmt)
-        IrStmtKind.Return -> emitIrReturnStmt(builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.VarDecl -> emitIrVarDeclStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.Assign -> emitIrAssignStmt(mod, builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.Return -> emitIrReturnStmt(mod, builder, i64, fn, locals, localNames, stmt)
         IrStmtKind.If -> emitIrIfStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
         IrStmtKind.While -> emitIrWhileStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
         else -> {
@@ -184,7 +197,7 @@ fun emitIrStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: P
     }
 }
 
-fun emitIrFunction(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: IrFunction): Void {
+fun declareIrFunction(ctx: Pointer, mod: Pointer, i64: Pointer, fn: IrFunction): Pointer {
     val paramCount = fn.paramTypes.size()
     var params: Pointer = null
     if (paramCount > 0) {
@@ -194,7 +207,10 @@ fun emitIrFunction(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, f
         }
     }
     val fnTy = Llvm.functionType(i64, params, paramCount)
-    val fnValue = Llvm.addFunction(mod, irMangledName(fn), fnTy)
+    return Llvm.addFunction(mod, irMangledFunctionName(fn.name, fn.paramTypes), fnTy)
+}
+
+fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fnValue: Pointer, fn: IrFunction): Void {
     val entry = Llvm.appendBlock(ctx, fnValue, "entry")
     Llvm.positionAtEnd(builder, entry)
     val locals = MutableList<Pointer>()
@@ -213,8 +229,12 @@ object LlvmCodegen {
         val i64 = Llvm.int64Type(ctx)
         var ir = ""
         try {
+            val fnValues = MutableList<Pointer>()
             for (module.functions) { fn ->
-                emitIrFunction(ctx, mod, builder, i64, fn)
+                fnValues.add(declareIrFunction(ctx, mod, i64, fn))
+            }
+            for (module.functions) { i, fn ->
+                emitIrFunctionBody(ctx, mod, builder, i64, fnValues.get(i), fn)
             }
             val err = Llvm.verify(mod)
             if (err != null) {

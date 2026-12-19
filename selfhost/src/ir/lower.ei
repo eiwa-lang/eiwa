@@ -1,4 +1,4 @@
-import { List, MutableList } from "std.collections"
+import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
 import { TokenKind } from ".frontend.token"
 import {
@@ -21,11 +21,13 @@ import {
     IrType,
     irAssign,
     irBinary,
+    irCall,
     irIf,
     irInt,
     irLocal,
     irParam,
     irReturn,
+    irMangledFunctionName,
     irUnary,
     irVarDecl,
     irWhile
@@ -33,8 +35,11 @@ import {
 
 type IrLocal(val name: String, val index: Int, val depth: Int)
 
+type LowerFunctionSig(val name: String, val paramTypes: List<IrType>)
+
 type IrLowerer(
     val params: List<Param>,
+    val functions: MutableMap<String, LowerFunctionSig>,
     var locals: MutableList<IrLocal>,
     var depth: Int,
     var nextIndex: Int
@@ -141,6 +146,23 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
         val right = requireLowerExpr(expr.right, "IR lowering: missing right operand at ${expr.line}:${expr.col}")
         return irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
     }
+    if (expr.kind == ExprKind.Call) {
+        if (expr.receiver != null) {
+            throw Exception("IR lowering: method calls are not supported at ${expr.line}:${expr.col}")
+        }
+        val sig = ctx.functions.get(expr.name)
+        if (sig == null) {
+            throw Exception("IR lowering: unknown function '${expr.name}' at ${expr.line}:${expr.col}")
+        }
+        if (expr.args.size() != sig.paramTypes.size()) {
+            throw Exception("IR lowering: function '${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()} at ${expr.line}:${expr.col}")
+        }
+        val args = MutableList<IrExpr>()
+        for (expr.args) { arg ->
+            args.add(lowerExpr(arg, ctx))
+        }
+        return irCall(irMangledFunctionName(sig.name, sig.paramTypes), args.freeze())
+    }
     throw Exception("IR lowering: unsupported expression at ${expr.line}:${expr.col}")
 }
 
@@ -233,7 +255,7 @@ fun lowerFunctionBody(funDecl: FunDecl, ctx: IrLowerer): List<IrStmt> {
     return lowerBody(body.statements, ctx)
 }
 
-fun lowerFunction(funDecl: FunDecl): IrFunction {
+fun lowerParamTypes(funDecl: FunDecl): List<IrType> {
     if (funDecl.returnType != "Int") {
         throw Exception("IR lowering only supports Int functions yet: '${funDecl.name}' returns ${funDecl.returnType}")
     }
@@ -244,9 +266,14 @@ fun lowerFunction(funDecl: FunDecl): IrFunction {
         }
         paramTypes.add(IrType.IntType)
     }
-    val ctx = IrLowerer(funDecl.params, MutableList<IrLocal>(), 0, 0)
+    return paramTypes.freeze()
+}
+
+fun lowerFunction(funDecl: FunDecl, functions: MutableMap<String, LowerFunctionSig>): IrFunction {
+    val paramTypes = lowerParamTypes(funDecl)
+    val ctx = IrLowerer(funDecl.params, functions, MutableList<IrLocal>(), 0, 0)
     val body = lowerFunctionBody(funDecl, ctx)
-    return IrFunction(funDecl.name, paramTypes.freeze(), IrType.IntType, body)
+    return IrFunction(funDecl.name, paramTypes, IrType.IntType, body)
 }
 
 fun rejectUnsupportedProgramSections(program: Program): Void {
@@ -266,9 +293,13 @@ fun rejectUnsupportedProgramSections(program: Program): Void {
 
 fun lowerProgram(program: Program): IrModule {
     rejectUnsupportedProgramSections(program)
+    val signatures = MutableMap<String, LowerFunctionSig>()
+    for (program.functions) { funDecl ->
+        signatures.put(funDecl.name, LowerFunctionSig(funDecl.name, lowerParamTypes(funDecl)))
+    }
     val functions = MutableList<IrFunction>()
     for (program.functions) { funDecl ->
-        functions.add(lowerFunction(funDecl))
+        functions.add(lowerFunction(funDecl, signatures))
     }
     return IrModule(functions.freeze())
 }
