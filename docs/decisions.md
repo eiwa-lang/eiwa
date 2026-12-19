@@ -1706,3 +1706,21 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 3. Limitação conhecida: corpos de lambdas anônimas (`lambda_anon_N`) não têm prefixo `Golden` e não entram no golden; o caso `lambda_closure` cobre a alocação/retorno do closure. Comparação é textual (nomes de instrução preservados) — mudanças intencionais no emissor exigem `--update` e revisão do diff.
 
 **Cobertura:** `sh scripts/ir-golden.sh` (10 casos, 625 linhas / 28,5 KB de golden, determinístico em duas execuções; check 7 do `guardrails.sh`).
+
+## ADR 85: Imports root-relativos cientes do pacote (`eiwa.yaml`)
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. `selfhost/` é um pacote Eiwa com `eiwa.yaml`, mas os testes do monorepo rodam de `eiwac test` na raiz; ali `module_root` é a raiz do repo e o fallback atual de `.x` só conhece `src/` relativo ao cwd. Imports de raiz de pacote (`.support.ascii` em `selfhost/src`, `.src.frontend.lexer` em `selfhost/test`) falhavam quando compilados da raiz, embora funcionassem rodando dentro de `selfhost/`.
+2. Sem isso, o `selfhost/src` ficaria preso a imports irmãos planos e não poderia organizar camadas em pastas (`support/`, `frontend/`, `backend/`) mantendo a suíte completa da raiz funcionando.
+
+**Decisão:**
+1. Para imports com `.` (root-relativos), se o arquivo que importa pertence a um pacote (procura o `eiwa.yaml` mais próximo subindo a partir do diretório do módulo), tentar primeiro `<pkg>/<caminho>` e depois `<pkg>/src/<caminho>`.
+2. Manter a resolução de bibliotecas (`findLibraryRoot`/`--module-path`) e o fallback histórico de `module_root` + `src/` quando não houver pacote correspondente, preservando `cli`, `lsp`, `samples` e dependências.
+3. `selfhost/src` usa imports a partir da raiz do pacote (`.support.ascii`, `.frontend.lexer`, `.backend.llvm`); testes em `selfhost/test` usam `.src...</caminho>` e rodam dentro de `selfhost/` (`cd selfhost && ../bin/eiwac test`), mas continuam sendo executados também pela suíte completa da raiz.
+
+**Cobertura:**
+- `samples/tests/fixtures/package_root/` (`eiwa.yaml`, `src/support/word.ei`, `src/frontend/consumer.ei`, `test/package_root_test.ei`): import `.src.frontend.consumer` e `.support.word` resolvem tanto da raiz quanto de dentro do pacote.
+- `selfhost/test/**/*_test.ei`: 28 testes do pacote rodando com `cd selfhost && ../bin/eiwac test`, e a suíte completa da raiz continua passando.

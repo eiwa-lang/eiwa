@@ -1,0 +1,1 @@
+fun packageAnswer(): Int = 42

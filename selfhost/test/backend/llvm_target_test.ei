@@ -1,6 +1,6 @@
 import { assert } from "std.core"
 import { File } from "std.fs"
-import { Llvm, CodeGenOptLevel, RelocMode, CodeModel, CodeGenFileType } from ".selfhost.src.llvm"
+import { Llvm, CodeGenOptLevel, RelocMode, CodeModel, CodeGenFileType } from ".src.backend.llvm"
 
 test "selfhost slice 6: target machine emits object and assembly" {
     Llvm.initializeTargets()

@@ -1,5 +1,5 @@
 import { assert } from "std.core"
-import { Llvm } from ".selfhost.src.llvm"
+import { Llvm } from ".src.backend.llvm"
 
 test "selfhost slice 7: mem2reg pass and invalid pipeline error" {
     val ctx = Llvm.contextCreate()

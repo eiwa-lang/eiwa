@@ -1,6 +1,6 @@
 import { assert } from "std.core"
 import { File } from "std.fs"
-import { Llvm } from ".selfhost.src.llvm"
+import { Llvm } from ".src.backend.llvm"
 
 test "selfhost slice 2: globals, string constants, alloca/load/store" {
     val ctx = Llvm.contextCreate()

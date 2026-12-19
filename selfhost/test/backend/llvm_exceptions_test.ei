@@ -1,5 +1,5 @@
 import { assert } from "std.core"
-import { Llvm } from ".selfhost.src.llvm"
+import { Llvm } from ".src.backend.llvm"
 
 test "selfhost slice 5: exception frame layout and setjmp/longjmp declarations" {
     val ctx = Llvm.contextCreate()

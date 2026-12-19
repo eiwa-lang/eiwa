@@ -1,0 +1,84 @@
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { ExprKind } from ".src.frontend.ast"
+import { TokenKind } from ".src.frontend.token"
+
+test "selfhost parser: simple function declaration and body" {
+    val program = parse("fun add(a: Int, b: Int): Int = a + b")
+    assert(program.functions.size() == 1)
+    val fn = program.functions.get(0)
+    assert(fn.name == "add")
+    assert(fn.params.size() == 2)
+    assert(fn.params.get(0).name == "a")
+    assert(fn.params.get(0).typeName == "Int")
+    assert(fn.params.get(1).name == "b")
+    assert(fn.returnType == "Int")
+    assert(fn.body.kind == ExprKind.Binary)
+    assert(fn.body.op == TokenKind.Plus)
+    val left = fn.body.left
+    val right = fn.body.right
+    if (left != null) {
+        assert(left.kind == ExprKind.Identifier)
+        assert(left.name == "a")
+    } else {
+        assert(false)
+    }
+    if (right != null) {
+        assert(right.kind == ExprKind.Identifier)
+        assert(right.name == "b")
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost parser: precedence and parentheses" {
+    val program = parse("fun calc(a: Int, b: Int, c: Int): Int = a + b * c\nfun paren(a: Int, b: Int, c: Int): Int = (a + b) * c")
+    assert(program.functions.size() == 2)
+    val calc = program.functions.get(0).body
+    assert(calc.op == TokenKind.Plus)
+    val mul = calc.right
+    if (mul != null) {
+        assert(mul.kind == ExprKind.Binary)
+        assert(mul.op == TokenKind.Star)
+        val left = mul.left
+        val right = mul.right
+        if (left != null) {
+            assert(left.kind == ExprKind.Identifier)
+            assert(left.name == "b")
+        } else {
+            assert(false)
+        }
+        if (right != null) {
+            assert(right.kind == ExprKind.Identifier)
+            assert(right.name == "c")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val paren = program.functions.get(1).body
+    assert(paren.op == TokenKind.Star)
+    val sum = paren.left
+    if (sum != null) {
+        assert(sum.kind == ExprKind.Binary)
+        assert(sum.op == TokenKind.Plus)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost parser: integer literal and syntax error" {
+    val program = parse("fun one(): Int = 42")
+    val body = program.functions.get(0).body
+    assert(body.kind == ExprKind.IntLiteral)
+    assert(body.intValue == 42)
+
+    var threw = false
+    try {
+        parse("fun bad(a: Int = a")
+    } catch {
+        threw = true
+    }
+    assert(threw)
+}

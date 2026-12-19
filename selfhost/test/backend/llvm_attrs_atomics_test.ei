@@ -1,5 +1,5 @@
 import { assert } from "std.core"
-import { Llvm, AtomicOrdering, AtomicRMWOp } from ".selfhost.src.llvm"
+import { Llvm, AtomicOrdering, AtomicRMWOp } from ".src.backend.llvm"
 
 test "selfhost slice 5: enum and string attributes" {
     val ctx = Llvm.contextCreate()

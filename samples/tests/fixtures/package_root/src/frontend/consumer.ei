@@ -1,0 +1,3 @@
+import { packageAnswer } from ".support.word"
+
+fun packageAnswerTwice(): Int = packageAnswer() + packageAnswer()

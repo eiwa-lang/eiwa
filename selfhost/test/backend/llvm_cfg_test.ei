@@ -1,5 +1,5 @@
 import { assert } from "std.core"
-import { Llvm, IntPredicate } from ".selfhost.src.llvm"
+import { Llvm, IntPredicate } from ".src.backend.llvm"
 
 test "selfhost slice 3: conditional branch and phi" {
     val ctx = Llvm.contextCreate()

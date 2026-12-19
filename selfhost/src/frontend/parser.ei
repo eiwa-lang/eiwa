@@ -1,0 +1,137 @@
+import { List, MutableList } from "std.collections"
+import { Exception } from "std.exceptions"
+import { NativeMemory } from "std.core"
+import { Ascii } from ".support.ascii"
+import { Token, TokenKind } from ".frontend.token"
+import { lex } from ".frontend.lexer"
+import { Expr, FunDecl, Param, Program, binaryExpr, identExpr, intExpr } from ".frontend.ast"
+
+type Parser(var tokens: List<Token>, var pos: Int = 0) {
+    fun peek(): Token {
+        if (this.pos >= this.tokens.size()) {
+            return Token(TokenKind.Eof, "", 0, 0)
+        }
+        return this.tokens.get(this.pos)
+    }
+
+    fun atEnd(): Bool = this.peek().kind == TokenKind.Eof
+
+    fun check(kind: TokenKind): Bool = this.peek().kind == kind
+
+    fun advance(): Token {
+        val token = this.peek()
+        if (this.pos < this.tokens.size()) {
+            this.pos = this.pos + 1
+        }
+        return token
+    }
+
+    fun match(kind: TokenKind): Bool {
+        if (this.check(kind)) {
+            this.advance()
+            return true
+        }
+        return false
+    }
+
+    fun expect(kind: TokenKind, what: String): Token {
+        if (this.check(kind)) {
+            return this.advance()
+        }
+        val token = this.peek()
+        throw Exception("Expected " + what + " at " + token.line.toString() + ":" + token.col.toString() + ", got '" + token.lexeme + "'")
+    }
+
+    fun parseIntLexeme(text: String): Int {
+        var result = 0
+        var i = 0
+        while (i < text.length) {
+            val c = NativeMemory.readByte(text.ptr, i)
+            if (c >= Ascii.Zero && c <= Ascii.Nine) {
+                result = result * 10 + (c - Ascii.Zero)
+            }
+            i = i + 1
+        }
+        return result
+    }
+
+    fun parsePrimary(): Expr {
+        if (this.check(TokenKind.IntLiteral)) {
+            val token = this.advance()
+            return intExpr(this.parseIntLexeme(token.lexeme))
+        }
+        if (this.check(TokenKind.Identifier)) {
+            val token = this.advance()
+            return identExpr(token.lexeme)
+        }
+        if (this.match(TokenKind.LParen)) {
+            val inner = this.parseExpression()
+            this.expect(TokenKind.RParen, "')'")
+            return inner
+        }
+        val token = this.peek()
+        throw Exception("Expected expression at " + token.line.toString() + ":" + token.col.toString())
+    }
+
+    fun parseMultiplicative(): Expr {
+        var left = this.parsePrimary()
+        while (this.check(TokenKind.Star) || this.check(TokenKind.Slash) || this.check(TokenKind.Percent)) {
+            val op = this.advance().kind
+            val right = this.parsePrimary()
+            left = binaryExpr(op, left, right)
+        }
+        return left
+    }
+
+    fun parseAdditive(): Expr {
+        var left = this.parseMultiplicative()
+        while (this.check(TokenKind.Plus) || this.check(TokenKind.Minus)) {
+            val op = this.advance().kind
+            val right = this.parseMultiplicative()
+            left = binaryExpr(op, left, right)
+        }
+        return left
+    }
+
+    fun parseExpression(): Expr = this.parseAdditive()
+
+    fun parseParam(): Param {
+        val name = this.expect(TokenKind.Identifier, "parameter name").lexeme
+        this.expect(TokenKind.Colon, "':' after parameter name")
+        val typeName = this.expect(TokenKind.Identifier, "parameter type").lexeme
+        return Param(name, typeName)
+    }
+
+    fun parseFun(): FunDecl {
+        this.expect(TokenKind.Fun, "'fun'")
+        val name = this.expect(TokenKind.Identifier, "function name").lexeme
+        this.expect(TokenKind.LParen, "'('")
+        val params = MutableList<Param>()
+        if (!this.check(TokenKind.RParen)) {
+            var more = true
+            while (more) {
+                params.add(this.parseParam())
+                more = this.match(TokenKind.Comma)
+            }
+        }
+        this.expect(TokenKind.RParen, "')'")
+        this.expect(TokenKind.Colon, "':' before return type")
+        val returnType = this.expect(TokenKind.Identifier, "return type").lexeme
+        this.expect(TokenKind.Eq, "'=' before function body")
+        val body = this.parseExpression()
+        return FunDecl(name, params.freeze(), returnType, body)
+    }
+
+    fun parseProgram(): Program {
+        val functions = MutableList<FunDecl>()
+        while (!this.atEnd()) {
+            functions.add(this.parseFun())
+        }
+        return Program(functions.freeze())
+    }
+}
+
+fun parse(source: String): Program {
+    val parser = Parser(lex(source))
+    return parser.parseProgram()
+}

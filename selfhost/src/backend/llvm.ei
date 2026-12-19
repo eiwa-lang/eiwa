@@ -1,4 +1,4 @@
-import { NativeLLVM } from "llvm_native"
+import { NativeLLVM } from ".backend.llvm_native"
 import { Exception } from "std.exceptions"
 import { NativeMemory, NativeString, Standard } from "std.core"
 

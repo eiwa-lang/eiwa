@@ -1,7 +1,7 @@
 import { assert } from "std.core"
-import { Llvm } from ".selfhost.src.llvm"
+import { Llvm } from ".src.backend.llvm"
 
-@Source("selfhost/test/call_ptr.c")
+@Source("./call_ptr.c")
 lib NativeCallPtr {
     @Alias("eiwa_call_i64_2")
     fun callI64(fn: Pointer, a: Int, b: Int): Int

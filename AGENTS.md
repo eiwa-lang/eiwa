@@ -66,7 +66,30 @@ zig build test
 * [samples/](samples/): Example scripts and syntax tests.
 * [samples/tests/](samples/tests/): Automated toolchain test cases (`*_test.ei`, run by `./bin/eiwac test`).
 * [cli/src/](cli/src/) and [lsp/src/](lsp/src/): The developer CLI and the language server — both written in Eiwa.
-* [selfhost/](selfhost/): Stage 1 self-hosted compiler package (Eiwa) — current starter `src/llvm_native.ei` + `src/llvm.ei`, tests in `test/`.
+* [selfhost/](selfhost/): Stage 1 self-hosted compiler package (Eiwa) — layered as `src/support/` (`ascii.ei`), `src/frontend/` (`token.ei`, `lexer.ei`, `ast.ei`, `parser.ei`) and `src/backend/` (`llvm_native.ei`, `llvm.ei`, `link.ei`); tests mirror layers in `test/frontend/`, `test/backend/` (future `test/driver/`).
+
+### Self-Hosted Package Layout & Rules (`selfhost/`)
+
+`selfhost/` is a self-contained Eiwa package (`eiwa.yaml`, `src/`, `test/`) that will grow into the full compiler. Organize by **compiler phase and dependency direction**, borrowing from Go's compiler (`cmd/compile/internal/{syntax,types,ir,ssa,...}`, `go/token`, `base`) and Rust's compiler query-independent crates (`rustc_span`, `rustc_lexer`, `rustc_ast`, `rustc_parse`, `rustc_typeck`, `rustc_codegen_llvm`, `rustc_driver`): one module owns one concept, exposes a narrow API, and only imports layers below it.
+
+Target tree — create a folder/file only when its first real module lands (no empty placeholders):
+
+- `src/support/`: dependency-free primitives shared across phases (`ascii.ei`; later `span.ei`, `source.ei`). Never a utilities dump; it imports nothing from other compiler layers.
+- `src/frontend/`: syntax phase — `token.ei` (`TokenKind`/`Token`), `lexer.ei` (`Lexer`/`lex`), `ast.ei` (AST value types + constructors only), `parser.ei` (tokens -> AST). No I/O, CLI flags, diagnostic formatting, or LLVM/backend types.
+- `src/sema/` (planned): symbols, scopes, types, contracts and typechecking; consumes frontend AST/values and `support`; never imports backend/LLVM.
+- `src/ir/` (planned): lowered IR + AST -> IR lowering; must not expose LLVM types; backend consumes IR, not frontend AST.
+- `src/backend/`: codegen and linking — `llvm_native.ei` is the **only** raw FFI (`@Header`/`lib` + `@Alias` bindings); `llvm.ei` wraps it with safe APIs (explicit create/dispose lifetime, no leaking handles); `link.ei` is the allowed process-spawning module. If LLVM wrappers grow, split under `src/backend/llvm/` (`native.ei`, per-concern wrappers) rather than growing a monolith.
+- `src/driver/` (planned) + thin `src/main.ei`: CLI flags, file loading, phase ordering, cache/target options; only the driver wires phases together. `main.ei` stays argument parsing + delegating to the driver.
+
+Dependency and boundary rules:
+
+- Dependencies point only toward lower layers: `support` <- `frontend` <- `sema` <- `ir` <- `backend`; `driver`/`main` may import any phase. Never import upward or backward, and do not introduce cycles between layers. `backend` must not reach into `frontend`/`sema` (only the `ir` contract once it exists).
+- `frontend/token.ei` is the shared syntax vocabulary. `ast.ei` imports `token` and never `lexer`; `parser.ei` imports token/ast/lexer only; `lexer.ei` imports support/std only. Keep parser/scanner state out of AST nodes; if `TokenKind` starts leaking lexer details into AST as expressions grow, add AST-specific operator enums.
+- Separate data model from behavior: `token.ei`/`ast.ei` define values and constructors; `lexer.ei`/`parser.ei` implement algorithms. Pass source text, options, and context explicitly instead of hidden mutable globals. Pure phase modules must not spawn processes, read files, or write stdout/stderr: frontend/sema/ir operate on values; `link.ei`/driver own OS/process boundaries; `llvm_native.ei` owns raw C/LLVM boundaries.
+- One module per concept, `snake_case` matching its primary export (`ascii.ei` -> `Ascii`, `token.ei` -> `Token`/`TokenKind`, `llvm.ei` -> `Llvm`). Never add catch-all `utils.ei`/`helpers.ei`/`misc.ei`; a shared value type gets its own named module in `support/` (e.g. `span.ei`). Use package-root imports inside `selfhost/src` (`".support.ascii"`, `".frontend.token"`, `".backend.llvm"`).
+- Cohesion before fragmentation: keep small related types together in one module. Split a module when it exceeds roughly 400-500 lines or mixes distinct node/grammar categories; planned splits follow acyclic order, e.g. `frontend/parser/{core,declaration,statement,expression}.ei` and `frontend/ast/{expr,decl,stmt}.ei`. Never pre-create empty files.
+- Tests mirror layers: `selfhost/test/<layer>/<module>_test.ei` (currently `frontend/`, `backend/`; future `sema/`, `ir/`, `driver/`), importing `.src.<layer>.<module>`. Unit-test each module there; C fixtures stay beside the declaring test (`@Source("./call_ptr.c")` -> `test/backend/call_ptr.c`). Run package tests inside `cd selfhost && ../bin/eiwac test`; repo-root `./bin/eiwac test` also runs them via package-aware root-relative resolution (nearest ancestor `eiwa.yaml`, with `src/` fallback; ADR 85).
+- Add `std.*` imports only where the module needs them; keep dependencies one-way and minimal. Apply rule 10 everywhere: named constants/typed enums (`Ascii.LParen`, typed `: Int` enums for C codes), never raw byte/ABI literals.
 
 ---
 

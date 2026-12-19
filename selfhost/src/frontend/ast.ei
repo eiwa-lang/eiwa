@@ -1,0 +1,29 @@
+import { List } from "std.collections"
+import { TokenKind } from ".frontend.token"
+
+enum ExprKind {
+    IntLiteral,
+    Identifier,
+    Binary
+}
+
+type Expr(
+    val kind: ExprKind,
+    val intValue: Int = 0,
+    val name: String = "",
+    val op: TokenKind = TokenKind.Identifier,
+    val left: Expr? = null,
+    val right: Expr? = null
+)
+
+fun intExpr(value: Int): Expr = Expr(ExprKind.IntLiteral, value)
+
+fun identExpr(name: String): Expr = Expr(ExprKind.Identifier, 0, name)
+
+fun binaryExpr(op: TokenKind, left: Expr, right: Expr): Expr = Expr(ExprKind.Binary, 0, "", op, left, right)
+
+type Param(val name: String, val typeName: String)
+
+type FunDecl(val name: String, val params: List<Param>, val returnType: String, val body: Expr)
+
+type Program(val functions: List<FunDecl>)

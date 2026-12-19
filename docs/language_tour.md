@@ -40,6 +40,7 @@ init {
 - `.mcp.mcp_builder` = `<root>/mcp/mcp_builder.ei`; `mcp.mcp_builder` = `<file_dir>/mcp/mcp_builder.ei`.
 - Filesystem separators (`/`) and parent-relative prefixes (`./`, `../`, `..`) are **compile errors**. If you need a file in a parent directory, import it from the project root: `import { ArestBuilder } from ".arest_builder"`.
 - The project root is the directory containing the entry file passed to `eiwa run`/`build` (or the tested directory for `eiwa test`). This keeps module paths canonical, so moving a file never silently breaks imports, and circular imports resolve to the same path instead of growing `../../..` chains.
+- Inside an Eiwa package (a file under a directory tree with `eiwa.yaml`), a root-relative `.x` import also resolves against that package root and its `src/` directory. This keeps package-internal imports (e.g. `.common.ascii`, `.src.frontend.lexer`) working whether tests run inside the package or from a monorepo root.
 - The `.ei` extension is optional and inferred automatically.
 - **Strict Case Sensitivity:** Module paths are strictly **case-sensitive across all operating systems** (macOS, Linux, Windows). Even on case-insensitive filesystems like macOS APFS or Windows NTFS, `eiwac` actively verifies the exact casing on disk to prevent "works on Mac, breaks in CI" errors. File names and module paths should always be `snake_case` / `lowercase` (e.g. `import { Person } from ".samples.person"`).
 

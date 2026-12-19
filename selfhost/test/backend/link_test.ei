@@ -2,8 +2,8 @@ import { assert } from "std.core"
 import { File } from "std.fs"
 import { Env } from "std.env"
 import { Process } from "std.process"
-import { Llvm, CodeGenOptLevel, RelocMode, CodeModel, CodeGenFileType } from ".selfhost.src.llvm"
-import { Link } from ".selfhost.src.link"
+import { Llvm, CodeGenOptLevel, RelocMode, CodeModel, CodeGenFileType } from ".src.backend.llvm"
+import { Link } from ".src.backend.link"
 
 test "selfhost link driver links emitted object into a runnable binary" {
     Llvm.initializeTargets()

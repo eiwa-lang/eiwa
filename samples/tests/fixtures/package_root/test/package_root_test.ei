@@ -1,0 +1,6 @@
+import { assert } from "std.core"
+import { packageAnswerTwice } from ".src.frontend.consumer"
+
+test "package-root imports resolve from a nested package" {
+    assert(packageAnswerTwice() == 84)
+}

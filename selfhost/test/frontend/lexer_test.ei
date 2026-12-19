@@ -1,5 +1,6 @@
 import { assert } from "std.core"
-import { lex, TokenKind } from ".selfhost.src.lexer"
+import { TokenKind } from ".src.frontend.token"
+import { lex } from ".src.frontend.lexer"
 
 test "selfhost lexer: keywords, identifiers, punctuation, positions" {
     val tokens = lex("fun add(a: Int, b: Int): Int = a + 42")
