@@ -214,7 +214,12 @@ pub fn rewriteStatement(ctx: Ctx, stmt: *ASTNode, out: *ArrayList(*ASTNode), coo
                     try while_stmts.append(idx_decl);
                 }
 
-                const item_val = syn.mkIndexExpr(syn.mkUnary(.bang_bang, syn.mkIdent(arr_name)), syn.mkIdent(i_name));
+                var item_index_node = syn.mkIdent(i_name);
+                if (f.reverse) {
+                    const rev_last = syn.mkBinary(.minus, syn.mkIdent(len_name), syn.mkIntLit(1));
+                    item_index_node = syn.mkBinary(.minus, rev_last, syn.mkIdent(i_name));
+                }
+                const item_val = syn.mkIndexExpr(syn.mkUnary(.bang_bang, syn.mkIdent(arr_name)), item_index_node);
                 const item_decl = syn.mkVarDecl(f.item_name, item_val);
                 if (iter_type) |rt| {
                     if (rt.* == .Array) {

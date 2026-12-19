@@ -264,7 +264,28 @@ pub fn inferForStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaT
         }
     }
     const f = node.data.for_stmt;
-    var iter_type = try self.inferNode(f.iterable, scope);
+    var iter_expr = f.iterable;
+    var iter_type = try self.inferNode(iter_expr, scope);
+
+    var is_reversed_list = false;
+    if (iter_type.* == .GenericInstance) {
+        if (std.mem.eql(u8, iter_type.GenericInstance.base_name, "ReversedList")) {
+            is_reversed_list = true;
+        }
+    } else if (iter_type.* == .Custom) {
+        if (customIsBase(self, "ReversedList", iter_type.Custom)) {
+            is_reversed_list = true;
+        }
+    }
+    if (is_reversed_list) {
+        const get_source = try self.allocator.create(ASTNode);
+        get_source.* = .{ .line = node.line, .column = node.column, .resolved_type = null, .data = .{ .get_expr = .{ .object = iter_expr, .name = "source", .is_safe = false } } };
+        _ = try self.inferNode(get_source, scope);
+        iter_expr = get_source;
+        node.data.for_stmt.iterable = get_source;
+        node.data.for_stmt.reverse = true;
+        iter_type = get_source.resolved_type.?;
+    }
 
     var is_mutable_list = false;
     var is_list = false;
@@ -284,7 +305,7 @@ pub fn inferForStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaT
     
     if (is_mutable_list) {
         const get_list = try self.allocator.create(ASTNode);
-        get_list.* = .{ .line = node.line, .column = node.column, .resolved_type = null, .data = .{ .get_expr = .{ .object = f.iterable, .name = "list", .is_safe = false } } };
+        get_list.* = .{ .line = node.line, .column = node.column, .resolved_type = null, .data = .{ .get_expr = .{ .object = iter_expr, .name = "list", .is_safe = false } } };
         _ = try self.inferNode(get_list, scope);
 
         const get_items = try self.allocator.create(ASTNode);
@@ -295,7 +316,7 @@ pub fn inferForStmt(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *EiwaT
         iter_type = get_items.resolved_type.?;
     } else if (is_list) {
         const get_expr = try self.allocator.create(ASTNode);
-        get_expr.* = .{ .line = node.line, .column = node.column, .resolved_type = null, .data = .{ .get_expr = .{ .object = f.iterable, .name = "items", .is_safe = false } } };
+        get_expr.* = .{ .line = node.line, .column = node.column, .resolved_type = null, .data = .{ .get_expr = .{ .object = iter_expr, .name = "items", .is_safe = false } } };
         
         _ = try self.inferNode(get_expr, scope);
         
@@ -964,7 +985,7 @@ fn nullableTryBranch(self: *TypeChecker, t: *const EiwaType) anyerror!*const Eiw
     return wrapped;
 }
 
-fn prepareCatchScope(self: *TypeChecker, node: *ASTNode, c: ast.CatchBlock, catch_scope: *Scope) anyerror!void {
+pub fn prepareCatchScope(self: *TypeChecker, node: *ASTNode, c: ast.CatchBlock, catch_scope: *Scope) anyerror!void {
     const throwable_type = self.resolveTypeName("Throwable", false) catch {
         self.reportError(node.line, node.column, "TypeError: Contract 'Throwable' must be declared in std.core.", .{});
         return error.TypeError;

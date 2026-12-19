@@ -1,0 +1,53 @@
+import { assert } from "std.core"
+
+@Embed
+fun customFind(n: Int, block: (Int) -> Void) {
+    var i = 0
+    while (i < n) {
+        block(i)
+        i = i + 1
+    }
+}
+
+test "repeat valued leave can use local val and var" {
+    val x = repeat(5) { i ->
+        val doubled = i * 2
+        var current = doubled
+        if (i == 3) {
+            leave current
+        }
+    }
+    assert((x ?: -1) == 6)
+}
+
+test "repeat valued leave resolves locals inside nested if branches" {
+    val x = repeat(5) { i ->
+        val base = i + 1
+        if (i == 2) {
+            val doubled = base * 2
+            if (doubled == 6) {
+                leave doubled
+            }
+        }
+    }
+    assert((x ?: -1) == 6)
+}
+
+test "loop valued leave and custom @Embed driver use block locals" {
+    val a = loop {
+        val flag = true
+        if (flag) {
+            val answer = 42
+            leave answer
+        }
+    }
+    assert((a ?: -1) == 42)
+
+    val b = customFind(10) { i ->
+        val label = i * 10
+        if (i == 4) {
+            leave label
+        }
+    }
+    assert((b ?: -1) == 40)
+}

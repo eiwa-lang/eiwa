@@ -257,6 +257,8 @@ type MutableList<T>(val list: List<T> = []): Slicable<T>, Indexed<T>, Searchable
         return this.list
     }
 
+    fun asReversed(): ReversedList<T> = ReversedList(this.freeze())
+
     implement fun toString(): String = this.list.toString()
 
     implement fun serialize(): SerdeValue = this.list.serialize()
@@ -292,6 +294,8 @@ type List<T>(val items: NativeArray<T> = []): Equatable, Slicable<T>, Indexed<T>
 
     fun mut(): MutableList<T> = MutableList(this)
 
+    fun asReversed(): ReversedList<T> = ReversedList(this)
+
     implement fun toString(): String {
         val sb = StringBuilder()
         sb.append("[")
@@ -303,6 +307,30 @@ type List<T>(val items: NativeArray<T> = []): Equatable, Slicable<T>, Indexed<T>
             val e: T = this.items[i]
             sb.append(e?.toString() ?: "null")
             i = i + 1
+        }
+        sb.append("]")
+        return sb.toString()
+    }
+}
+
+type ReversedList<T>(val source: List<T>) {
+    fun size(): Int = source.size()
+
+    operator fun get(index: Int): T = source.get(source.size() - 1 - index)
+
+    fun isEmpty(): Bool = size() == 0
+
+    fun isNotEmpty(): Bool = size() > 0
+
+    implement fun toString(): String {
+        val sb = StringBuilder()
+        sb.append("[")
+        repeat(size()) { i ->
+            if (i > 0) {
+                sb.append(", ")
+            }
+            val item: T = get(i)
+            sb.append(item?.toString() ?: "null")
         }
         sb.append("]")
         return sb.toString()

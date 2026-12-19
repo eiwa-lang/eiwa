@@ -425,6 +425,8 @@ pub const ASTNodeType = union(enum) {
         body: *ASTNode,
         /// True when the `for` is used as a value and collects a `List<T>`.
         collect: bool = false,
+        /// True when iterating a ReversedList view from the end to the start.
+        reverse: bool = false,
     },
     return_stmt: struct {
         value: ?*ASTNode,

@@ -102,6 +102,7 @@ Eiwa uses an ergonomic **lambda-style `for` block** to iterate over `List<T>`, `
 - **Implicit parameter (`it`)**: When no parameter is specified, `it` is injected into the loop scope.
 - **Explicit parameter (`name ->`)**: Define a custom parameter name.
 - **Explicit typed parameter (`name: Type ->`)**: Optionally add type annotations.
+- **Reverse iteration (`asReversed()`):** `List<T>` and `MutableList<T>` expose `.asReversed()`, a lazy zero-copy live view; `for (numbers.asReversed()) { ... }` walks from the last element to the first (see [Section 7.1](#71-list--mutablelist)).
 
 ```kotlin
 init {
@@ -127,6 +128,13 @@ init {
         formatted = formatted + idx.toString() + ":" + n.toString() + " "
     }
     assert(formatted == "0:1 1:2 2:3 3:4 4:5 ")
+
+    // Reverse iteration without copying (logical index 0 is the last element)
+    var reversed = ""
+    for (numbers.asReversed()) { idx, n ->
+        reversed = reversed + idx.toString() + ":" + n.toString() + " "
+    }
+    assert(reversed == "0:5 1:4 2:3 3:2 4:1 ")
 }
 ```
 
@@ -783,6 +791,38 @@ val back = mutable.freeze()  // List<Int> again
 ```kotlin
 val list = MutableList([42])  // inferred: MutableList<Int>
 list.add(100)
+```
+
+#### Reverse View — `asReversed()`
+
+`List<T>` and `MutableList<T>` provide `asReversed(): ReversedList<T>`, a **lazy, zero-copy live view** over the same backing storage. `ReversedList<T>` exposes `size()`, `get(index)` / `[index]` (mapping index `i` to `size - 1 - i`), `isEmpty()`, `isNotEmpty()` and `toString()`; no elements are copied. Mutations to the underlying `MutableList` are visible through its reversed view.
+
+`for` accepts a `ReversedList<T>` directly and iterates from the end to the start; the optional index is logical (`0` is the original last element), and `leave`/`return`, nested loops and value-collecting `for` behave normally. The compiler lowers the loop to a reverse index over the backing list — it does not copy the list or allocate a reversed array.
+
+```kotlin
+val numbers = [1, 2, 3]
+val rev = numbers.asReversed()
+assert(rev.size() == 3)
+assert(rev.get(0) == 3)
+assert(rev[1] == 2)
+assert(rev.toString() == "[3, 2, 1]")
+
+var out = ""
+for (rev) { i, n ->
+    out = out + i.toString() + ":" + n.toString() + " "
+}
+assert(out == "0:3 1:2 2:1 ")
+
+val doubled = for (rev) { n -> n * 2 }
+assert(doubled.toString() == "[6, 4, 2]")
+
+val mutable = MutableList<Int>()
+mutable.add(1)
+mutable.add(2)
+val live = mutable.asReversed()
+mutable.add(3)
+assert(live.size() == 3)
+assert(live[0] == 3)
 ```
 
 ---

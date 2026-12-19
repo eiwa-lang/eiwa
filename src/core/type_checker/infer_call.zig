@@ -1388,6 +1388,109 @@ fn convertValuedEnter(ctx: ConvertValuedCtx, node: *ASTNode) anyerror!core.Visit
     }
 }
 
+const DeliveryWalkCtx = struct {
+    tc: *TypeChecker,
+    deliver_t: *?*const EiwaType,
+};
+
+fn walkDeliveryStatements(ctx: DeliveryWalkCtx, statements: []const *ASTNode, scope: *Scope) anyerror!void {
+    for (statements) |stmt| {
+        try walkDeliveryNode(ctx, stmt, scope);
+    }
+}
+
+fn walkDeliveryBranch(ctx: DeliveryWalkCtx, branch: *ASTNode, scope: *Scope) anyerror!void {
+    var branch_scope = Scope.init(ctx.tc.allocator, scope);
+    defer branch_scope.deinit();
+    try walkDeliveryNode(ctx, branch, &branch_scope);
+}
+
+fn walkDeliveryNode(ctx: DeliveryWalkCtx, node: *ASTNode, scope: *Scope) anyerror!void {
+    switch (node.data) {
+        .block => |b| {
+            var block_scope = Scope.init(ctx.tc.allocator, scope);
+            defer block_scope.deinit();
+            try walkDeliveryStatements(ctx, b.statements, &block_scope);
+        },
+        .var_decl => {
+            const cloned = try ctx.tc.cloneNode(node);
+            _ = try ctx.tc.inferNode(cloned, scope);
+        },
+        .if_expr => |i| {
+            var then_names = ArrayList([]const u8).init(ctx.tc.allocator);
+            defer then_names.deinit();
+            var else_names = ArrayList([]const u8).init(ctx.tc.allocator);
+            defer else_names.deinit();
+            var then_scope = Scope.init(ctx.tc.allocator, scope);
+            defer then_scope.deinit();
+            var else_scope = Scope.init(ctx.tc.allocator, scope);
+            defer else_scope.deinit();
+            var has_then_narrow = false;
+            var has_else_narrow = false;
+            if (i.condition.data == .is_expr) {
+                const is_e = i.condition.data.is_expr;
+                if (!is_e.is_not and is_e.value.data == .identifier) {
+                    const var_name = is_e.value.data.identifier.name;
+                    const target_t = try ctx.tc.resolveTypeRef(is_e.type_ref);
+                    try then_scope.define(var_name, target_t, false, false);
+                    has_then_narrow = true;
+                }
+            } else {
+                try core.collectThenNarrowings(i.condition, &then_names);
+                try core.collectElseNarrowings(i.condition, &else_names);
+                if (then_names.items.len > 0) has_then_narrow = try ctx.tc.applyNarrowings(scope, &then_scope, then_names.items);
+                if (else_names.items.len > 0) has_else_narrow = try ctx.tc.applyNarrowings(scope, &else_scope, else_names.items);
+            }
+            if (has_then_narrow) {
+                try walkDeliveryNode(ctx, i.then_branch, &then_scope);
+            } else {
+                try walkDeliveryBranch(ctx, i.then_branch, scope);
+            }
+            if (i.else_branch) |e| {
+                if (has_else_narrow) {
+                    try walkDeliveryNode(ctx, e, &else_scope);
+                } else {
+                    try walkDeliveryBranch(ctx, e, scope);
+                }
+            }
+        },
+        .try_stmt => |ts| {
+            try walkDeliveryBranch(ctx, ts.body, scope);
+            for (ts.catches) |c| {
+                var catch_scope = Scope.init(ctx.tc.allocator, scope);
+                defer catch_scope.deinit();
+                try infer_stmt_mod.prepareCatchScope(ctx.tc, node, c, &catch_scope);
+                try walkDeliveryBranch(ctx, c.body, &catch_scope);
+            }
+        },
+        .when_expr => |w| {
+            for (w.cases) |case| {
+                try walkDeliveryBranch(ctx, case.body, scope);
+            }
+        },
+        .while_stmt, .for_stmt, .lambda_expr, .fun_decl => {},
+        .break_stmt => |b| {
+            if (b.value) |v| {
+                if (v.data == .throw_stmt) return;
+                const vt = try ctx.tc.inferNode(v, scope);
+                if (vt.* == .Void) {
+                    ctx.tc.reportError(v.line, v.column, "TypeError: 'leave' value cannot be Void. Use bare 'leave' to exit.", .{});
+                    return error.TypeError;
+                }
+                if (ctx.deliver_t.*) |dt| {
+                    if (!ctx.tc.isCompatible(dt, vt) and !ctx.tc.isCompatible(vt, dt)) {
+                        ctx.tc.reportError(v.line, v.column, "TypeError: 'leave' values have incompatible types {f} and {f}.", .{ dt.*, vt.* });
+                        return error.TypeError;
+                    }
+                } else {
+                    ctx.deliver_t.* = vt;
+                }
+            }
+        },
+        else => {},
+    }
+}
+
 /// Value delivery setup for inlined (`@Embed`) calls: unifies delivered types
 /// across blocks (temp scopes bind each block's params), converts `leave v`
 /// to `throw LeaveValue(v)`. Null when no valued leaves. The caller
@@ -1435,21 +1538,8 @@ fn prepareValueDelivery(self: *TypeChecker, scope: *Scope, blocks: []const Block
                 }
             }
         }
-        for (bleaves.items) |v| {
-            const vt = try self.inferNode(v, &tmp);
-            if (vt.* == .Void) {
-                self.reportError(v.line, v.column, "TypeError: 'leave' value cannot be Void. Use bare 'leave' to exit.", .{});
-                return error.TypeError;
-            }
-            if (deliver_t) |dt| {
-                if (!self.isCompatible(dt, vt) and !self.isCompatible(vt, dt)) {
-                    self.reportError(v.line, v.column, "TypeError: 'leave' values have incompatible types {f} and {f}.", .{ dt.*, vt.* });
-                    return error.TypeError;
-                }
-            } else {
-                deliver_t = vt;
-            }
-        }
+        const walk_ctx = DeliveryWalkCtx{ .tc = self, .deliver_t = &deliver_t };
+        try walkDeliveryStatements(walk_ctx, b.lam.data.lambda_expr.body, &tmp);
         const cvt = ConvertValuedCtx{ .tc = self, .line = line, .col = col };
         for (b.lam.data.lambda_expr.body) |s| {
             _ = try core.visitEachNode(s, cvt, convertValuedEnter);

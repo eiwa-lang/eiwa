@@ -1,0 +1,431 @@
+import { List, MutableList, MutableMap } from "std.collections"
+import { Exception } from "std.exceptions"
+import { TokenKind } from ".frontend.token"
+import {
+    Expr,
+    ExprKind,
+    FunBodyKind,
+    FunDecl,
+    Program,
+    Stmt,
+    StmtKind
+} from ".frontend.ast"
+
+enum ValueType: String {
+    IntType = "Int",
+    BoolType = "Bool",
+    DoubleType = "Double",
+    StringType = "String",
+    VoidType = "Void"
+}
+
+fun isNumeric(valueType: ValueType): Bool = valueType == ValueType.IntType || valueType == ValueType.DoubleType
+
+type Variable(val name: String, val valueType: ValueType, val mutable: Bool)
+
+type Scope(val variables: MutableList<Variable>) {
+    fun find(name: String): Variable? {
+        for (variables) { variable ->
+            if (variable.name == name) {
+                return variable
+            }
+        }
+        return null
+    }
+}
+
+type FunctionSig(val name: String, val paramTypes: List<ValueType>, val returnType: ValueType)
+
+type Checker(
+    var scopes: MutableList<Scope>,
+    var functions: MutableMap<String, FunctionSig>,
+    var currentReturn: ValueType,
+    var loopDepth: Int
+) {
+    fun fail(line: Int, col: Int, message: String): Void {
+        throw Exception("Type error at ${line}:${col}: ${message}")
+    }
+
+    fun pushScope(): Void {
+        scopes.add(Scope(MutableList<Variable>()))
+    }
+
+    fun popScope(): Void {
+        scopes.remove(scopes.size() - 1)
+    }
+
+    fun declareVariable(name: String, valueType: ValueType, mutable: Bool, line: Int, col: Int): Void {
+        val scope = scopes.get(scopes.size() - 1)
+        if (scope.find(name) != null) {
+            fail(line, col, "duplicate variable '${name}'")
+        }
+        scope.variables.add(Variable(name, valueType, mutable))
+    }
+
+    fun lookupVariable(name: String): Variable? {
+        return repeat(scopes.size()) { offset ->
+            val scope = scopes.get(scopes.size() - 1 - offset)
+            val found = scope.find(name)
+            if (found != null) {
+                leave found
+            }
+        }
+    }
+
+    fun resolveType(name: String, line: Int, col: Int): ValueType {
+        val found = ValueType.byValue(name)
+        if (found != null) {
+            return found
+        }
+        fail(line, col, "unknown type '${name}'")
+        return ValueType.VoidType
+    }
+
+    fun findFunction(name: String): FunctionSig? = functions.get(name)
+
+    fun declareFunction(funDecl: FunDecl): Void {
+        if (functions.contains(funDecl.name)) {
+            fail(funDecl.line, funDecl.col, "duplicate function '${funDecl.name}'")
+        }
+        val paramTypes = MutableList<ValueType>()
+        for (funDecl.params) { param ->
+            paramTypes.add(resolveType(param.typeName, funDecl.line, funDecl.col))
+        }
+        val returnType = resolveType(funDecl.returnType, funDecl.line, funDecl.col)
+        functions.put(funDecl.name, FunctionSig(funDecl.name, paramTypes.freeze(), returnType))
+    }
+
+    fun requireExpr(value: Expr?, line: Int, col: Int): Expr {
+        if (value != null) {
+            return value
+        }
+        throw Exception("Type error at ${line}:${col}: malformed expression")
+    }
+
+    fun inferUnary(expr: Expr): ValueType {
+        val operand = requireExpr(expr.operand, expr.line, expr.col)
+        val operandType = inferExpr(operand)
+        if (expr.op == TokenKind.Minus) {
+            if (isNumeric(operandType)) {
+                return operandType
+            }
+            fail(expr.line, expr.col, "unary '-' requires Int or Double, got ${operandType.value}")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.Bang) {
+            if (operandType == ValueType.BoolType) {
+                return ValueType.BoolType
+            }
+            fail(expr.line, expr.col, "unary '!' requires Bool, got ${operandType.value}")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.Tilde) {
+            if (operandType == ValueType.IntType) {
+                return ValueType.IntType
+            }
+            fail(expr.line, expr.col, "unary '~' requires Int, got ${operandType.value}")
+            return ValueType.VoidType
+        }
+        fail(expr.line, expr.col, "unsupported unary operator")
+        return ValueType.VoidType
+    }
+
+    fun inferBinary(expr: Expr): ValueType {
+        val left = requireExpr(expr.left, expr.line, expr.col)
+        val right = requireExpr(expr.right, expr.line, expr.col)
+        val leftType = inferExpr(left)
+        val rightType = inferExpr(right)
+        if (expr.op == TokenKind.Plus) {
+            if (isNumeric(leftType) && isNumeric(rightType)) {
+                if (leftType == ValueType.DoubleType || rightType == ValueType.DoubleType) {
+                    return ValueType.DoubleType
+                }
+                return ValueType.IntType
+            }
+            if (leftType == ValueType.StringType && rightType != ValueType.VoidType) {
+                return ValueType.StringType
+            }
+            fail(expr.line, expr.col, "invalid operands for '+': ${leftType.value} and ${rightType.value}")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.Minus || expr.op == TokenKind.Star || expr.op == TokenKind.Slash || expr.op == TokenKind.Percent) {
+            if (isNumeric(leftType) && isNumeric(rightType)) {
+                if (leftType == ValueType.DoubleType || rightType == ValueType.DoubleType) {
+                    return ValueType.DoubleType
+                }
+                return ValueType.IntType
+            }
+            fail(expr.line, expr.col, "invalid operands for arithmetic: ${leftType.value} and ${rightType.value}")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.Less || expr.op == TokenKind.LessEq || expr.op == TokenKind.Greater || expr.op == TokenKind.GreaterEq) {
+            if (isNumeric(leftType) && isNumeric(rightType)) {
+                return ValueType.BoolType
+            }
+            fail(expr.line, expr.col, "invalid operands for comparison: ${leftType.value} and ${rightType.value}")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.EqEq || expr.op == TokenKind.BangEq) {
+            if (leftType == rightType) {
+                return ValueType.BoolType
+            }
+            fail(expr.line, expr.col, "invalid operands for equality: ${leftType.value} and ${rightType.value}")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.AndAnd || expr.op == TokenKind.OrOr) {
+            if (leftType == ValueType.BoolType && rightType == ValueType.BoolType) {
+                return ValueType.BoolType
+            }
+            fail(expr.line, expr.col, "logical operators require Bool operands")
+            return ValueType.VoidType
+        }
+        if (expr.op == TokenKind.Amp || expr.op == TokenKind.Caret || expr.op == TokenKind.Pipe || expr.op == TokenKind.ShiftLeft || expr.op == TokenKind.ShiftRight) {
+            if (leftType == ValueType.IntType && rightType == ValueType.IntType) {
+                return ValueType.IntType
+            }
+            fail(expr.line, expr.col, "bitwise/shift operators require Int operands")
+            return ValueType.VoidType
+        }
+        fail(expr.line, expr.col, "unsupported binary operator")
+        return ValueType.VoidType
+    }
+
+    fun inferCall(expr: Expr): ValueType {
+        val sig = findFunction(expr.name)
+        if (sig == null) {
+            fail(expr.line, expr.col, "unknown function '${expr.name}'")
+            return ValueType.VoidType
+        }
+        if (expr.args.size() != sig.paramTypes.size()) {
+            fail(expr.line, expr.col, "function '${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()}")
+            return ValueType.VoidType
+        }
+        for (expr.args) { i, arg ->
+            val argType = inferExpr(arg)
+            val expected = sig.paramTypes.get(i)
+            if (argType != expected) {
+                fail(arg.line, arg.col, "argument ${i + 1} of '${expr.name}' expects ${expected.value}, got ${argType.value}")
+            }
+        }
+        return sig.returnType
+    }
+
+    fun inferExpr(expr: Expr): ValueType {
+        if (expr.kind == ExprKind.IntLiteral) return ValueType.IntType
+        if (expr.kind == ExprKind.DoubleLiteral) return ValueType.DoubleType
+        if (expr.kind == ExprKind.StringLiteral) return ValueType.StringType
+        if (expr.kind == ExprKind.BoolLiteral) return ValueType.BoolType
+        if (expr.kind == ExprKind.Identifier) {
+            val variable = lookupVariable(expr.name)
+            if (variable != null) {
+                return variable.valueType
+            }
+            fail(expr.line, expr.col, "undeclared identifier '${expr.name}'")
+            return ValueType.VoidType
+        }
+        if (expr.kind == ExprKind.Unary) {
+            return inferUnary(expr)
+        }
+        if (expr.kind == ExprKind.Binary) {
+            return inferBinary(expr)
+        }
+        if (expr.kind == ExprKind.Call) {
+            return inferCall(expr)
+        }
+        fail(expr.line, expr.col, "unsupported expression")
+        return ValueType.VoidType
+    }
+
+    fun checkStatements(statements: List<Stmt>): Void {
+        for (statements) { stmt ->
+            checkStatement(stmt)
+        }
+    }
+
+    fun checkStatement(stmt: Stmt): Void {
+        if (stmt.kind == StmtKind.Expression) {
+            val expr = requireExpr(stmt.expr, stmt.line, stmt.col)
+            inferExpr(expr)
+            return
+        }
+        if (stmt.kind == StmtKind.ValDecl || stmt.kind == StmtKind.VarDecl) {
+            val valueExpr = requireExpr(stmt.value, stmt.line, stmt.col)
+            val valueType = inferExpr(valueExpr)
+            var declaredType = valueType
+            if (stmt.typeName != "") {
+                declaredType = resolveType(stmt.typeName, stmt.line, stmt.col)
+                if (declaredType != valueType) {
+                    fail(stmt.line, stmt.col, "type mismatch for '${stmt.name}': expected ${declaredType.value}, got ${valueType.value}")
+                }
+            }
+            declareVariable(stmt.name, declaredType, stmt.kind == StmtKind.VarDecl, stmt.line, stmt.col)
+            return
+        }
+        if (stmt.kind == StmtKind.Assign) {
+            val variable = lookupVariable(stmt.name)
+            if (variable == null) {
+                fail(stmt.line, stmt.col, "undeclared variable '${stmt.name}'")
+                return
+            }
+            if (!variable.mutable) {
+                fail(stmt.line, stmt.col, "cannot assign to val '${stmt.name}'")
+                return
+            }
+            val valueExpr = requireExpr(stmt.value, stmt.line, stmt.col)
+            val valueType = inferExpr(valueExpr)
+            if (valueType != variable.valueType) {
+                fail(stmt.line, stmt.col, "cannot assign ${valueType.value} to '${stmt.name}' of type ${variable.valueType.value}")
+            }
+            return
+        }
+        if (stmt.kind == StmtKind.Return) {
+            val valueExpr = stmt.value
+            if (currentReturn == ValueType.VoidType) {
+                if (valueExpr != null) {
+                    fail(stmt.line, stmt.col, "cannot return a value from a Void function")
+                }
+                return
+            }
+            if (valueExpr == null) {
+                fail(stmt.line, stmt.col, "return value of type ${currentReturn.value} required")
+                return
+            }
+            val actual = inferExpr(valueExpr)
+            if (actual != currentReturn) {
+                fail(stmt.line, stmt.col, "return type mismatch: expected ${currentReturn.value}, got ${actual.value}")
+            }
+            return
+        }
+        if (stmt.kind == StmtKind.If) {
+            val condition = requireExpr(stmt.expr, stmt.line, stmt.col)
+            val conditionType = inferExpr(condition)
+            if (conditionType != ValueType.BoolType) {
+                fail(condition.line, condition.col, "if condition must be Bool, got ${conditionType.value}")
+            }
+            pushScope()
+            checkStatements(stmt.statements)
+            popScope()
+            val elseBranch = stmt.elseBranch
+            if (elseBranch != null) {
+                checkStatement(elseBranch)
+            }
+            return
+        }
+        if (stmt.kind == StmtKind.While) {
+            val condition = requireExpr(stmt.expr, stmt.line, stmt.col)
+            val conditionType = inferExpr(condition)
+            if (conditionType != ValueType.BoolType) {
+                fail(condition.line, condition.col, "while condition must be Bool, got ${conditionType.value}")
+            }
+            loopDepth = loopDepth + 1
+            pushScope()
+            checkStatements(stmt.statements)
+            popScope()
+            loopDepth = loopDepth - 1
+            return
+        }
+        if (stmt.kind == StmtKind.Leave) {
+            if (loopDepth <= 0) {
+                fail(stmt.line, stmt.col, "'leave' outside loop")
+            }
+            val valueExpr = stmt.value
+            if (valueExpr != null) {
+                inferExpr(valueExpr)
+            }
+            return
+        }
+        if (stmt.kind == StmtKind.Block) {
+            pushScope()
+            checkStatements(stmt.statements)
+            popScope()
+            return
+        }
+        fail(stmt.line, stmt.col, "unsupported statement")
+    }
+
+    fun checkFunction(funDecl: FunDecl): Void {
+        val sig = findFunction(funDecl.name)
+        if (sig == null) {
+            fail(funDecl.line, funDecl.col, "unknown function signature for '${funDecl.name}'")
+            return
+        }
+        currentReturn = sig.returnType
+        loopDepth = 0
+        pushScope()
+        for (funDecl.params) { i, param ->
+            declareVariable(param.name, sig.paramTypes.get(i), false, funDecl.line, funDecl.col)
+        }
+        val body = funDecl.body
+        if (body.kind == FunBodyKind.Expression) {
+            val expr = requireExpr(body.expr, funDecl.line, funDecl.col)
+            val actual = inferExpr(expr)
+            if (actual != sig.returnType) {
+                fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.value}, got ${actual.value}")
+            }
+        } else {
+            checkStatements(body.statements)
+            if (sig.returnType != ValueType.VoidType && !blockGuaranteesReturn(body.statements)) {
+                fail(funDecl.line, funDecl.col, "function '${funDecl.name}' must return a value of type ${sig.returnType.value} on all paths")
+            }
+        }
+        popScope()
+        currentReturn = ValueType.VoidType
+    }
+
+    fun blockGuaranteesReturn(statements: List<Stmt>): Bool {
+        if (statements.size() == 0) {
+            return false
+        }
+        return guaranteesReturn(statements.get(statements.size() - 1))
+    }
+
+    fun guaranteesReturn(stmt: Stmt): Bool {
+        if (stmt.kind == StmtKind.Return) {
+            return true
+        }
+        if (stmt.kind == StmtKind.Block) {
+            return blockGuaranteesReturn(stmt.statements)
+        }
+        if (stmt.kind == StmtKind.If) {
+            val elseBranch = stmt.elseBranch
+            if (elseBranch == null) {
+                return false
+            }
+            return blockGuaranteesReturn(stmt.statements) && guaranteesReturn(elseBranch)
+        }
+        return false
+    }
+
+    fun checkProgram(program: Program): Void {
+        if (program.imports.size() > 0) {
+            val importDecl = program.imports.get(0)
+            fail(importDecl.line, importDecl.col, "imports are not supported by the selfhost checker yet")
+        }
+        for (program.functions) { funDecl ->
+            declareFunction(funDecl)
+        }
+        for (program.functions) { funDecl ->
+            checkFunction(funDecl)
+        }
+        val initBlock = program.init
+        if (initBlock != null) {
+            currentReturn = ValueType.VoidType
+            loopDepth = 0
+            pushScope()
+            checkStatements(initBlock.statements)
+            popScope()
+        }
+        for (program.tests) { testDecl ->
+            currentReturn = ValueType.VoidType
+            loopDepth = 0
+            pushScope()
+            checkStatements(testDecl.statements)
+            popScope()
+        }
+    }
+}
+
+fun check(program: Program): Void {
+    val checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), ValueType.VoidType, 0)
+    checker.checkProgram(program)
+}

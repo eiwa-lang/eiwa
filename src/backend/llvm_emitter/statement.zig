@@ -1422,6 +1422,11 @@ fn emitForLoop(
 
     llvm.LLVMPositionBuilderAtEnd(builder, body_bb);
     const i_body = llvm.LLVMBuildLoad2(builder, i64_type, i_ptr, "for_i_body");
+    var source_index = i_body;
+    if (f.reverse) {
+        const rev_last = llvm.LLVMBuildSub(builder, size_val, llvm.LLVMConstInt(i64_type, 1, 0), "for_rev_last");
+        source_index = llvm.LLVMBuildSub(builder, rev_last, i_body, "for_rev_idx");
+    }
     // Load the element using the array's element stride/type (mirrors the
     // index path): contract elements are 16-byte fat pointers {data,
     // vtable}, so loading them as i64 slots would truncate the vtable.
@@ -1429,7 +1434,7 @@ fn emitForLoop(
     const elem_stride = expression.arrayElemStride(ctx, elem_type);
     const for_elem_name = try std.heap.page_allocator.dupeZ(u8, "for_elem_ptr");
     defer std.heap.page_allocator.free(for_elem_name);
-    const elem_ptr = expression.arrayElemTypedPtr(builder, ctx, arr_val, i_body, elem_type, elem_stride, for_elem_name.ptr);
+    const elem_ptr = expression.arrayElemTypedPtr(builder, ctx, arr_val, source_index, elem_type, elem_stride, for_elem_name.ptr);
     var item_val = llvm.LLVMBuildLoad2(builder, elem_type, elem_ptr, "for_item");
     // Only when the element type fell back to an i64 slot (arrayElemLLVMType
     // could not resolve it): reconstruct ref/double values the old way.

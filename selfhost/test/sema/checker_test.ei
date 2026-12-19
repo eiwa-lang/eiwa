@@ -1,0 +1,58 @@
+import { Exception } from "std.exceptions"
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { check } from ".src.sema.checker"
+
+fun checkSource(source: String): Void {
+    check(parse(source))
+}
+
+fun expectTypeError(source: String, expectedFragment: String): Void {
+    var caught = false
+    var message = ""
+    try {
+        checkSource(source)
+    } catch (e: Exception) {
+        caught = true
+        message = e.message()
+    }
+    assert(caught)
+    assert(message.indexOf(expectedFragment) >= 0)
+}
+
+test "selfhost checker: functions, forward calls, init and test blocks" {
+    checkSource("fun calc(a: Int, b: Int): Int = add(a, b * 2)\nfun add(x: Int, y: Int): Int = x + y\ninit {\nvar total = 0\ntotal = total + 1\n}\ntest \"ok\" {\nval flag: Bool = true\nflag\n}")
+}
+
+test "selfhost checker: control flow, block scopes and leave" {
+    checkSource("fun sum(n: Int): Int {\nvar total: Int = 0\nvar i: Int = 0\nwhile (i < n) {\nif (i == 0) {\nleave\n} else {\ntotal = total + i\n}\ni = i + 1\n}\nreturn total\n}")
+    checkSource("fun choose(flag: Bool): Int {\nif (flag) {\nreturn 1\n} else {\nreturn 0\n}\n}")
+}
+
+test "selfhost checker: rejects return and operand type mismatches" {
+    expectTypeError("fun bad(): Int = true", "return type mismatch")
+    expectTypeError("fun bad(a: Int, b: Bool): Int = a + b", "invalid operands for '+'")
+    expectTypeError("fun bad(): Int = -true", "unary '-' requires Int or Double")
+    expectTypeError("fun bad(a: Bool): Bool = !a && 1", "logical operators require Bool")
+}
+
+test "selfhost checker: rejects undeclared names, unknown functions and wrong arity" {
+    expectTypeError("fun bad(): Int = missing", "undeclared identifier 'missing'")
+    expectTypeError("fun bad(): Int = foo(1)", "unknown function 'foo'")
+    expectTypeError("fun f(a: Int): Int = a\nfun bad(): Int = f(1, 2)", "expects 1 argument(s), got 2")
+    expectTypeError("fun f(a: Int): Int = a\nfun bad(): Int = f(true)", "expects Int, got Bool")
+}
+
+test "selfhost checker: enforces val immutability, block scope and loop-only leave" {
+    expectTypeError("fun bad(): Int {\nval x = 1\nx = 2\nreturn x\n}", "cannot assign to val 'x'")
+    expectTypeError("fun bad(): Int {\nif (true) {\nval x = 1\n}\nreturn x\n}", "undeclared identifier 'x'")
+    expectTypeError("fun bad(): Void {\nleave\n}", "'leave' outside loop")
+    expectTypeError("fun bad(): Int {\nreturn\n}", "return value of type Int required")
+    expectTypeError("fun bad(): Int {\nval x = 1\n}", "must return a value")
+    expectTypeError("fun bad(flag: Bool): Int {\nif (flag) {\nreturn 1\n}\n}", "must return a value")
+}
+
+test "selfhost checker: numeric promotion and String concatenation follow Stage 0" {
+    checkSource("fun f(): Double = 1 + 2.0\nfun g(x: Int, y: Double): Bool = x < y\nfun h(): String = \"x\" + 1\nfun k(): String = \"flag: \" + true\nfun ok(): String = \"a\" + \"b\"")
+    expectTypeError("fun bad(): String = 1 + \"x\"", "invalid operands for '+'")
+}
