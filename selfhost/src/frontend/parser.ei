@@ -26,8 +26,11 @@ import {
     exprStmt,
     identExpr,
     ifStmt,
+    indexExpr,
     intExpr,
     leaveStmt,
+    memberExpr,
+    methodCallExpr,
     returnStmt,
     stringExpr,
     unaryExpr,
@@ -109,19 +112,6 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
         }
         if (check(TokenKind.Identifier)) {
             val token = advance()
-            if (match(TokenKind.LParen)) {
-                val args = MutableList<Expr>()
-                if (!check(TokenKind.RParen)) {
-                    loop {
-                        args.add(parseExpression())
-                        if (!match(TokenKind.Comma)) {
-                            leave
-                        }
-                    }
-                }
-                expect(TokenKind.RParen, "')' after arguments")
-                return callExpr(token.lexeme, args.freeze(), token.line, token.col)
-            }
             return identExpr(token.lexeme, token.line, token.col)
         }
         if (match(TokenKind.LParen)) {
@@ -133,13 +123,57 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
         throw Exception("Expected expression at ${token.line}:${token.col}")
     }
 
+    fun parseArgumentList(): List<Expr> {
+        val args = MutableList<Expr>()
+        if (!check(TokenKind.RParen)) {
+            loop {
+                args.add(parseExpression())
+                if (!match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        expect(TokenKind.RParen, "')' after arguments")
+        return args.freeze()
+    }
+
+    fun parsePostfix(): Expr {
+        var expr = parsePrimary()
+        loop {
+            if (match(TokenKind.LParen)) {
+                val args = parseArgumentList()
+                if (expr.kind == ExprKind.Identifier) {
+                    expr = callExpr(expr.name, args, expr.line, expr.col)
+                } else if (expr.kind == ExprKind.Member) {
+                    val receiver = expr.receiver
+                    if (receiver == null) {
+                        throw Exception("Invalid method call target at ${expr.line}:${expr.col}")
+                    }
+                    expr = methodCallExpr(receiver, expr.name, args, expr.line, expr.col)
+                } else {
+                    throw Exception("Invalid call target at ${expr.line}:${expr.col}")
+                }
+            } else if (match(TokenKind.Dot)) {
+                val member = expect(TokenKind.Identifier, "member name after '.'")
+                expr = memberExpr(expr, member.lexeme, member.line, member.col)
+            } else if (match(TokenKind.LBracket)) {
+                val index = parseExpression()
+                expect(TokenKind.RBracket, "']' after index")
+                expr = indexExpr(expr, index, expr.line, expr.col)
+            } else {
+                leave
+            }
+        }
+        return expr
+    }
+
     fun parseUnary(): Expr {
         if (check(TokenKind.Minus) || check(TokenKind.Bang) || check(TokenKind.Tilde)) {
             val token = advance()
             val operand = parseUnary()
             return unaryExpr(token.kind, operand, token.line, token.col)
         }
-        return parsePrimary()
+        return parsePostfix()
     }
 
     fun parseMultiplicative(): Expr {

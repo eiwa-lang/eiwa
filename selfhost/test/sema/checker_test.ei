@@ -41,6 +41,9 @@ test "selfhost checker: rejects undeclared names, unknown functions and wrong ar
     expectTypeError("fun bad(): Int = foo(1)", "unknown function 'foo'")
     expectTypeError("fun f(a: Int): Int = a\nfun bad(): Int = f(1, 2)", "expects 1 argument(s), got 2")
     expectTypeError("fun f(a: Int): Int = a\nfun bad(): Int = f(true)", "expects Int, got Bool")
+    expectTypeError("fun bad(a: Int): Int = a.toString()", "method calls are not supported")
+    expectTypeError("fun bad(a: Int): Int = a.value", "member access is not supported")
+    expectTypeError("fun bad(a: Int): Int = a[0]", "indexing is not supported")
 }
 
 test "selfhost checker: enforces val immutability, block scope and loop-only leave" {

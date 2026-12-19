@@ -455,3 +455,62 @@ test "selfhost parser: duplicate init and unknown top-level declaration are reje
     }
     assert(unknownTopLevel)
 }
+
+test "selfhost parser: postfix member, method calls and indexing" {
+    val program = parse("fun f(): Int = items.get(0).value[1]")
+    val body = program.functions.get(0).body
+    val expr = body.expr
+    if (expr != null) {
+        assert(expr.kind == ExprKind.Index)
+        val index = expr.index
+        if (index != null) {
+            assert(index.kind == ExprKind.IntLiteral)
+            assert(index.intValue == 1)
+        } else {
+            assert(false)
+        }
+        val target = expr.receiver
+        if (target != null) {
+            assert(target.kind == ExprKind.Member)
+            assert(target.name == "value")
+            val call = target.receiver
+            if (call != null) {
+                assert(call.kind == ExprKind.Call)
+                assert(call.name == "get")
+                assert(call.args.size() == 1)
+                assert(call.args.get(0).kind == ExprKind.IntLiteral)
+                val receiver = call.receiver
+                if (receiver != null) {
+                    assert(receiver.kind == ExprKind.Identifier)
+                    assert(receiver.name == "items")
+                    assert(receiver.line == 1)
+                    assert(receiver.col == 16)
+                } else {
+                    assert(false)
+                }
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    var missingIndex = false
+    try {
+        parse("fun f(): Int = xs[1")
+    } catch {
+        missingIndex = true
+    }
+    assert(missingIndex)
+
+    var badCallTarget = false
+    try {
+        parse("fun f(): Int = (1)(2)")
+    } catch {
+        badCallTarget = true
+    }
+    assert(badCallTarget)
+}

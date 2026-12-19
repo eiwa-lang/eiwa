@@ -7,6 +7,8 @@ enum ExprKind {
     StringLiteral,
     BoolLiteral,
     Identifier,
+    Member,
+    Index,
     Unary,
     Binary,
     Call
@@ -23,6 +25,8 @@ type Expr(
     val left: Expr? = null,
     val right: Expr? = null,
     val args: List<Expr> = [],
+    val receiver: Expr? = null,
+    val index: Expr? = null,
     val line: Int = 0,
     val col: Int = 0
 )
@@ -42,6 +46,12 @@ fun unaryExpr(op: TokenKind, operand: Expr, line: Int = 0, col: Int = 0): Expr =
 fun binaryExpr(op: TokenKind, left: Expr, right: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Binary, op = op, left = left, right = right, line = line, col = col)
 
 fun callExpr(name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, line = line, col = col)
+
+fun methodCallExpr(receiver: Expr, name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, receiver = receiver, line = line, col = col)
+
+fun memberExpr(receiver: Expr, name: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Member, name = name, receiver = receiver, line = line, col = col)
+
+fun indexExpr(receiver: Expr, index: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Index, receiver = receiver, index = index, line = line, col = col)
 
 enum StmtKind {
     Expression,

@@ -191,6 +191,10 @@ type Checker(
     }
 
     fun inferCall(expr: Expr): ValueType {
+        if (expr.receiver != null) {
+            fail(expr.line, expr.col, "method calls are not supported by the selfhost checker yet")
+            return ValueType.VoidType
+        }
         val sig = findFunction(expr.name)
         if (sig == null) {
             fail(expr.line, expr.col, "unknown function '${expr.name}'")
@@ -231,6 +235,14 @@ type Checker(
         }
         if (expr.kind == ExprKind.Call) {
             return inferCall(expr)
+        }
+        if (expr.kind == ExprKind.Member) {
+            fail(expr.line, expr.col, "member access is not supported by the selfhost checker yet")
+            return ValueType.VoidType
+        }
+        if (expr.kind == ExprKind.Index) {
+            fail(expr.line, expr.col, "indexing is not supported by the selfhost checker yet")
+            return ValueType.VoidType
         }
         fail(expr.line, expr.col, "unsupported expression")
         return ValueType.VoidType
