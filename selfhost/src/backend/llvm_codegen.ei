@@ -10,6 +10,7 @@ import {
     IrOperator,
     IrStmt,
     IrStmtKind,
+    IrWhenArm,
     irMangledFunctionName
 } from ".ir.module"
 
@@ -38,30 +39,30 @@ fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op:
     }
 }
 
-fun emitIrUnaryExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrUnaryExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     val operand = expr.operand
     if (operand == null) {
         throw Exception("IR codegen: missing unary operand")
     }
-    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, operand)
+    val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, operand)
     if (expr.op != IrOperator.BitNot) {
         throw Exception("IR codegen: unsupported unary operator")
     }
     return Llvm.buildNot(builder, value, "bittmp")
 }
 
-fun emitIrBinaryExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrBinaryExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     val left = expr.left
     val right = expr.right
     if (left == null || right == null) {
         throw Exception("IR codegen: missing binary operand")
     }
-    val lhs = emitIrExpr(builder, i64, mod, fn, locals, localNames, left)
-    val rhs = emitIrExpr(builder, i64, mod, fn, locals, localNames, right)
+    val lhs = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, left)
+    val rhs = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, right)
     return emitIrBinary(builder, i64, lhs, rhs, expr.op)
 }
 
-fun emitIrCallExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrCallExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     val callee = Llvm.getNamedFunction(mod, expr.callName)
     if (callee == null) {
         throw Exception("IR codegen: unknown function '${expr.callName}'")
@@ -72,7 +73,7 @@ fun emitIrCallExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, lo
         argValues = Standard.gcMalloc(argCount * 8)
         repeat(argCount) { i ->
             val argExpr = expr.args.get(i)
-            val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, argExpr)
+            val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, argExpr)
             Standard.storeInt64(argValues + i * 8, value as Int)
         }
     }
@@ -80,14 +81,85 @@ fun emitIrCallExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, lo
     return Llvm.buildCall(builder, fnTy, callee, argValues, argCount, "calltmp")
 }
 
-fun emitIrExpr(builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+fun emitIrWhenCondition(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectVal: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
+    var combined: Pointer = null
+    var hasCombined = false
+    for (conditions) { condExpr ->
+        val condValue = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, condExpr)
+        var match: Pointer = condValue
+        if (hasSubject) {
+            match = Llvm.buildICmp(builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
+        }
+        if (hasCombined) {
+            combined = Llvm.buildOr(builder, combined, match, "when_match")
+        } else {
+            combined = match
+            hasCombined = true
+        }
+    }
+    if (!hasCombined) {
+        throw Exception("IR codegen: when arm has no conditions")
+    }
+    return combined
+}
+
+fun emitIrWhen(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer, hasResult: Bool): Void {
+    val hasSubject = subjectExpr != null
+    var subjectVal: Pointer = null
+    if (subjectExpr != null) {
+        subjectVal = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, subjectExpr)
+    }
+    val mergeBB = Llvm.appendBlock(ctx, fn, "when.merge")
+    for (arms) { i, arm ->
+        val isLast = i + 1 == arms.size()
+        val bodyBB = Llvm.appendBlock(ctx, fn, "when.body")
+        var nextBB: Pointer = null
+        if (arm.isElse) {
+            Llvm.buildBr(builder, bodyBB)
+        } else {
+            val cond = emitIrWhenCondition(ctx, mod, builder, i64, fn, locals, localNames, subjectVal, hasSubject, arm.conditions)
+            var falseTarget = mergeBB
+            if (!isLast) {
+                nextBB = Llvm.appendBlock(ctx, fn, "when.next")
+                falseTarget = nextBB
+            }
+            Llvm.buildCondBr(builder, cond, bodyBB, falseTarget)
+        }
+        Llvm.positionAtEnd(builder, bodyBB)
+        emitIrStatements(ctx, mod, builder, i64, fn, locals, localNames, arm.body)
+        if (hasResult && !Llvm.hasTerminator(builder)) {
+            val resultExpr = arm.result
+            if (resultExpr == null) {
+                throw Exception("IR codegen: missing when arm result")
+            }
+            val resultValue = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, resultExpr)
+            Llvm.buildStore(builder, resultValue, resultSlot)
+        }
+        if (!Llvm.hasTerminator(builder)) {
+            Llvm.buildBr(builder, mergeBB)
+        }
+        if (nextBB != null) {
+            Llvm.positionAtEnd(builder, nextBB)
+        }
+    }
+    Llvm.positionAtEnd(builder, mergeBB)
+}
+
+fun emitIrWhenExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
+    val resultSlot = Llvm.allocInEntryBlock(ctx, builder, i64, "when_res")
+    emitIrWhen(ctx, mod, builder, i64, fn, locals, localNames, expr.subject, expr.arms, resultSlot, true)
+    return Llvm.buildLoad(builder, i64, resultSlot, "when_res_val")
+}
+
+fun emitIrExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     return when (expr.kind) {
         IrExprKind.IntLiteral -> Llvm.constInt(i64, expr.intValue)
         IrExprKind.Param -> Llvm.getParam(fn, expr.paramIndex)
         IrExprKind.Local -> Llvm.buildLoad(builder, i64, locals.get(expr.localIndex), "${localNames.get(expr.localIndex)}_val")
-        IrExprKind.Unary -> emitIrUnaryExpr(builder, i64, mod, fn, locals, localNames, expr)
-        IrExprKind.Binary -> emitIrBinaryExpr(builder, i64, mod, fn, locals, localNames, expr)
-        IrExprKind.Call -> emitIrCallExpr(builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.Unary -> emitIrUnaryExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.Binary -> emitIrBinaryExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.Call -> emitIrCallExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.When -> emitIrWhenExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
         else -> {
             throw Exception("IR codegen: unsupported expression")
         }
@@ -108,27 +180,27 @@ fun emitIrVarDeclStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer
         throw Exception("IR codegen: missing variable initializer")
     }
     val slot = Llvm.allocInEntryBlock(ctx, builder, i64, stmt.name)
-    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, valueExpr)
+    val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, valueExpr)
     Llvm.buildStore(builder, value, slot)
     locals.add(slot)
     localNames.add(stmt.name)
 }
 
-fun emitIrAssignStmt(mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+fun emitIrAssignStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     val valueExpr = stmt.value
     if (valueExpr == null) {
         throw Exception("IR codegen: missing assignment value")
     }
-    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, valueExpr)
+    val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, valueExpr)
     Llvm.buildStore(builder, value, locals.get(stmt.localIndex))
 }
 
-fun emitIrReturnStmt(mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+fun emitIrReturnStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     val valueExpr = stmt.value
     if (valueExpr == null) {
         throw Exception("IR codegen: missing return value")
     }
-    val value = emitIrExpr(builder, i64, mod, fn, locals, localNames, valueExpr)
+    val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, valueExpr)
     Llvm.buildRet(builder, value)
 }
 
@@ -137,7 +209,7 @@ fun emitIrIfStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn:
     if (conditionExpr == null) {
         throw Exception("IR codegen: missing if condition")
     }
-    val condition = emitIrExpr(builder, i64, mod, fn, locals, localNames, conditionExpr)
+    val condition = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, conditionExpr)
     val thenBB = Llvm.appendBlock(ctx, fn, "if.then")
     var elseBB: Pointer = null
     if (stmt.elseBody.size() > 0) {
@@ -174,7 +246,7 @@ fun emitIrWhileStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, 
     val afterBB = Llvm.appendBlock(ctx, fn, "while.after")
     Llvm.buildBr(builder, condBB)
     Llvm.positionAtEnd(builder, condBB)
-    val condition = emitIrExpr(builder, i64, mod, fn, locals, localNames, conditionExpr)
+    val condition = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, conditionExpr)
     Llvm.buildCondBr(builder, condition, bodyBB, afterBB)
     Llvm.positionAtEnd(builder, bodyBB)
     emitIrStatements(ctx, mod, builder, i64, fn, locals, localNames, stmt.body)
@@ -184,13 +256,27 @@ fun emitIrWhileStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, 
     Llvm.positionAtEnd(builder, afterBB)
 }
 
+fun emitIrExprStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+    val valueExpr = stmt.value
+    if (valueExpr == null) {
+        throw Exception("IR codegen: missing expression")
+    }
+    emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, valueExpr)
+}
+
+fun emitIrWhenStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
+    emitIrWhen(ctx, mod, builder, i64, fn, locals, localNames, stmt.subject, stmt.arms, null, false)
+}
+
 fun emitIrStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, stmt: IrStmt): Void {
     when (stmt.kind) {
         IrStmtKind.VarDecl -> emitIrVarDeclStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
-        IrStmtKind.Assign -> emitIrAssignStmt(mod, builder, i64, fn, locals, localNames, stmt)
-        IrStmtKind.Return -> emitIrReturnStmt(mod, builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.Assign -> emitIrAssignStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.Expression -> emitIrExprStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.Return -> emitIrReturnStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
         IrStmtKind.If -> emitIrIfStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
         IrStmtKind.While -> emitIrWhileStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
+        IrStmtKind.When -> emitIrWhenStmt(ctx, mod, builder, i64, fn, locals, localNames, stmt)
         else -> {
             throw Exception("IR codegen: unsupported statement")
         }

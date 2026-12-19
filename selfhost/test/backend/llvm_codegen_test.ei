@@ -56,6 +56,45 @@ test "selfhost codegen: emits same-module calls" {
     assert(countOccurrences(ir, expectedZero) == 1)
 }
 
+test "selfhost codegen: emits when expressions and statements" {
+    val module = lowerProgram(parse("fun choose(x: Int): Int {\nreturn when (x) {\n1, 2 -> x + 1\nelse -> {\nval y = x - 1\ny\n}\n}\n}\nfun classify(n: Int): Int {\nvar out = 0\nwhen {\nn < 0 -> {\nout = n - 1\n}\nelse -> {\nout = n\n}\n}\nreturn out\n}\nfun bump(x: Int): Int = x + 1\nfun pick(x: Int): Int {\nreturn when (bump(x)) {\n10 -> 100\nelse -> 200\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 4)
+
+    val chooseStart = ir.indexOf("define i64 @choose_Int")
+    assert(chooseStart >= 0)
+    val chooseEnd = ir.indexOf("\n}\n", chooseStart)
+    assert(chooseEnd > chooseStart)
+    val chooseIr = ir.substring(chooseStart, chooseEnd + 3)
+    assert(chooseIr.indexOf("when.merge") >= 0)
+    assert(chooseIr.indexOf("when.body") >= 0)
+    assert(chooseIr.indexOf("when.next") >= 0)
+    assert(chooseIr.indexOf("icmp eq i64 ") >= 0)
+    assert(chooseIr.indexOf("or i1 ") >= 0)
+    assert(chooseIr.indexOf("phi i64 ") >= 0)
+    assert(chooseIr.indexOf("add i64 ") >= 0)
+    assert(chooseIr.indexOf("sub i64 ") >= 0)
+
+    val classifyStart = ir.indexOf("define i64 @classify_Int")
+    assert(classifyStart >= 0)
+    val classifyEnd = ir.indexOf("\n}\n", classifyStart)
+    val classifyIr = ir.substring(classifyStart, classifyEnd + 3)
+    assert(classifyIr.indexOf("when.merge") >= 0)
+    assert(classifyIr.indexOf("when.body") >= 0)
+    assert(classifyIr.indexOf("icmp slt i64 ") >= 0)
+    assert(classifyIr.indexOf("sub i64 ") >= 0)
+    assert(classifyIr.indexOf("phi i64 ") >= 0)
+
+    val pickStart = ir.indexOf("define i64 @pick_Int")
+    assert(pickStart >= 0)
+    val pickEnd = ir.indexOf("\n}\n", pickStart)
+    val pickIr = ir.substring(pickStart, pickEnd + 3)
+    assert(pickIr.indexOf("call i64 @bump_Int") >= 0)
+    assert(pickIr.indexOf("icmp eq i64 ") >= 0)
+    assert(pickIr.indexOf("when.merge") >= 0)
+    assert(countOccurrences(ir, "call i64 @bump_Int") == 1)
+}
+
 test "selfhost codegen: masks runtime shift counts" {
     val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
     val ir = LlvmCodegen.emit(module)

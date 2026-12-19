@@ -9,7 +9,8 @@ import {
     Param,
     Program,
     Stmt,
-    StmtKind
+    StmtKind,
+    WhenArm
 } from ".frontend.ast"
 import {
     IrExpr,
@@ -19,9 +20,11 @@ import {
     IrOperator,
     IrStmt,
     IrType,
+    IrWhenArm,
     irAssign,
     irBinary,
     irCall,
+    irExprStmt,
     irIf,
     irInt,
     irLocal,
@@ -30,6 +33,9 @@ import {
     irMangledFunctionName,
     irUnary,
     irVarDecl,
+    irWhenArm,
+    irWhenExpr,
+    irWhenStmt,
     irWhile
 } from ".ir.module"
 
@@ -146,6 +152,9 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
         val right = requireLowerExpr(expr.right, "IR lowering: missing right operand at ${expr.line}:${expr.col}")
         return irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
     }
+    if (expr.kind == ExprKind.When) {
+        return lowerWhenExpr(expr, ctx)
+    }
     if (expr.kind == ExprKind.Call) {
         if (expr.receiver != null) {
             throw Exception("IR lowering: method calls are not supported at ${expr.line}:${expr.col}")
@@ -171,6 +180,107 @@ fun requireBoolCondition(condition: IrExpr, what: String, line: Int, col: Int): 
         return condition
     }
     throw Exception("IR lowering: ${what} condition must be Bool at ${line}:${col}")
+}
+
+fun validateWhenArms(arms: List<WhenArm>, requireElse: Bool, line: Int, col: Int): Void {
+    if (arms.size() == 0) {
+        throw Exception("IR lowering: when requires at least one arm at ${line}:${col}")
+    }
+    var seenElse = false
+    for (arms) { i, arm ->
+        if (arm.isElse) {
+            if (seenElse) {
+                throw Exception("IR lowering: duplicate when else arm at ${line}:${col}")
+            }
+            seenElse = true
+            if (i + 1 != arms.size()) {
+                throw Exception("IR lowering: when else arm must be last at ${line}:${col}")
+            }
+        } else if (arm.conditions.size() == 0) {
+            throw Exception("IR lowering: when arm requires a condition at ${line}:${col}")
+        }
+    }
+    if (requireElse && !seenElse) {
+        throw Exception("IR lowering: when expression requires an else arm at ${line}:${col}")
+    }
+}
+
+fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<IrExpr> {
+    val conditions = MutableList<IrExpr>()
+    for (arm.conditions) { conditionExpr ->
+        val lowered = lowerExpr(conditionExpr, ctx)
+        if (subject == null) {
+            conditions.add(requireBoolCondition(lowered, "when", conditionExpr.line, conditionExpr.col))
+        } else {
+            conditions.add(lowered)
+        }
+    }
+    return conditions.freeze()
+}
+
+fun lowerWhenExpr(expr: Expr, ctx: IrLowerer): IrExpr {
+    val subjectExpr = expr.subject
+    var subject: IrExpr? = null
+    if (subjectExpr != null) {
+        subject = lowerExpr(subjectExpr, ctx)
+    }
+    validateWhenArms(expr.arms, true, expr.line, expr.col)
+    val arms = MutableList<IrWhenArm>()
+    for (expr.arms) { arm ->
+        val conditions = lowerWhenConditions(arm, subject, ctx)
+        val body = MutableList<IrStmt>()
+        var result: IrExpr? = null
+        val armExpr = arm.expr
+        if (armExpr != null) {
+            result = lowerExpr(armExpr, ctx)
+        } else {
+            val statements = arm.statements
+            if (statements.size() == 0) {
+                throw Exception("IR lowering: when arm block must end with an expression at ${expr.line}:${expr.col}")
+            }
+            val last = statements.get(statements.size() - 1)
+            if (last.kind != StmtKind.Expression) {
+                throw Exception("IR lowering: when arm block must end with an expression at ${last.line}:${last.col}")
+            }
+            val lastExpr = requireLowerExpr(last.expr, "IR lowering: missing when arm expression at ${last.line}:${last.col}")
+            val prefix = MutableList<Stmt>()
+            for (statements) { i, statement ->
+                if (i + 1 < statements.size()) {
+                    prefix.add(statement)
+                }
+            }
+            ctx.pushScope()
+            lowerInto(prefix.freeze(), ctx, body)
+            result = lowerExpr(lastExpr, ctx)
+            ctx.popScope()
+        }
+        arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), result))
+    }
+    return irWhenExpr(subject, arms.freeze())
+}
+
+fun lowerWhenStmt(stmt: Stmt, ctx: IrLowerer): IrStmt {
+    val subjectExpr = stmt.expr
+    var subject: IrExpr? = null
+    if (subjectExpr != null) {
+        subject = lowerExpr(subjectExpr, ctx)
+    }
+    validateWhenArms(stmt.arms, false, stmt.line, stmt.col)
+    val arms = MutableList<IrWhenArm>()
+    for (stmt.arms) { arm ->
+        val conditions = lowerWhenConditions(arm, subject, ctx)
+        val body = MutableList<IrStmt>()
+        val armExpr = arm.expr
+        if (armExpr != null) {
+            body.add(irExprStmt(lowerExpr(armExpr, ctx)))
+        } else {
+            ctx.pushScope()
+            lowerInto(arm.statements, ctx, body)
+            ctx.popScope()
+        }
+        arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), null))
+    }
+    return irWhenStmt(subject, arms.freeze())
 }
 
 fun lowerInto(statements: List<Stmt>, ctx: IrLowerer, out: MutableList<IrStmt>): Void {
@@ -206,6 +316,13 @@ fun lowerElseBranch(elseBranch: Stmt?, ctx: IrLowerer): List<IrStmt> {
 }
 
 fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
+    if (stmt.kind == StmtKind.Expression) {
+        val expr = requireLowerExpr(stmt.expr, "IR lowering: missing expression at ${stmt.line}:${stmt.col}")
+        return irExprStmt(lowerExpr(expr, ctx))
+    }
+    if (stmt.kind == StmtKind.When) {
+        return lowerWhenStmt(stmt, ctx)
+    }
     if (stmt.kind == StmtKind.ValDecl || stmt.kind == StmtKind.VarDecl) {
         val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing initializer at ${stmt.line}:${stmt.col}")
         val value = lowerExpr(valueExpr, ctx)

@@ -236,6 +236,66 @@ test "selfhost ir: resolves and lowers same-module calls" {
     }
 }
 
+test "selfhost ir: lowers when expressions and statements" {
+    val module = lowerProgram(parse("fun choose(x: Int): Int {\nreturn when (x) {\n1, 2 -> x + 1\nelse -> {\nval y = x - 1\ny\n}\n}\n}\nfun classify(n: Int): Int {\nvar out = 0\nwhen {\nn < 0 -> {\nout = n - 1\n}\nelse -> {\nout = n\n}\n}\nreturn out\n}"))
+    assert(module.functions.size() == 2)
+
+    val choose = module.functions.get(0)
+    val ret = choose.body.get(0)
+    assert(ret.kind == IrStmtKind.Return)
+    val whenExpr = ret.value
+    if (whenExpr != null) {
+        assert(whenExpr.kind == IrExprKind.When)
+        val subject = whenExpr.subject
+        if (subject != null) {
+            assert(subject.kind == IrExprKind.Param)
+            assert(subject.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+        assert(whenExpr.arms.size() == 2)
+        val firstArm = whenExpr.arms.get(0)
+        assert(firstArm.isElse == false)
+        assert(firstArm.conditions.size() == 2)
+        assert(firstArm.body.size() == 0)
+        val firstResult = firstArm.result
+        if (firstResult != null) {
+            assert(firstResult.kind == IrExprKind.Binary)
+            assert(firstResult.op == IrOperator.Add)
+        } else {
+            assert(false)
+        }
+        val elseArm = whenExpr.arms.get(1)
+        assert(elseArm.isElse == true)
+        assert(elseArm.body.size() == 1)
+        assert(elseArm.body.get(0).kind == IrStmtKind.VarDecl)
+        val elseResult = elseArm.result
+        if (elseResult != null) {
+            assert(elseResult.kind == IrExprKind.Local)
+            assert(elseResult.localIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val classify = module.functions.get(1)
+    assert(classify.body.size() == 3)
+    val whenStmt = classify.body.get(1)
+    assert(whenStmt.kind == IrStmtKind.When)
+    assert(whenStmt.subject == null)
+    assert(whenStmt.arms.size() == 2)
+    val condArm = whenStmt.arms.get(0)
+    assert(condArm.conditions.size() == 1)
+    assert(condArm.conditions.get(0).kind == IrExprKind.Binary)
+    assert(condArm.conditions.get(0).op == IrOperator.Lt)
+    assert(condArm.body.size() == 1)
+    assert(condArm.body.get(0).kind == IrStmtKind.Assign)
+    assert(whenStmt.arms.get(1).isElse == true)
+    assert(whenStmt.arms.get(1).body.size() == 1)
+}
+
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
     expectLowerError("fun f(): Int = true", "unsupported expression")
@@ -247,6 +307,10 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(): Int = missing()", "unknown function 'missing'")
     expectLowerError("fun add(a: Int, b: Int): Int = a + b\nfun f(): Int = add(1)", "expects 2 argument(s), got 1")
     expectLowerError("fun f(x: Int): Int = x.abs()", "method calls are not supported")
+    expectLowerError("fun f(x: Int): Int = when (x) {\n1 -> 2\n}", "when expression requires an else arm")
+    expectLowerError("fun f(x: Int): Int = when (x) {\nelse -> 1\n1 -> 2\n}", "when else arm must be last")
+    expectLowerError("fun f(x: Int): Int = when (x) {\n}\n", "when requires at least one arm")
+    expectLowerError("fun f(x: Int): Int {\nwhen {\nx -> {\nreturn 1\n}\n}\nreturn 0\n}", "when condition must be Bool")
     expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
     expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
     expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")

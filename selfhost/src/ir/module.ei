@@ -10,7 +10,8 @@ enum IrExprKind {
     Local,
     Unary,
     Binary,
-    Call
+    Call,
+    When
 }
 
 enum IrOperator {
@@ -37,7 +38,9 @@ type IrExpr(
     val left: IrExpr? = null,
     val right: IrExpr? = null,
     val callName: String = "",
-    val args: List<IrExpr> = []
+    val args: List<IrExpr> = [],
+    val subject: IrExpr? = null,
+    val arms: List<IrWhenArm> = []
 )
 
 fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
@@ -52,11 +55,15 @@ fun irBinary(op: IrOperator, left: IrExpr, right: IrExpr): IrExpr = IrExpr(kind 
 
 fun irCall(callName: String, args: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.Call, callName = callName, args = args)
 
+fun irWhenExpr(subject: IrExpr?, arms: List<IrWhenArm>): IrExpr = IrExpr(kind = IrExprKind.When, subject = subject, arms = arms)
+
 enum IrStmtKind {
     VarDecl,
     Assign,
+    Expression,
     If,
     While,
+    When,
     Return
 }
 
@@ -67,7 +74,9 @@ type IrStmt(
     val value: IrExpr? = null,
     val condition: IrExpr? = null,
     val body: List<IrStmt> = [],
-    val elseBody: List<IrStmt> = []
+    val elseBody: List<IrStmt> = [],
+    val subject: IrExpr? = null,
+    val arms: List<IrWhenArm> = []
 )
 
 fun irVarDecl(index: Int, name: String, value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.VarDecl, localIndex = index, name = name, value = value)
@@ -79,6 +88,19 @@ fun irIf(condition: IrExpr, body: List<IrStmt>, elseBody: List<IrStmt>): IrStmt 
 fun irWhile(condition: IrExpr, body: List<IrStmt>): IrStmt = IrStmt(kind = IrStmtKind.While, condition = condition, body = body)
 
 fun irReturn(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Return, value = value)
+
+fun irExprStmt(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Expression, value = value)
+
+fun irWhenStmt(subject: IrExpr?, arms: List<IrWhenArm>): IrStmt = IrStmt(kind = IrStmtKind.When, subject = subject, arms = arms)
+
+type IrWhenArm(
+    val conditions: List<IrExpr> = [],
+    val isElse: Bool = false,
+    val body: List<IrStmt> = [],
+    val result: IrExpr? = null
+)
+
+fun irWhenArm(conditions: List<IrExpr>, isElse: Bool, body: List<IrStmt>, result: IrExpr?): IrWhenArm = IrWhenArm(conditions = conditions, isElse = isElse, body = body, result = result)
 
 type IrFunction(
     val name: String,
