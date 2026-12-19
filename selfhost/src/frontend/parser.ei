@@ -112,7 +112,7 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
             if (match(TokenKind.LParen)) {
                 val args = MutableList<Expr>()
                 if (!check(TokenKind.RParen)) {
-                    while (true) {
+                    loop {
                         args.add(parseExpression())
                         if (!match(TokenKind.Comma)) {
                             leave
@@ -164,7 +164,7 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
 
     fun parseShift(): Expr {
         var left = parseAdditive()
-        while (true) {
+        loop {
             if (check(TokenKind.ShiftLeft)) {
                 val op = advance()
                 val right = parseAdditive()
@@ -365,7 +365,7 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
         expect(TokenKind.LParen, "'('")
         val params = MutableList<Param>()
         if (!check(TokenKind.RParen)) {
-            while (true) {
+            loop {
                 params.add(parseParam())
                 if (!match(TokenKind.Comma)) {
                     leave
@@ -396,7 +396,7 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
         expect(TokenKind.LBrace, "'{' after 'import'")
         val symbols = MutableList<String>()
         if (!check(TokenKind.RBrace)) {
-            while (true) {
+            loop {
                 symbols.add(expect(TokenKind.Identifier, "imported symbol name").lexeme)
                 if (!match(TokenKind.Comma)) {
                     leave

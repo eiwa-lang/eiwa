@@ -295,7 +295,7 @@ type Lexer(
 
     fun lexAll(): List<Token> {
         val tokens = MutableList<Token>()
-        while (true) {
+        loop {
             val token = scanToken()
             tokens.add(token)
             if (token.kind == TokenKind.Eof) {
