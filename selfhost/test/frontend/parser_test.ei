@@ -406,3 +406,52 @@ test "selfhost parser: AST nodes carry source positions" {
     }
     assert(statements.get(2).line == 6)
 }
+
+test "selfhost parser: top-level imports, init and test blocks" {
+    val program = parse("import { Foo, Bar } from \"std.core\"\nimport {} from \".local\"\ninit {\nval x = 1\n}\ntest \"adds\" {\nassert(x)\n}\nfun helper(): Int = 1")
+    assert(program.imports.size() == 2)
+    assert(program.imports.get(0).symbols.size() == 2)
+    assert(program.imports.get(0).symbols.get(0) == "Foo")
+    assert(program.imports.get(0).symbols.get(1) == "Bar")
+    assert(program.imports.get(0).modulePath == "std.core")
+    assert(program.imports.get(0).line == 1)
+    assert(program.imports.get(1).symbols.size() == 0)
+    assert(program.imports.get(1).modulePath == ".local")
+
+    assert(program.init != null)
+    val initBlock = program.init
+    if (initBlock != null) {
+        assert(initBlock.line == 3)
+        assert(initBlock.statements.size() == 1)
+        assert(initBlock.statements.get(0).kind == StmtKind.ValDecl)
+        assert(initBlock.statements.get(0).name == "x")
+    } else {
+        assert(false)
+    }
+
+    assert(program.tests.size() == 1)
+    assert(program.tests.get(0).name == "adds")
+    assert(program.tests.get(0).line == 6)
+    assert(program.tests.get(0).statements.size() == 1)
+    assert(program.tests.get(0).statements.get(0).kind == StmtKind.Expression)
+    assert(program.functions.size() == 1)
+    assert(program.functions.get(0).name == "helper")
+}
+
+test "selfhost parser: duplicate init and unknown top-level declaration are rejected" {
+    var duplicateInit = false
+    try {
+        parse("init {}\ninit {}")
+    } catch {
+        duplicateInit = true
+    }
+    assert(duplicateInit)
+
+    var unknownTopLevel = false
+    try {
+        parse("type Foo(val x: Int)")
+    } catch {
+        unknownTopLevel = true
+    }
+    assert(unknownTopLevel)
+}

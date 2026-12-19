@@ -85,6 +85,26 @@ fun leaveStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = Stm
 
 fun blockStmt(statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Block, statements = statements, line = line, col = col)
 
+type ImportDecl(
+    val symbols: List<String>,
+    val modulePath: String,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
+type TestDecl(
+    val name: String,
+    val statements: List<Stmt>,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
+type InitDecl(
+    val statements: List<Stmt>,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
 type Param(val name: String, val typeName: String)
 
 enum FunBodyKind {
@@ -109,4 +129,9 @@ type FunDecl(
     val col: Int = 0
 )
 
-type Program(val functions: List<FunDecl>)
+type Program(
+    val functions: List<FunDecl>,
+    val imports: List<ImportDecl> = [],
+    val tests: List<TestDecl> = [],
+    val init: InitDecl? = null
+)

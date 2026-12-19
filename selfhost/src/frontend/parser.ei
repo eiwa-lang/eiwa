@@ -10,10 +10,13 @@ import {
     FunBody,
     FunBodyKind,
     FunDecl,
+    ImportDecl,
+    InitDecl,
     Param,
     Program,
     Stmt,
     StmtKind,
+    TestDecl,
     assignStmt,
     binaryExpr,
     blockStmt,
@@ -389,12 +392,64 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
         return FunDecl(name = name, params = params.freeze(), returnType = returnType, body = body, line = funToken.line, col = funToken.col)
     }
 
+    fun parseImport(): ImportDecl {
+        val token = expect(TokenKind.Import, "'import'")
+        expect(TokenKind.LBrace, "'{' after 'import'")
+        val symbols = MutableList<String>()
+        if (!check(TokenKind.RBrace)) {
+            var more = true
+            while (more) {
+                symbols.add(expect(TokenKind.Identifier, "imported symbol name").lexeme)
+                more = match(TokenKind.Comma)
+            }
+        }
+        expect(TokenKind.RBrace, "'}' after import symbols")
+        expect(TokenKind.From, "'from' after import symbols")
+        val pathToken = expect(TokenKind.StringLiteral, "module path string")
+        val modulePath = pathToken.lexeme.substring(1, pathToken.lexeme.length - 1)
+        return ImportDecl(symbols = symbols.freeze(), modulePath = modulePath, line = token.line, col = token.col)
+    }
+
+    fun parseTest(): TestDecl {
+        val token = expect(TokenKind.Test, "'test'")
+        val nameToken = expect(TokenKind.StringLiteral, "test description string")
+        val name = nameToken.lexeme.substring(1, nameToken.lexeme.length - 1)
+        val statements = parseBlock()
+        return TestDecl(name = name, statements = statements, line = token.line, col = token.col)
+    }
+
+    fun parseInit(): InitDecl {
+        val token = advance()
+        val statements = parseBlock()
+        return InitDecl(statements = statements, line = token.line, col = token.col)
+    }
+
+    fun isInitStart(): Bool = check(TokenKind.Identifier) && peek().lexeme == "init" && peekNext().kind == TokenKind.LBrace
+
     fun parseProgram(): Program {
         val functions = MutableList<FunDecl>()
+        val imports = MutableList<ImportDecl>()
+        val tests = MutableList<TestDecl>()
+        var initDecl: InitDecl? = null
         while (!atEnd()) {
-            functions.add(parseFun())
+            if (check(TokenKind.Fun)) {
+                functions.add(parseFun())
+            } else if (check(TokenKind.Import)) {
+                imports.add(parseImport())
+            } else if (check(TokenKind.Test)) {
+                tests.add(parseTest())
+            } else if (isInitStart()) {
+                if (initDecl != null) {
+                    val token = peek()
+                    throw Exception("Duplicate init block at ${token.line}:${token.col}")
+                }
+                initDecl = parseInit()
+            } else {
+                val token = peek()
+                throw Exception("Expected top-level declaration at ${token.line}:${token.col}")
+            }
         }
-        return Program(functions.freeze())
+        return Program(functions = functions.freeze(), imports = imports.freeze(), tests = tests.freeze(), init = initDecl)
     }
 }
 

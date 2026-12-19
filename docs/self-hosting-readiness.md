@@ -1,7 +1,7 @@
 # Self-Hosting Readiness
 
-Status: **Stage 0 (Zig compiler) — not ready to start Stage 1; ready to start de-risking.**
-Snapshot: 2026-12-17. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
+Status: **Stage 0 (Zig compiler) — de-risking mostly done on macOS; `selfhost/` has LLVM wrapper slices + lexer/AST/parser starter; not ready for full Stage 1 (Linux Slice 0 pending, AST lowering/typechecker/driver pending).**
+Snapshot: 2026-12-19. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
 
 This doc records what is verified today, what blocks self-hosting, and the next concrete step. It is a living doc: update it when a gap closes or the stage label changes (same PR as the stage bump).
 
@@ -9,17 +9,17 @@ This doc records what is verified today, what blocks self-hosting, and the next 
 
 The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification, diagnostics API deferred until the first self-hosted consumer (ADR 83), and extending the golden corpus to the real CLI/LSP graph.
 
-So: do **not** start porting passes. Verify Slice 0 on Linux first, then start the slice ladder; the diagnostics API lands together with the first self-hosted frontend.
+So: the macOS de-risking gates are largely green and `selfhost/` has experimental starter slices (LLVM C API wrappers + lexer/AST/parser); verify Slice 0 on Linux and close the still-open Stage 1 gates before replacing the Zig compiler. The diagnostics API lands with the first real self-hosted consumer, and the slice ladder still needs AST lowering and golden parity.
 
 | Gate | State | Confidence |
 |---|---|---|
 | Lexical/syntactic/semantic stability | OK | high |
-| Module/package/import behaviour | OK (`cli/src/main.ei` in Eiwa, `eiwa.yaml`) | high |
+| Module/package/import behaviour | OK (`cli/src/main.ei` in Eiwa, `eiwa.yaml`; package-aware root-relative imports, ADR 85) | high |
 | Type system + generics | OK (monomorphization in `type_checker/`) | high |
 | Diagnostics + source locations | Zig engine only (ADR 49); Eiwa API deferred to first self-hosted consumer (ADR 83) | low |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 82) | high |
 | Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1091 native tests pass on 2026-12-18 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
+| Test coverage | 1093 native tests pass on 2026-12-19 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,8 +29,8 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # ALL 1091 passed (httpbin reachable), 2026-12-18
-(cd selfhost && ../bin/eiwac test)                # selfhost package tests (36 tests, package-local imports)
+./bin/eiwac test                                   # ALL 1093 passed (httpbin reachable), 2026-12-19
+(cd selfhost && ../bin/eiwac test)                # selfhost package tests (38 tests, package-local imports)
 ./bin/eiwac test samples/tests/fixtures/package_root/test/package_root_test.ei  # nested package root-relative imports (ADR 85)
 ./bin/eiwac test selfhost/test/backend/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
 ./bin/eiwac test selfhost/test/backend/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
@@ -43,7 +43,7 @@ So: do **not** start porting passes. Verify Slice 0 on Linux first, then start t
 ./bin/eiwac test selfhost/test/backend/llvm_calls_test.ei   # function calls + array types (2 tests)
 ./bin/eiwac test selfhost/test/backend/llvm_exceptions_test.ei  # exception frame shape + setjmp/longjmp decls (1 test)
 ./bin/eiwac test selfhost/test/frontend/lexer_test.ei        # Eiwa lexer (5 tests)
-./bin/eiwac test selfhost/test/frontend/parser_test.ei       # Eiwa AST/parser (11 tests)
+./bin/eiwac test selfhost/test/frontend/parser_test.ei       # Eiwa AST/parser (13 tests)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
 sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 84)
@@ -113,7 +113,7 @@ If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → 
 
 Layout do pacote: `selfhost/src/support/` (primitivos compartilhados, `ascii.ei`), `selfhost/src/frontend/` (`token.ei` com `TokenKind`/`Token`, `lexer.ei`, `ast.ei`, `parser.ei`) e `selfhost/src/backend/` (`llvm_native.ei`, `llvm.ei`, `link.ei`); testes espelham as camadas em `selfhost/test/frontend/` e `selfhost/test/backend/`. Imports de `selfhost/src` usam a raiz do pacote (`".support.ascii"`, `".frontend.lexer"`); testes em `selfhost/test` usam `".src.frontend.lexer"` / `".src.backend.llvm"` e rodam dentro do pacote com `cd selfhost && ../bin/eiwac test` (a suíte da raiz também cobre via resolução package-aware; ADR 85).
 
-`selfhost/src/frontend/lexer.ei`: primeiro slice do frontend (`Lexer`, `lex`; `TokenKind`/`Token` em `selfhost/src/frontend/token.ei`). Agora cobre o conjunto completo de keywords e símbolos do lexer Stage 0 (incluindo `!is`, brackets, `?`/`?.`/`?:`, `!!`, bitwise/shift/logical, `->`, bool literal), comentários `//`, literais int/double/string com escapes e interpolação `${...}` (chaves aninhadas/strings internas como um único `StringLiteral`), usando constantes nomeadas `Ascii` em `selfhost/src/support/ascii.ei` para bytes; erros (string não terminada, caractere desconhecido) lançam `Exception` com posição. Testes em `selfhost/test/frontend/lexer_test.ei` (5 blocos: posições/tokens, todos os keywords, todos os símbolos, interpolação, comentários/doubles/erros). AST/parser starter em `selfhost/src/frontend/ast.ei` (`Expr`/`ExprKind` com literais int/double/string/bool, `Identifier`, `Unary`, `Binary`, `Call`; `Stmt`/`StmtKind` com `Expression`, `ValDecl`, `VarDecl`, `Assign`, `Return`, `If`, `While`, `Leave`, `Block`; `Param`, `FunBody`, `FunDecl`, `Program`) e `selfhost/src/frontend/parser.ei` (`fun name(params): Type` com corpo `= expr` ou bloco `{ ... }`, `val`/`var` com tipo opcional, atribuição, `return`/`leave` com limite de linha e valor opcional, `if`/`else if`/`else`, `while`, chamadas e expressões com unário `-`/`!`/`~`, `* / %`, `+ -`, shifts `<<`/`>>`, bitwise `&`/`^`/`|`, comparações, `== !=`, `&&`, `||`, parênteses; nós AST com `line`/`col`; erros posicionados), com `selfhost/test/frontend/parser_test.ei` (11 blocos). Pendente: gramática completa (tipos/contracts/unions, arrays/for/when/try/interpolação), typechecker/lowering e driver `selfhost/src/main.ei`.
+`selfhost/src/frontend/lexer.ei`: primeiro slice do frontend (`Lexer`, `lex`; `TokenKind`/`Token` em `selfhost/src/frontend/token.ei`). Agora cobre o conjunto completo de keywords e símbolos do lexer Stage 0 (incluindo `!is`, brackets, `?`/`?.`/`?:`, `!!`, bitwise/shift/logical, `->`, bool literal), comentários `//`, literais int/double/string com escapes e interpolação `${...}` (chaves aninhadas/strings internas como um único `StringLiteral`), usando constantes nomeadas `Ascii` em `selfhost/src/support/ascii.ei` para bytes; erros (string não terminada, caractere desconhecido) lançam `Exception` com posição. Testes em `selfhost/test/frontend/lexer_test.ei` (5 blocos: posições/tokens, todos os keywords, todos os símbolos, interpolação, comentários/doubles/erros). AST/parser starter em `selfhost/src/frontend/ast.ei` (`Expr`/`ExprKind` com literais int/double/string/bool, `Identifier`, `Unary`, `Binary`, `Call`; `Stmt`/`StmtKind` com `Expression`, `ValDecl`, `VarDecl`, `Assign`, `Return`, `If`, `While`, `Leave`, `Block`; `ImportDecl`, `TestDecl`, `InitDecl`, `Param`, `FunBody`, `FunDecl`, `Program`) e `selfhost/src/frontend/parser.ei` (`import { ... } from "..."`, blocos `init { ... }` e `test "..." { ... }`, `fun name(params): Type` com corpo `= expr` ou bloco `{ ... }`, `val`/`var` com tipo opcional, atribuição, `return`/`leave` com limite de linha e valor opcional, `if`/`else if`/`else`, `while`, chamadas e expressões com unário `-`/`!`/`~`, `* / %`, `+ -`, shifts `<<`/`>>`, bitwise `&`/`^`/`|`, comparações, `== !=`, `&&`, `||`, parênteses; nós AST com `line`/`col`; erros posicionados), com `selfhost/test/frontend/parser_test.ei` (13 blocos). Pendente: gramática completa (tipos/contracts/unions, arrays/for/when/try/interpolação), typechecker/lowering e driver `selfhost/src/main.ei`.
 
 ## Slice ladder (after Slice 0; one PR each)
 
