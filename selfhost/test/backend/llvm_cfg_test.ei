@@ -117,7 +117,7 @@ test "selfhost slice 3: every integer predicate maps to its opcode" {
 
     var i = 0
     while (i < 10) {
-        val fn = Llvm.addFunction(mod, "cmp_" + names.get(i), fnTy)
+        val fn = Llvm.addFunction(mod, "cmp_${names.get(i)}", fnTy)
         val entry = Llvm.appendBlock(ctx, fn, "entry")
         Llvm.positionAtEnd(builder, entry)
         val a = Llvm.getParam(fn, 0)
@@ -131,7 +131,7 @@ test "selfhost slice 3: every integer predicate maps to its opcode" {
     val ir = Llvm.printToString(mod)
     var j = 0
     while (j < 10) {
-        assert(ir.indexOf("icmp " + names.get(j) + " i64") >= 0)
+        assert(ir.indexOf("icmp ${names.get(j)} i64") >= 0)
         j = j + 1
     }
 

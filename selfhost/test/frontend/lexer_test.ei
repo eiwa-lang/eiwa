@@ -46,14 +46,13 @@ test "selfhost lexer: all symbols and operators" {
 }
 
 test "selfhost lexer: string interpolation stays one string token" {
-    val dollar = "\$"
-    val plain = "\"a " + dollar + "{name} b\""
+    val plain = "\"a \${name} b\""
     val tokens = lex(plain)
     assert(tokens.size() == 2)
     assert(tokens.get(0).kind == TokenKind.StringLiteral)
     assert(tokens.get(0).lexeme == plain)
 
-    val nested = "\"x " + dollar + "{ \"in\" } y\""
+    val nested = "\"x \${ \"in\" } y\""
     val nestedTokens = lex(nested)
     assert(nestedTokens.size() == 2)
     assert(nestedTokens.get(0).kind == TokenKind.StringLiteral)

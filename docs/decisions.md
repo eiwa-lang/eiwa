@@ -1723,4 +1723,4 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 **Cobertura:**
 - `samples/tests/fixtures/package_root/` (`eiwa.yaml`, `src/support/word.ei`, `src/frontend/consumer.ei`, `test/package_root_test.ei`): import `.src.frontend.consumer` e `.support.word` resolvem tanto da raiz quanto de dentro do pacote.
-- `selfhost/test/**/*_test.ei`: 28 testes do pacote rodando com `cd selfhost && ../bin/eiwac test`, e a suíte completa da raiz continua passando.
+- `selfhost/test/**/*_test.ei`: testes do pacote rodando com `cd selfhost && ../bin/eiwac test`, e a suíte completa da raiz continua passando.

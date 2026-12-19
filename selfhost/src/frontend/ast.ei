@@ -3,27 +3,110 @@ import { TokenKind } from ".frontend.token"
 
 enum ExprKind {
     IntLiteral,
+    DoubleLiteral,
+    StringLiteral,
+    BoolLiteral,
     Identifier,
-    Binary
+    Unary,
+    Binary,
+    Call
 }
 
 type Expr(
     val kind: ExprKind,
     val intValue: Int = 0,
+    val boolValue: Bool = false,
+    val text: String = "",
     val name: String = "",
     val op: TokenKind = TokenKind.Identifier,
+    val operand: Expr? = null,
     val left: Expr? = null,
-    val right: Expr? = null
+    val right: Expr? = null,
+    val args: List<Expr> = [],
+    val line: Int = 0,
+    val col: Int = 0
 )
 
-fun intExpr(value: Int): Expr = Expr(ExprKind.IntLiteral, value)
+fun intExpr(value: Int, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.IntLiteral, intValue = value, line = line, col = col)
 
-fun identExpr(name: String): Expr = Expr(ExprKind.Identifier, 0, name)
+fun doubleExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.DoubleLiteral, text = text, line = line, col = col)
 
-fun binaryExpr(op: TokenKind, left: Expr, right: Expr): Expr = Expr(ExprKind.Binary, 0, "", op, left, right)
+fun stringExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.StringLiteral, text = text, line = line, col = col)
+
+fun boolExpr(value: Bool, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.BoolLiteral, boolValue = value, line = line, col = col)
+
+fun identExpr(name: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Identifier, name = name, line = line, col = col)
+
+fun unaryExpr(op: TokenKind, operand: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Unary, op = op, operand = operand, line = line, col = col)
+
+fun binaryExpr(op: TokenKind, left: Expr, right: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Binary, op = op, left = left, right = right, line = line, col = col)
+
+fun callExpr(name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, line = line, col = col)
+
+enum StmtKind {
+    Expression,
+    ValDecl,
+    VarDecl,
+    Assign,
+    Return,
+    If,
+    While,
+    Leave,
+    Block
+}
+
+type Stmt(
+    val kind: StmtKind,
+    val name: String = "",
+    val typeName: String = "",
+    val expr: Expr? = null,
+    val value: Expr? = null,
+    val statements: List<Stmt> = [],
+    val elseBranch: Stmt? = null,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
+fun exprStmt(expr: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Expression, expr = expr, line = line, col = col)
+
+fun valDeclStmt(name: String, typeName: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.ValDecl, name = name, typeName = typeName, value = value, line = line, col = col)
+
+fun varDeclStmt(name: String, typeName: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.VarDecl, name = name, typeName = typeName, value = value, line = line, col = col)
+
+fun assignStmt(name: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Assign, name = name, value = value, line = line, col = col)
+
+fun returnStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Return, value = value, line = line, col = col)
+
+fun ifStmt(condition: Expr, statements: List<Stmt>, elseBranch: Stmt?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.If, expr = condition, statements = statements, elseBranch = elseBranch, line = line, col = col)
+
+fun whileStmt(condition: Expr, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.While, expr = condition, statements = statements, line = line, col = col)
+
+fun leaveStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Leave, value = value, line = line, col = col)
+
+fun blockStmt(statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Block, statements = statements, line = line, col = col)
 
 type Param(val name: String, val typeName: String)
 
-type FunDecl(val name: String, val params: List<Param>, val returnType: String, val body: Expr)
+enum FunBodyKind {
+    Expression,
+    Block
+}
+
+type FunBody(
+    val kind: FunBodyKind,
+    val expr: Expr? = null,
+    val statements: List<Stmt> = [],
+    val line: Int = 0,
+    val col: Int = 0
+)
+
+type FunDecl(
+    val name: String,
+    val params: List<Param>,
+    val returnType: String,
+    val body: FunBody,
+    val line: Int = 0,
+    val col: Int = 0
+)
 
 type Program(val functions: List<FunDecl>)

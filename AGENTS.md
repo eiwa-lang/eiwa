@@ -89,12 +89,12 @@ Dependency and boundary rules:
 - One module per concept, `snake_case` matching its primary export (`ascii.ei` -> `Ascii`, `token.ei` -> `Token`/`TokenKind`, `llvm.ei` -> `Llvm`). Never add catch-all `utils.ei`/`helpers.ei`/`misc.ei`; a shared value type gets its own named module in `support/` (e.g. `span.ei`). Use package-root imports inside `selfhost/src` (`".support.ascii"`, `".frontend.token"`, `".backend.llvm"`).
 - Cohesion before fragmentation: keep small related types together in one module. Split a module when it exceeds roughly 400-500 lines or mixes distinct node/grammar categories; planned splits follow acyclic order, e.g. `frontend/parser/{core,declaration,statement,expression}.ei` and `frontend/ast/{expr,decl,stmt}.ei`. Never pre-create empty files.
 - Tests mirror layers: `selfhost/test/<layer>/<module>_test.ei` (currently `frontend/`, `backend/`; future `sema/`, `ir/`, `driver/`), importing `.src.<layer>.<module>`. Unit-test each module there; C fixtures stay beside the declaring test (`@Source("./call_ptr.c")` -> `test/backend/call_ptr.c`). Run package tests inside `cd selfhost && ../bin/eiwac test`; repo-root `./bin/eiwac test` also runs them via package-aware root-relative resolution (nearest ancestor `eiwa.yaml`, with `src/` fallback; ADR 85).
-- Add `std.*` imports only where the module needs them; keep dependencies one-way and minimal. Apply rule 10 everywhere: named constants/typed enums (`Ascii.LParen`, typed `: Int` enums for C codes), never raw byte/ABI literals.
+- Add `std.*` imports only where the module needs them; keep dependencies one-way and minimal. Follow the Eiwa MCP rules when writing selfhost code: `get_syntax_rules` for strict syntax and `get_doc_topic("idioms")` for non-normative style suggestions (string templates, implicit `this.`, no magic numbers).
 
 ---
 
 ## 📚 Documentation Index
-> Consult these files **on-demand**, not necessarily at the start of every session.
+> Consult these files **on-demand**, not necessarily at the start of every session. Language syntax rules live in the Eiwa MCP (`get_syntax_rules`, `get_doc_topic`, `get_tour_section`) and style suggestions in `get_doc_topic("idioms")`; read them before writing Eiwa code.
 
 * [docs/architecture.md](docs/architecture.md): Compiler module layout and architectural decisions. Read when understanding the compilation pipeline or reorganizing modules.
 * [docs/decisions.md](docs/decisions.md): ADRs (Architecture Decision Records). **Read before introducing new patterns or changing existing decisions** to avoid rework.
@@ -137,7 +137,6 @@ Eiwa has **NO implementation inheritance** (`class`, `open`, `abstract`, and `ov
 7. **Composition Type System:** NEVER use `class`, `open`, `abstract`, or `override`. Always use `type`, `contract`, `skill`, `object`, and `implement`.
 8. **No Comments by Default:** Do not write comments in code. Keep a comment only when its absence would cause real confusion (e.g. an ABI quirk, a magic constant with non-obvious meaning) or the code is genuinely complex — one short line explaining why, not what.
 9. **Idiomatic Eiwa First:** Prefer elvis `?:`, smart casts and `when` over manual null/empty checks; use typed enum values (`enum E: Int { V = ... }` + `.value`) instead of `when`/`ordinal` mapping helpers for external codes; never use `!!` when the compiler already narrowed; spawn processes with argument lists (`Process.spawn(exe, args)`), not shell strings; reuse existing helpers before duplicating; in compiler hot paths measure before trading clarity for micro-optimization.
-10. **No Magic Numbers:** Do not leave unexplained numeric literals in code (e.g. ASCII byte codes, ABI/LLVM enum codes, buffer sizes). Use a named constant, a typed enum value, or a small helper; literal `0`/`1`/`-1` are acceptable only when self-evident (index start, reset, sign).
 
 ---
 

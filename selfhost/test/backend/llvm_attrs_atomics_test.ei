@@ -92,7 +92,7 @@ test "selfhost slice 5: integer atomicrmw operations" {
 
     var i = 0
     while (i < 11) {
-        val fn = Llvm.addFunction(mod, "rmw_" + names.get(i), fnTy)
+        val fn = Llvm.addFunction(mod, "rmw_${names.get(i)}", fnTy)
         val entry = Llvm.appendBlock(ctx, fn, "entry")
         Llvm.positionAtEnd(builder, entry)
         val p = Llvm.getParam(fn, 0)
@@ -106,7 +106,7 @@ test "selfhost slice 5: integer atomicrmw operations" {
     val ir = Llvm.printToString(mod)
     var j = 0
     while (j < 11) {
-        assert(ir.indexOf("atomicrmw " + names.get(j) + " ptr") >= 0)
+        assert(ir.indexOf("atomicrmw ${names.get(j)} ptr") >= 0)
         j = j + 1
     }
     assert(ir.indexOf("seq_cst") >= 0)
