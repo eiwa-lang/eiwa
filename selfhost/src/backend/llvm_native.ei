@@ -115,6 +115,24 @@ lib NativeLLVM {
     @Alias("LLVMBuildAdd")
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
 
+    @Alias("LLVMBuildNot")
+    fun buildNot(builder: Pointer, value: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildAnd")
+    fun buildAnd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildOr")
+    fun buildOr(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildXor")
+    fun buildXor(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildShl")
+    fun buildShl(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildAShr")
+    fun buildAShr(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
     @Alias("LLVMBuildICmp")
     fun buildICmp(builder: Pointer, @Int32 predicate: Int, lhs: Pointer, rhs: Pointer, name: String): Pointer
 

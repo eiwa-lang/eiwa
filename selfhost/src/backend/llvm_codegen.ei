@@ -1,0 +1,110 @@
+import { Standard } from "std.core"
+import { Exception } from "std.exceptions"
+import { Llvm } from ".backend.llvm"
+import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator } from ".ir.module"
+
+
+fun irMangledName(fn: IrFunction): String {
+    var name = fn.name
+    for (fn.paramTypes) { paramType ->
+        name = "${name}_${paramType.value}"
+    }
+    return name
+}
+
+fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
+    val shiftMask: Int = 63
+    if (op == IrOperator.Add) {
+        return Llvm.buildAdd(builder, lhs, rhs, "addtmp")
+    }
+    if (op == IrOperator.BitAnd) {
+        return Llvm.buildAnd(builder, lhs, rhs, "bitandtmp")
+    }
+    if (op == IrOperator.BitOr) {
+        return Llvm.buildOr(builder, lhs, rhs, "bitortmp")
+    }
+    if (op == IrOperator.BitXor) {
+        return Llvm.buildXor(builder, lhs, rhs, "bitxortmp")
+    }
+    if (op == IrOperator.ShiftLeft) {
+        val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "shlmask")
+        return Llvm.buildShl(builder, lhs, count, "shltmp")
+    }
+    if (op == IrOperator.ShiftRight) {
+        val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "ashrmask")
+        return Llvm.buildAShr(builder, lhs, count, "ashrtmp")
+    }
+    throw Exception("IR codegen: unsupported binary operator")
+}
+
+fun emitIrExpr(builder: Pointer, i64: Pointer, fn: Pointer, expr: IrExpr): Pointer {
+    if (expr.kind == IrExprKind.IntLiteral) {
+        return Llvm.constInt(i64, expr.intValue)
+    }
+    if (expr.kind == IrExprKind.Param) {
+        return Llvm.getParam(fn, expr.paramIndex)
+    }
+    if (expr.kind == IrExprKind.Unary) {
+        val operand = expr.operand
+        if (operand == null) {
+            throw Exception("IR codegen: missing unary operand")
+        }
+        val value = emitIrExpr(builder, i64, fn, operand)
+        if (expr.op == IrOperator.BitNot) {
+            return Llvm.buildNot(builder, value, "bittmp")
+        }
+        throw Exception("IR codegen: unsupported unary operator")
+    }
+    if (expr.kind == IrExprKind.Binary) {
+        val left = expr.left
+        val right = expr.right
+        if (left == null || right == null) {
+            throw Exception("IR codegen: missing binary operand")
+        }
+        val lhs = emitIrExpr(builder, i64, fn, left)
+        val rhs = emitIrExpr(builder, i64, fn, right)
+        return emitIrBinary(builder, i64, lhs, rhs, expr.op)
+    }
+    throw Exception("IR codegen: unsupported expression")
+}
+
+fun emitIrFunction(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: IrFunction): Void {
+    val paramCount = fn.paramTypes.size()
+    var params: Pointer = null
+    if (paramCount > 0) {
+        params = Standard.gcMalloc(paramCount * 8)
+        repeat(paramCount) { i ->
+            Standard.storeInt64(params + i * 8, i64 as Int)
+        }
+    }
+    val fnTy = Llvm.functionType(i64, params, paramCount)
+    val fnValue = Llvm.addFunction(mod, irMangledName(fn), fnTy)
+    val entry = Llvm.appendBlock(ctx, fnValue, "entry")
+    Llvm.positionAtEnd(builder, entry)
+    val result = emitIrExpr(builder, i64, fnValue, fn.body)
+    Llvm.buildRet(builder, result)
+}
+
+object LlvmCodegen {
+    fun emit(module: IrModule): String {
+        val ctx = Llvm.contextCreate()
+        val mod = Llvm.moduleCreate("eiwa", ctx)
+        val builder = Llvm.createBuilder(ctx)
+        val i64 = Llvm.int64Type(ctx)
+        for (module.functions) { fn ->
+            emitIrFunction(ctx, mod, builder, i64, fn)
+        }
+        val err = Llvm.verify(mod)
+        if (err != null) {
+            Llvm.disposeBuilder(builder)
+            Llvm.disposeModule(mod)
+            Llvm.contextDispose(ctx)
+            throw Exception("LLVM verification failed: ${err}")
+        }
+        val ir = Llvm.printToString(mod)
+        Llvm.disposeBuilder(builder)
+        Llvm.disposeModule(mod)
+        Llvm.contextDispose(ctx)
+        return ir
+    }
+}

@@ -179,6 +179,18 @@ object Llvm {
 
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
 
+    fun buildNot(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildNot(builder, value, name)
+
+    fun buildAnd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAnd(builder, lhs, rhs, name)
+
+    fun buildOr(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildOr(builder, lhs, rhs, name)
+
+    fun buildXor(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildXor(builder, lhs, rhs, name)
+
+    fun buildShl(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildShl(builder, lhs, rhs, name)
+
+    fun buildAShr(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAShr(builder, lhs, rhs, name)
+
     fun buildICmp(builder: Pointer, predicate: IntPredicate, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildICmp(builder, predicate.value, lhs, rhs, name)
 
     fun buildBr(builder: Pointer, dest: Pointer): Pointer = NativeLLVM.buildBr(builder, dest)

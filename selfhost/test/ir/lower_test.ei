@@ -1,0 +1,68 @@
+import { Exception } from "std.exceptions"
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { lowerProgram } from ".src.ir.lower"
+import { IrExprKind, IrOperator, IrType } from ".src.ir.module"
+
+fun expectLowerError(source: String, expectedFragment: String): Void {
+    var caught = false
+    var message = ""
+    try {
+        lowerProgram(parse(source))
+    } catch (e: Exception) {
+        caught = true
+        message = e.message()
+    }
+    assert(caught)
+    assert(message.indexOf(expectedFragment) >= 0)
+}
+
+test "selfhost ir: lowers Int arithmetic and bitwise functions" {
+    val module = lowerProgram(parse("fun GoldenAdd(a: Int, b: Int): Int = a + b\nfun GoldenBits(a: Int, b: Int): Int {\nreturn ((a & b) | (a << 2)) ^ (b >> 1)\n}\nfun GoldenNot(a: Int): Int = ~a"))
+    assert(module.functions.size() == 3)
+
+    val add = module.functions.get(0)
+    assert(add.name == "GoldenAdd")
+    assert(add.paramTypes.size() == 2)
+    assert(add.paramTypes.get(0) == IrType.IntType)
+    assert(add.paramTypes.get(1) == IrType.IntType)
+    assert(add.returnType == IrType.IntType)
+    assert(add.body.kind == IrExprKind.Binary)
+    assert(add.body.op == IrOperator.Add)
+    val left = add.body.left
+    val right = add.body.right
+    if (left != null && right != null) {
+        assert(left.kind == IrExprKind.Param)
+        assert(left.paramIndex == 0)
+        assert(right.kind == IrExprKind.Param)
+        assert(right.paramIndex == 1)
+    } else {
+        assert(false)
+    }
+
+    val bits = module.functions.get(1)
+    assert(bits.body.kind == IrExprKind.Binary)
+    assert(bits.body.op == IrOperator.BitXor)
+    assert(bits.paramTypes.size() == 2)
+
+    val notFn = module.functions.get(2)
+    assert(notFn.name == "GoldenNot")
+    assert(notFn.paramTypes.size() == 1)
+    assert(notFn.body.kind == IrExprKind.Unary)
+    assert(notFn.body.op == IrOperator.BitNot)
+    val operand = notFn.body.operand
+    if (operand != null) {
+        assert(operand.kind == IrExprKind.Param)
+        assert(operand.paramIndex == 0)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: rejects unsupported functions and expressions" {
+    expectLowerError("fun f(a: Double): Double = a", "only supports Int")
+    expectLowerError("fun f(): Int = true", "unsupported expression")
+    expectLowerError("fun f(a: Int): Int = a - 1", "unsupported binary operator")
+    expectLowerError("fun f(a: Int): Int {\nval x = 1\nreturn x\n}", "single return")
+    expectLowerError("fun f(a: Int): Int = missing", "unknown parameter")
+}
