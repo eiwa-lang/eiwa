@@ -69,6 +69,20 @@ test "selfhost checker: rejects array literals and for loops explicitly" {
     expectTypeError("fun bad(): Void {\nthrow 1\n}", "throw statements are not supported")
     expectTypeError("fun bad(): Void {\nval x = try {\n1\n} catch {\n2\n}\n}", "try expressions are not supported")
     expectTypeError("fun bad(): Int {\nreturn throw 1\n}", "throw expressions are not supported")
-    expectTypeError("fun bad(): Int {\nreturn when (1) {\nelse -> 1\n}\n}", "when expressions are not supported")
-    expectTypeError("fun bad(): Void {\nwhen (1) {\nelse -> 1\n}\n}", "when statements are not supported")
+}
+
+test "selfhost checker: when statements and expressions types" {
+    checkSource("fun choose(x: Int): Int = when (x) {\n1, 2 -> x + 1\nelse -> {\nval y = x - 1\ny\n}\n}\nfun classify(n: Int): Int {\nvar out = 0\nwhen {\nn < 0 -> {\nout = n - 1\n}\nelse -> {\nout = n\n}\n}\nreturn out\n}\nfun label(s: String): Int {\nval x = when (s) {\n\"a\" -> 1\nelse -> 2\n}\nreturn x\n}\nfun number(x: Int): Double = when (x) {\n1 -> 1.0\nelse -> 2\n}")
+
+    checkSource("fun pick(x: Int): Int {\nwhen (x) {\n1 -> {\nreturn 10\n}\nelse -> {\nreturn 20\n}\n}\n}")
+    expectTypeError("fun bad(x: Int): Int {\nwhen (x) {\n1 -> {\nreturn 10\n}\n}\n}", "must return a value")
+    expectTypeError("fun bad(): Int = when (1) {\n\"a\" -> 1\nelse -> 2\n}", "when condition type mismatch")
+    expectTypeError("fun bad(x: Int): Int {\nwhen {\nx -> {\nx = 1\n}\n}\nreturn 0\n}", "when condition must be Bool")
+    expectTypeError("fun bad(x: Int): Int {\nval y = when (x) {\n1 -> 1\nelse -> true\n}\nreturn 1\n}", "when arm type mismatch")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\n1 -> 1\n}", "requires an else arm")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\nelse -> 1\n1 -> 2\n}", "else arm must be last")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\n}", "at least one arm")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\nelse -> {\nval y = 1\ny = 2\ny\n}\n}", "cannot assign to val 'y'")
+    expectTypeError("fun bad(x: Int): Int {\nwhen (x) {\nelse -> {\nval y = 1\n}\n}\nreturn y\n}", "undeclared identifier 'y'")
+    expectTypeError("fun bad(x: Int): Int {\nval v = when (x) {\nelse -> {\nval y = 1\ny\n}\n}\nreturn y\n}", "undeclared identifier 'y'")
 }

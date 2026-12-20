@@ -8,7 +8,8 @@ import {
     FunDecl,
     Program,
     Stmt,
-    StmtKind
+    StmtKind,
+    WhenArm
 } from ".frontend.ast"
 
 enum ValueType: String {
@@ -190,6 +191,135 @@ type Checker(
         return ValueType.VoidType
     }
 
+    fun validateWhenArms(arms: List<WhenArm>, line: Int, col: Int): Void {
+        if (arms.size() == 0) {
+            fail(line, col, "when requires at least one arm")
+            return
+        }
+        for (arms) { i, arm ->
+            if (arm.isElse) {
+                if (i + 1 != arms.size()) {
+                    fail(line, col, "when else arm must be last")
+                    return
+                }
+            } else if (arm.conditions.size() == 0) {
+                fail(line, col, "when arm requires a condition")
+                return
+            }
+        }
+    }
+
+    fun checkWhenCondition(cond: Expr, subjectType: ValueType?): Void {
+        val condType = inferExpr(cond)
+        if (subjectType == null) {
+            if (condType != ValueType.BoolType) {
+                fail(cond.line, cond.col, "when condition must be Bool, got ${condType.value}")
+            }
+            return
+        }
+        if (condType != subjectType) {
+            fail(cond.line, cond.col, "when condition type mismatch: expected ${subjectType.value}, got ${condType.value}")
+        }
+    }
+
+    fun inferWhenBlockValue(arm: WhenArm, line: Int, col: Int): ValueType {
+        val statements = arm.statements
+        if (statements.size() == 0) {
+            fail(line, col, "when arm block must end with an expression")
+            return ValueType.VoidType
+        }
+        val last = statements.get(statements.size() - 1)
+        if (last.kind != StmtKind.Expression) {
+            fail(last.line, last.col, "when arm block must end with an expression")
+            return ValueType.VoidType
+        }
+        val prefix = MutableList<Stmt>()
+        for (statements) { i, statement ->
+            if (i + 1 < statements.size()) {
+                prefix.add(statement)
+            }
+        }
+        pushScope()
+        checkStatements(prefix.freeze())
+        val lastExpr = requireExpr(last.expr, last.line, last.col)
+        val result = inferExpr(lastExpr)
+        popScope()
+        return result
+    }
+
+    fun mergeWhenTypes(left: ValueType, right: ValueType, line: Int, col: Int): ValueType {
+        if (left == right) {
+            return left
+        }
+        if (isNumeric(left) && isNumeric(right)) {
+            if (left == ValueType.DoubleType || right == ValueType.DoubleType) {
+                return ValueType.DoubleType
+            }
+            return ValueType.IntType
+        }
+        fail(line, col, "when arm type mismatch: expected ${left.value}, got ${right.value}")
+        return ValueType.VoidType
+    }
+
+    fun inferWhenExpr(expr: Expr): ValueType {
+        validateWhenArms(expr.arms, expr.line, expr.col)
+        val subjectExpr = expr.subject
+        var subjectType: ValueType? = null
+        if (subjectExpr != null) {
+            subjectType = inferExpr(subjectExpr)
+        }
+        var resultType = ValueType.VoidType
+        var hasResult = false
+        var hasElse = false
+        for (expr.arms) { arm ->
+            if (arm.isElse) {
+                hasElse = true
+            }
+            for (arm.conditions) { condition ->
+                checkWhenCondition(condition, subjectType)
+            }
+            var armType = ValueType.VoidType
+            val armExpr = arm.expr
+            if (armExpr != null) {
+                armType = inferExpr(armExpr)
+            } else {
+                armType = inferWhenBlockValue(arm, expr.line, expr.col)
+            }
+            if (hasResult) {
+                resultType = mergeWhenTypes(resultType, armType, expr.line, expr.col)
+            } else {
+                resultType = armType
+                hasResult = true
+            }
+        }
+        if (!hasElse) {
+            fail(expr.line, expr.col, "when expression requires an else arm")
+        }
+        return resultType
+    }
+
+    fun checkWhenStatement(stmt: Stmt): Void {
+        validateWhenArms(stmt.arms, stmt.line, stmt.col)
+        val subjectExpr = stmt.expr
+        var subjectType: ValueType? = null
+        if (subjectExpr != null) {
+            subjectType = inferExpr(subjectExpr)
+        }
+        for (stmt.arms) { arm ->
+            for (arm.conditions) { condition ->
+                checkWhenCondition(condition, subjectType)
+            }
+            val armExpr = arm.expr
+            if (armExpr != null) {
+                inferExpr(armExpr)
+            } else {
+                pushScope()
+                checkStatements(arm.statements)
+                popScope()
+            }
+        }
+    }
+
     fun inferCall(expr: Expr): ValueType {
         if (expr.receiver != null) {
             fail(expr.line, expr.col, "method calls are not supported by the selfhost checker yet")
@@ -257,8 +387,7 @@ type Checker(
             return ValueType.VoidType
         }
         if (expr.kind == ExprKind.When) {
-            fail(expr.line, expr.col, "when expressions are not supported by the selfhost checker yet")
-            return ValueType.VoidType
+            return inferWhenExpr(expr)
         }
         if (expr.kind == ExprKind.Member) {
             fail(expr.line, expr.col, "member access is not supported by the selfhost checker yet")
@@ -359,7 +488,7 @@ type Checker(
             return
         }
         if (stmt.kind == StmtKind.When) {
-            fail(stmt.line, stmt.col, "when statements are not supported by the selfhost checker yet")
+            checkWhenStatement(stmt)
             return
         }
         if (stmt.kind == StmtKind.While) {
@@ -443,6 +572,24 @@ type Checker(
                 return false
             }
             return blockGuaranteesReturn(stmt.statements) && guaranteesReturn(elseBranch)
+        }
+        if (stmt.kind == StmtKind.When) {
+            if (stmt.arms.size() == 0) {
+                return false
+            }
+            var hasElse = false
+            for (stmt.arms) { arm ->
+                if (arm.isElse) {
+                    hasElse = true
+                }
+                if (arm.expr != null) {
+                    return false
+                }
+                if (!blockGuaranteesReturn(arm.statements)) {
+                    return false
+                }
+            }
+            return hasElse
         }
         return false
     }

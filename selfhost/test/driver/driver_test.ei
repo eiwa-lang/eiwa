@@ -8,6 +8,9 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     assert(ir.indexOf("define i64 @add_Int_Int(i64 %0, i64 %1)") >= 0)
     assert(ir.indexOf("call i64 @add_Int_Int(i64 %0, i64 1)") >= 0)
 
+    val whenIr = Driver.compileSource("fun choose(x: Int): Int = when (x) {\n1 -> 10\nelse -> 20\n}")
+    assert(whenIr.indexOf("when.merge") >= 0)
+
     var rejected = false
     try {
         Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")
