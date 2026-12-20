@@ -1,0 +1,73 @@
+import { Exception } from "std.exceptions"
+import { assert } from "std.core"
+import { File } from "std.fs"
+import { Driver } from ".src.driver.driver"
+
+test "selfhost driver: compiles supported source to LLVM IR" {
+    val ir = Driver.compileSource("fun add(a: Int, b: Int): Int = a + b\nfun inc(x: Int): Int = add(x, 1)")
+    assert(ir.indexOf("define i64 @add_Int_Int(i64 %0, i64 %1)") >= 0)
+    assert(ir.indexOf("call i64 @add_Int_Int(i64 %0, i64 1)") >= 0)
+
+    var rejected = false
+    try {
+        Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")
+    } catch (e: Exception) {
+        rejected = e.message().indexOf("init blocks") >= 0
+    }
+    assert(rejected)
+
+    var duplicateRejected = false
+    try {
+        Driver.compileSource("fun f(): Int {\nval a = 1\nval a = 2\nreturn a\n}")
+    } catch (e: Exception) {
+        duplicateRejected = e.message().indexOf("duplicate variable") >= 0
+    }
+    assert(duplicateRejected)
+
+    val defaultPaths = Driver.resolveCliArgs(["selfhost", "in.ei"])
+    assert(defaultPaths.size() == 2)
+    assert(defaultPaths.get(0) == "in.ei")
+    assert(defaultPaths.get(1) == "in.ei.ll")
+    val explicitPaths = Driver.resolveCliArgs(["selfhost", "in.ei", "out.ll"])
+    assert(explicitPaths.get(1) == "out.ll")
+    var extraRejected = false
+    try {
+        Driver.resolveCliArgs(["selfhost", "in.ei", "out.ll", "extra"])
+    } catch (e: Exception) {
+        extraRejected = e.message().indexOf("usage") >= 0
+    }
+    assert(extraRejected)
+}
+
+test "selfhost driver: reads input and writes output files" {
+    val input = "eiwa_selfhost_driver_roundtrip.ei"
+    val output = "eiwa_selfhost_driver_roundtrip.ll"
+    assert(File.write(input, "fun answer(): Int = 7\n"))
+    Driver.emitToFile(input, output)
+    val ir = File.read(output)
+    assert(ir.indexOf("define i64 @answer()") >= 0)
+    assert(ir.indexOf("ret i64 7") >= 0)
+    assert(File.delete(input))
+    assert(File.delete(output))
+
+    var missing = false
+    try {
+        Driver.compileFile("eiwa_selfhost_driver_missing.ei")
+    } catch (e: Exception) {
+        missing = e.message().indexOf("not found") >= 0
+    }
+    assert(missing)
+
+    val sameInput = "eiwa_selfhost_driver_same.ei"
+    assert(File.write(sameInput, "fun same(): Int = 1\n"))
+    var overwritten = false
+    try {
+        Driver.emitToFile(sameInput, "./" + sameInput)
+    } catch (e: Exception) {
+        overwritten = e.message().indexOf("must differ") >= 0
+    }
+    assert(overwritten)
+    val preserved = File.read(sameInput)
+    assert(preserved.indexOf("fun same") >= 0)
+    assert(File.delete(sameInput))
+}

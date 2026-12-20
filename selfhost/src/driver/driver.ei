@@ -1,0 +1,62 @@
+import { List, MutableList } from "std.collections"
+import { Exception } from "std.exceptions"
+import { File } from "std.fs"
+import { Process } from "std.process"
+import { parse } from ".frontend.parser"
+import { check } from ".sema.checker"
+import { lowerProgram } from ".ir.lower"
+import { LlvmCodegen } from ".backend.llvm_codegen"
+
+object Driver {
+    fun compileSource(source: String): String {
+        val program = parse(source)
+        check(program)
+        val module = lowerProgram(program)
+        return LlvmCodegen.emit(module)
+    }
+
+    fun compileFile(path: String): String {
+        val source = File.readOrNull(path)
+        if (source == null) {
+            throw Exception("Input file not found or unreadable: ${path}")
+        }
+        return compileSource(source)
+    }
+
+    fun samePath(a: String, b: String): Bool {
+        if (a == b) {
+            return true
+        }
+        val resolvedA = Process.realpath(a)
+        val resolvedB = Process.realpath(b)
+        if (resolvedA != null && resolvedB != null) {
+            return resolvedA == resolvedB
+        }
+        return false
+    }
+
+    fun emitToFile(inputPath: String, outputPath: String): Void {
+        if (samePath(inputPath, outputPath)) {
+            throw Exception("Output path must differ from input path: ${outputPath}")
+        }
+        val ir = compileFile(inputPath)
+        if (!File.write(outputPath, ir)) {
+            throw Exception("Failed to write output file: ${outputPath}")
+        }
+    }
+
+    fun resolveCliArgs(args: List<String>): List<String> {
+        if (args.size() < 2 || args.size() > 3) {
+            throw Exception("usage: selfhost <input.ei> [output.ll]")
+        }
+        val input = args.get(1)
+        var output = "${input}.ll"
+        if (args.size() == 3) {
+            output = args.get(2)
+        }
+        val paths = MutableList<String>()
+        paths.add(input)
+        paths.add(output)
+        return paths.freeze()
+    }
+}

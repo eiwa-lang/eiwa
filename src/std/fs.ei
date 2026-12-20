@@ -13,12 +13,11 @@ lib NativeFS {
 
 type File(val path: String) {
 
-    fun read(): String {
+    fun readOrNull(): String? {
         val file = NativeFS.fopen(path, "rb")
 
         if (file == null) {
-            print("Error opening file")
-            return ""
+            return null
         }
 
         NativeFS.fseek(file, 0, 2)
@@ -29,7 +28,19 @@ type File(val path: String) {
         val read = NativeFS.fread(buffer, 1, size, file)
 
         NativeFS.fclose(file)
+        if (size < 0 || read != size) {
+            return null
+        }
         return String(buffer, size)
+    }
+
+    fun read(): String {
+        val content = readOrNull()
+        if (content == null) {
+            print("Error opening file")
+            return ""
+        }
+        return content
     }
 
     fun write(content: String): Bool {
@@ -58,6 +69,8 @@ type File(val path: String) {
 } object {
     
     fun read(path: String) = File(path).read()
+
+    fun readOrNull(path: String) = File(path).readOrNull()
 
     fun write(path: String, content: String) = File(path).write(content)
 

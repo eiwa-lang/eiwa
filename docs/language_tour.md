@@ -4156,8 +4156,9 @@ init {
 `File(path)` also works as an instance (`File("/tmp/x").read()`), and the
 companion shortcuts (`File.read(path)`, `File.write(path, content)`,
 `File.delete(path)`, `File.exists(path)`) cover the same operations.
-Reading a missing file prints `Error opening file` and returns `""`;
-`write` returns `Bool`.
+`readOrNull()` / `File.readOrNull(path)` return `String?` (`null` when the file
+cannot be opened or read completely); `read()` keeps the legacy behavior:
+prints `Error opening file` and returns `""`. `write` returns `Bool`.
 
 ### 34.2 `Dir` — list directory entries
 
