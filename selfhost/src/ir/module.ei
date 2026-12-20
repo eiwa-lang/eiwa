@@ -1,8 +1,22 @@
 import { List } from "std.collections"
 
-enum IrType: String {
-    IntType = "Int"
+enum IrTypeKind: String {
+    IntType = "Int",
+    EnumType = "Enum"
 }
+
+type IrType(val kind: IrTypeKind, val name: String = "") {
+    fun label(): String {
+        if (kind == IrTypeKind.EnumType) {
+            return name
+        }
+        return kind.value
+    }
+}
+
+fun intIrType(): IrType = IrType(IrTypeKind.IntType)
+
+fun enumIrType(name: String): IrType = IrType(IrTypeKind.EnumType, name)
 
 enum IrExprKind {
     IntLiteral,
@@ -11,6 +25,7 @@ enum IrExprKind {
     Unary,
     Binary,
     Call,
+    EnumVariant,
     When
 }
 
@@ -39,6 +54,8 @@ type IrExpr(
     val right: IrExpr? = null,
     val callName: String = "",
     val args: List<IrExpr> = [],
+    val enumName: String = "",
+    val variantName: String = "",
     val subject: IrExpr? = null,
     val arms: List<IrWhenArm> = []
 )
@@ -54,6 +71,8 @@ fun irUnary(op: IrOperator, operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.
 fun irBinary(op: IrOperator, left: IrExpr, right: IrExpr): IrExpr = IrExpr(kind = IrExprKind.Binary, op = op, left = left, right = right)
 
 fun irCall(callName: String, args: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.Call, callName = callName, args = args)
+
+fun irEnumVariant(enumName: String, variantName: String): IrExpr = IrExpr(kind = IrExprKind.EnumVariant, enumName = enumName, variantName = variantName)
 
 fun irWhenExpr(subject: IrExpr?, arms: List<IrWhenArm>): IrExpr = IrExpr(kind = IrExprKind.When, subject = subject, arms = arms)
 
@@ -112,9 +131,11 @@ type IrFunction(
 fun irMangledFunctionName(name: String, paramTypes: List<IrType>): String {
     var mangled = name
     for (paramTypes) { paramType ->
-        mangled = "${mangled}_${paramType.value}"
+        mangled = "${mangled}_${paramType.label()}"
     }
     return mangled
 }
 
-type IrModule(val functions: List<IrFunction>)
+type IrEnum(val name: String, val variants: List<String>)
+
+type IrModule(val functions: List<IrFunction>, val enums: List<IrEnum> = [])

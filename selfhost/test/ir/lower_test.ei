@@ -6,7 +6,7 @@ import {
     IrExprKind,
     IrOperator,
     IrStmtKind,
-    IrType
+    intIrType
 } from ".src.ir.module"
 
 fun expectLowerError(source: String, expectedFragment: String): Void {
@@ -29,9 +29,9 @@ test "selfhost ir: lowers Int arithmetic and bitwise functions" {
     val add = module.functions.get(0)
     assert(add.name == "GoldenAdd")
     assert(add.paramTypes.size() == 2)
-    assert(add.paramTypes.get(0) == IrType.IntType)
-    assert(add.paramTypes.get(1) == IrType.IntType)
-    assert(add.returnType == IrType.IntType)
+    assert(add.paramTypes.get(0) == intIrType())
+    assert(add.paramTypes.get(1) == intIrType())
+    assert(add.returnType == intIrType())
     assert(add.body.size() == 1)
     val addReturn = add.body.get(0)
     assert(addReturn.kind == IrStmtKind.Return)
@@ -296,6 +296,52 @@ test "selfhost ir: lowers when expressions and statements" {
     assert(whenStmt.arms.get(1).body.size() == 1)
 }
 
+test "selfhost ir: lowers enum declarations and variant matching" {
+    val module = lowerProgram(parse("enum GoldenMode { FAST, SAFE, OFF }\nfun GoldenModeBonus(mode: GoldenMode): Int {\nreturn when (mode) {\nGoldenMode.FAST -> 3\nGoldenMode.SAFE -> 2\nGoldenMode.OFF -> 0\nelse -> 1\n}\n}"))
+    assert(module.enums.size() == 1)
+    val enumDecl = module.enums.get(0)
+    assert(enumDecl.name == "GoldenMode")
+    assert(enumDecl.variants.size() == 3)
+    assert(enumDecl.variants.get(0) == "FAST")
+    assert(enumDecl.variants.get(1) == "SAFE")
+    assert(enumDecl.variants.get(2) == "OFF")
+    val fn = module.functions.get(0)
+    assert(fn.name == "GoldenModeBonus")
+    assert(fn.paramTypes.size() == 1)
+    assert(fn.paramTypes.get(0).label() == "GoldenMode")
+    assert(fn.returnType.label() == "Int")
+    val ret = fn.body.get(0)
+    assert(ret.kind == IrStmtKind.Return)
+    val whenExpr = ret.value
+    if (whenExpr != null) {
+        assert(whenExpr.kind == IrExprKind.When)
+        val subject = whenExpr.subject
+        if (subject != null) {
+            assert(subject.kind == IrExprKind.Param)
+            assert(subject.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+        assert(whenExpr.arms.size() == 4)
+        val firstArm = whenExpr.arms.get(0)
+        assert(firstArm.conditions.size() == 1)
+        val firstCond = firstArm.conditions.get(0)
+        assert(firstCond.kind == IrExprKind.EnumVariant)
+        assert(firstCond.enumName == "GoldenMode")
+        assert(firstCond.variantName == "FAST")
+        val firstResult = firstArm.result
+        if (firstResult != null) {
+            assert(firstResult.kind == IrExprKind.IntLiteral)
+            assert(firstResult.intValue == 3)
+        } else {
+            assert(false)
+        }
+        assert(whenExpr.arms.get(3).isElse == true)
+    } else {
+        assert(false)
+    }
+}
+
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
     expectLowerError("fun f(): Int = true", "unsupported expression")
@@ -312,7 +358,7 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(x: Int): Int = when (x) {\n}\n", "when requires at least one arm")
     expectLowerError("fun f(x: Int): Int {\nwhen {\nx -> {\nreturn 1\n}\n}\nreturn 0\n}", "when condition must be Bool")
     expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
-    expectLowerError("enum E { A, B }\nfun f(): Int = 1", "enum declarations")
+    expectLowerError("enum Mode { A }\nfun f(m: Mode): Int = when (m) {\nMode.B -> 1\nelse -> 2\n}", "unknown enum variant 'Mode.B'")
     expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
     expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")
 }

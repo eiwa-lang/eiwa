@@ -7,8 +7,8 @@ selfhost está em fase de **readiness do Stage 0**, com slices experimentais
 que já lexam, parseiam, checam tipos, baixam para IR e emitem IR LLVM.
 
 > Estado atual: `lexer`, `parser`, `checker` primitivo, `ir` starter, codegen
-> LLVM com paridade nos goldens `arith` e `control_flow`, wrappers de
-> backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
+> LLVM com paridade nos goldens `arith`, `control_flow` e `when_enum`, wrappers
+> de backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
 
 ## O que é self-hosting?
 
@@ -236,10 +236,12 @@ imports/`init`/`test` e não seleciona passes/target.
   `Enum.Variant` e `when` sobre enum; enums tipados `: T` ainda são rejeitados
   porque o parser não lê `= valor` nas variantes); rejeita arrays/map/for/try/
   member/index/method/imports; falta fluxo de exceções, generics e módulos.
-  O IR/lowering ainda rejeita declarações `enum`.
-- **IR/backend:** só funções `Int` com subconjunto de operadores; faltam
+- **IR/backend:** funções com retorno `Int` e parâmetros `Int`/`enum`, subset de
+  operadores, declarações `enum` e variantes `Enum.Variant` em `when`
+  (inicialização de runtime das variantes ainda não é emitida); faltam
   `for`/`leave`, `try`/`throw`, method/std calls, globais/strings, structs/
-  unions/enums/vtables, switch e mais goldens além de `arith`/`control_flow`.
+  unions/vtables, switch e mais goldens além de `arith`/`control_flow`/
+  `when_enum`.
 - **Driver/readiness:** CLI completa, saída objeto, passes, validação Linux
   do Slice 0, determinismo debug/cross e corpus golden de CLI/LSP.
 

@@ -55,6 +55,12 @@ lib NativeLLVM {
     @Alias("LLVMGetNamedFunction")
     fun getNamedFunction(mod: Pointer, name: String): Pointer
 
+    @Alias("LLVMGetNamedGlobal")
+    fun getNamedGlobal(mod: Pointer, name: String): Pointer
+
+    @Alias("LLVMGetAllocatedType")
+    fun getAllocatedType(alloca: Pointer): Pointer
+
     @Alias("LLVMGlobalGetValueType")
     fun globalGetValueType(value: Pointer): Pointer
 

@@ -1,7 +1,7 @@
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { lowerProgram } from ".src.ir.lower"
-import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator, IrType, irInt, irReturn } from ".src.ir.module"
+import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator, intIrType, irInt, irReturn } from ".src.ir.module"
 import { LlvmCodegen } from ".src.backend.llvm_codegen"
 
 fun countOccurrences(text: String, needle: String): Int {
@@ -95,6 +95,18 @@ test "selfhost codegen: emits when expressions and statements" {
     assert(countOccurrences(ir, "call i64 @bump_Int") == 1)
 }
 
+test "selfhost codegen: when_enum golden parity" {
+    val module = lowerProgram(parse("enum GoldenMode { FAST, SAFE, OFF }\nfun GoldenModeBonus(mode: GoldenMode): Int {\nreturn when (mode) {\nGoldenMode.FAST -> 3\nGoldenMode.SAFE -> 2\nGoldenMode.OFF -> 0\nelse -> 1\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 1)
+    assert(countOccurrences(ir, "%GoldenMode = type { ptr, i64, ptr }") == 1)
+    assert(countOccurrences(ir, "@GoldenMode_FAST = global ptr null") == 1)
+    assert(countOccurrences(ir, "@GoldenMode_SAFE = global ptr null") == 1)
+    assert(countOccurrences(ir, "@GoldenMode_OFF = global ptr null") == 1)
+    val expected = "define i64 @GoldenModeBonus_GoldenMode(ptr %0) {\nentry:\n  %obj_var_load = load ptr, ptr @GoldenMode_FAST, align 8\n  %when_val_eq = icmp eq ptr %0, %obj_var_load\n  br i1 %when_val_eq, label %when.body, label %when.next\n\nwhen.merge:                                       ; preds = %when.body11, %when.body6, %when.body1, %when.body\n  %when_res.0 = phi i64 [ 3, %when.body ], [ 2, %when.body1 ], [ 0, %when.body6 ], [ 1, %when.body11 ]\n  ret i64 %when_res.0\n\nwhen.body:                                        ; preds = %entry\n  br label %when.merge\n\nwhen.next:                                        ; preds = %entry\n  %obj_var_load3 = load ptr, ptr @GoldenMode_SAFE, align 8\n  %when_val_eq5 = icmp eq ptr %0, %obj_var_load3\n  br i1 %when_val_eq5, label %when.body1, label %when.next2\n\nwhen.body1:                                       ; preds = %when.next\n  br label %when.merge\n\nwhen.next2:                                       ; preds = %when.next\n  %obj_var_load8 = load ptr, ptr @GoldenMode_OFF, align 8\n  %when_val_eq10 = icmp eq ptr %0, %obj_var_load8\n  br i1 %when_val_eq10, label %when.body6, label %when.next7\n\nwhen.body6:                                       ; preds = %when.next2\n  br label %when.merge\n\nwhen.next7:                                       ; preds = %when.next2\n  br label %when.body11\n\nwhen.body11:                                      ; preds = %when.next7\n  br label %when.merge\n}"
+    assert(countOccurrences(ir, expected) == 1)
+}
+
 test "selfhost codegen: masks runtime shift counts" {
     val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
     val ir = LlvmCodegen.emit(module)
@@ -104,7 +116,7 @@ test "selfhost codegen: masks runtime shift counts" {
 }
 
 test "selfhost codegen: disposes LLVM handles when emission fails" {
-    val bad = IrModule([IrFunction("bad", [], IrType.IntType, [irReturn(IrExpr(kind = IrExprKind.Binary, op = IrOperator.BitNot, left = irInt(1), right = irInt(2)))])])
+    val bad = IrModule([IrFunction("bad", [], intIrType(), [irReturn(IrExpr(kind = IrExprKind.Binary, op = IrOperator.BitNot, left = irInt(1), right = irInt(2)))])])
     var caught = false
     try {
         LlvmCodegen.emit(bad)

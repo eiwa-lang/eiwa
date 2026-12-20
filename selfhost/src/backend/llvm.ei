@@ -139,6 +139,10 @@ object Llvm {
 
     fun getNamedFunction(mod: Pointer, name: String): Pointer = NativeLLVM.getNamedFunction(mod, name)
 
+    fun getNamedGlobal(mod: Pointer, name: String): Pointer = NativeLLVM.getNamedGlobal(mod, name)
+
+    fun allocatedType(alloca: Pointer): Pointer = NativeLLVM.getAllocatedType(alloca)
+
     fun globalValueType(value: Pointer): Pointer = NativeLLVM.globalGetValueType(value)
 
     fun functionType(ret: Pointer, params: Pointer, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)

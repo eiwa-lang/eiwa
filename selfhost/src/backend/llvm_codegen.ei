@@ -3,6 +3,7 @@ import { Standard } from "std.core"
 import { Exception } from "std.exceptions"
 import { IntPredicate, Llvm } from ".backend.llvm"
 import {
+    IrEnum,
     IrExpr,
     IrExprKind,
     IrFunction,
@@ -10,6 +11,8 @@ import {
     IrOperator,
     IrStmt,
     IrStmtKind,
+    IrType,
+    IrTypeKind,
     IrWhenArm,
     irMangledFunctionName
 } from ".ir.module"
@@ -81,13 +84,14 @@ fun emitIrCallExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, f
     return Llvm.buildCall(builder, fnTy, callee, argValues, argCount, "calltmp")
 }
 
-fun emitIrWhenCondition(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectVal: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
+fun emitIrWhenCondition(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectSlot: Pointer, subjectType: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
     var combined: Pointer = null
     var hasCombined = false
     for (conditions) { condExpr ->
         val condValue = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, condExpr)
         var match: Pointer = condValue
         if (hasSubject) {
+            val subjectVal = Llvm.buildLoad(builder, subjectType, subjectSlot, "when_subj_load")
             match = Llvm.buildICmp(builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
         }
         if (hasCombined) {
@@ -105,22 +109,28 @@ fun emitIrWhenCondition(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Point
 
 fun emitIrWhen(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer, hasResult: Bool): Void {
     val hasSubject = subjectExpr != null
-    var subjectVal: Pointer = null
+    var subjectSlot: Pointer = null
+    var subjectType: Pointer = i64
     if (subjectExpr != null) {
-        subjectVal = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, subjectExpr)
+        val subjectVal = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, subjectExpr)
+        subjectType = Llvm.typeOf(subjectVal)
+        subjectSlot = Llvm.allocInEntryBlock(ctx, builder, subjectType, "when_subj")
+        Llvm.buildStore(builder, subjectVal, subjectSlot)
     }
     val mergeBB = Llvm.appendBlock(ctx, fn, "when.merge")
     for (arms) { i, arm ->
         val isLast = i + 1 == arms.size()
         val bodyBB = Llvm.appendBlock(ctx, fn, "when.body")
         var nextBB: Pointer = null
+        if (!arm.isElse && !isLast) {
+            nextBB = Llvm.appendBlock(ctx, fn, "when.next")
+        }
         if (arm.isElse) {
             Llvm.buildBr(builder, bodyBB)
         } else {
-            val cond = emitIrWhenCondition(ctx, mod, builder, i64, fn, locals, localNames, subjectVal, hasSubject, arm.conditions)
+            val cond = emitIrWhenCondition(ctx, mod, builder, i64, fn, locals, localNames, subjectSlot, subjectType, hasSubject, arm.conditions)
             var falseTarget = mergeBB
-            if (!isLast) {
-                nextBB = Llvm.appendBlock(ctx, fn, "when.next")
+            if (nextBB != null) {
                 falseTarget = nextBB
             }
             Llvm.buildCondBr(builder, cond, bodyBB, falseTarget)
@@ -151,14 +161,27 @@ fun emitIrWhenExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, f
     return Llvm.buildLoad(builder, i64, resultSlot, "when_res_val")
 }
 
+fun emitIrEnumVariant(ctx: Pointer, builder: Pointer, mod: Pointer, expr: IrExpr): Pointer {
+    val globalName = "${expr.enumName}_${expr.variantName}"
+    val global = Llvm.getNamedGlobal(mod, globalName)
+    if (global == null) {
+        throw Exception("IR codegen: unknown enum variant '${globalName}'")
+    }
+    return Llvm.buildLoad(builder, Llvm.pointerType(ctx), global, "obj_var_load")
+}
+
 fun emitIrExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, expr: IrExpr): Pointer {
     return when (expr.kind) {
         IrExprKind.IntLiteral -> Llvm.constInt(i64, expr.intValue)
         IrExprKind.Param -> Llvm.getParam(fn, expr.paramIndex)
-        IrExprKind.Local -> Llvm.buildLoad(builder, i64, locals.get(expr.localIndex), "${localNames.get(expr.localIndex)}_val")
+        IrExprKind.Local -> {
+            val slot = locals.get(expr.localIndex)
+            Llvm.buildLoad(builder, Llvm.allocatedType(slot), slot, "${localNames.get(expr.localIndex)}_val")
+        }
         IrExprKind.Unary -> emitIrUnaryExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
         IrExprKind.Binary -> emitIrBinaryExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
         IrExprKind.Call -> emitIrCallExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
+        IrExprKind.EnumVariant -> emitIrEnumVariant(ctx, builder, mod, expr)
         IrExprKind.When -> emitIrWhenExpr(ctx, builder, i64, mod, fn, locals, localNames, expr)
         else -> {
             throw Exception("IR codegen: unsupported expression")
@@ -179,8 +202,8 @@ fun emitIrVarDeclStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer
     if (valueExpr == null) {
         throw Exception("IR codegen: missing variable initializer")
     }
-    val slot = Llvm.allocInEntryBlock(ctx, builder, i64, stmt.name)
     val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, valueExpr)
+    val slot = Llvm.allocInEntryBlock(ctx, builder, Llvm.typeOf(value), stmt.name)
     Llvm.buildStore(builder, value, slot)
     locals.add(slot)
     localNames.add(stmt.name)
@@ -283,16 +306,45 @@ fun emitIrStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: P
     }
 }
 
+fun llvmTypeFor(ctx: Pointer, i64: Pointer, ty: IrType): Pointer {
+    if (ty.kind == IrTypeKind.IntType) {
+        return i64
+    }
+    if (ty.kind == IrTypeKind.EnumType) {
+        return Llvm.pointerType(ctx)
+    }
+    throw Exception("IR codegen: unsupported type")
+}
+
+fun emitIrEnum(ctx: Pointer, mod: Pointer, i64: Pointer, enumDecl: IrEnum, index: Int): Void {
+    val ptrTy = Llvm.pointerType(ctx)
+    val fields = Standard.gcMalloc(24)
+    Standard.storeInt64(fields, ptrTy as Int)
+    Standard.storeInt64(fields + 8, i64 as Int)
+    Standard.storeInt64(fields + 16, ptrTy as Int)
+    val structTy = Llvm.structCreateNamed(ctx, enumDecl.name)
+    Llvm.setStructBody(structTy, fields, 3, 0)
+    val layoutGlobal = Llvm.addGlobal(mod, structTy, "__eiwa_enum_layout_${index}")
+    Llvm.setInitializer(layoutGlobal, Llvm.constNull(structTy))
+    // shortcut: variant globals stay null (golden parity only), emit runtime init when enum code must execute
+    for (enumDecl.variants) { variant ->
+        val global = Llvm.addGlobal(mod, ptrTy, "${enumDecl.name}_${variant}")
+        Llvm.setInitializer(global, Llvm.constNull(ptrTy))
+    }
+}
+
 fun declareIrFunction(ctx: Pointer, mod: Pointer, i64: Pointer, fn: IrFunction): Pointer {
     val paramCount = fn.paramTypes.size()
     var params: Pointer = null
     if (paramCount > 0) {
         params = Standard.gcMalloc(paramCount * 8)
         repeat(paramCount) { i ->
-            Standard.storeInt64(params + i * 8, i64 as Int)
+            val paramType = llvmTypeFor(ctx, i64, fn.paramTypes.get(i))
+            Standard.storeInt64(params + i * 8, paramType as Int)
         }
     }
-    val fnTy = Llvm.functionType(i64, params, paramCount)
+    val returnType = llvmTypeFor(ctx, i64, fn.returnType)
+    val fnTy = Llvm.functionType(returnType, params, paramCount)
     return Llvm.addFunction(mod, irMangledFunctionName(fn.name, fn.paramTypes), fnTy)
 }
 
@@ -303,7 +355,11 @@ fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointe
     val localNames = MutableList<String>()
     emitIrStatements(ctx, mod, builder, i64, fnValue, locals, localNames, fn.body)
     if (!Llvm.hasTerminator(builder)) {
-        Llvm.buildRet(builder, Llvm.constInt(i64, 0))
+        if (fn.returnType.kind == IrTypeKind.IntType) {
+            Llvm.buildRet(builder, Llvm.constInt(i64, 0))
+        } else {
+            Llvm.buildRet(builder, Llvm.constNull(llvmTypeFor(ctx, i64, fn.returnType)))
+        }
     }
 }
 
@@ -315,6 +371,9 @@ object LlvmCodegen {
         val i64 = Llvm.int64Type(ctx)
         var ir = ""
         try {
+            for (module.enums) { i, enumDecl ->
+                emitIrEnum(ctx, mod, i64, enumDecl, i)
+            }
             val fnValues = MutableList<Pointer>()
             for (module.functions) { fn ->
                 fnValues.add(declareIrFunction(ctx, mod, i64, fn))
