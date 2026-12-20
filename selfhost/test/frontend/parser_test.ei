@@ -866,3 +866,47 @@ test "selfhost parser: when expressions and statements" {
     }
     assert(missingArm)
 }
+
+test "selfhost parser: enum declarations" {
+    val program = parse("enum Mode { FAST, SAFE, OFF }\nenum Status: Int { OK, ERR, }\nfun f(): Int = 1")
+    assert(program.enums.size() == 2)
+    val mode = program.enums.get(0)
+    assert(mode.name == "Mode")
+    assert(mode.valueType == "")
+    assert(mode.variants.size() == 3)
+    assert(mode.variants.get(0) == "FAST")
+    assert(mode.variants.get(1) == "SAFE")
+    assert(mode.variants.get(2) == "OFF")
+    assert(mode.line == 1)
+    val status = program.enums.get(1)
+    assert(status.name == "Status")
+    assert(status.valueType == "Int")
+    assert(status.variants.size() == 2)
+    assert(status.variants.get(0) == "OK")
+    assert(status.variants.get(1) == "ERR")
+    assert(program.functions.size() == 1)
+
+    var missingBrace = false
+    try {
+        parse("enum E { A")
+    } catch {
+        missingBrace = true
+    }
+    assert(missingBrace)
+
+    var badVariant = false
+    try {
+        parse("enum E { 1 }")
+    } catch {
+        badVariant = true
+    }
+    assert(badVariant)
+
+    var variantValue = false
+    try {
+        parse("enum E { A = 1 }")
+    } catch (e: Exception) {
+        variantValue = e.message().indexOf("variant values are not supported") >= 0
+    }
+    assert(variantValue)
+}

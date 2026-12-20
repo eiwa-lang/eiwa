@@ -1,0 +1,26 @@
+import { List, MutableList } from "std.collections"
+
+enum ValueType: String {
+    IntType = "Int",
+    BoolType = "Bool",
+    DoubleType = "Double",
+    StringType = "String",
+    VoidType = "Void"
+}
+
+fun isNumeric(valueType: ValueType): Bool = valueType == ValueType.IntType || valueType == ValueType.DoubleType
+
+type Variable(val name: String, val valueType: ValueType, val mutable: Bool)
+
+type Scope(val variables: MutableList<Variable>) {
+    fun find(name: String): Variable? {
+        for (variables) { variable ->
+            if (variable.name == name) {
+                return variable
+            }
+        }
+        return null
+    }
+}
+
+type FunctionSig(val name: String, val paramTypes: List<ValueType>, val returnType: ValueType)

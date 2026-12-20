@@ -66,6 +66,10 @@ CLI fina (`selfhost/src/main.ei`) faz parsing de argumentos e delega ao driver.
   valida regras que o parser não consegue verificar (tipos de operandos,
   escopos, `val` imutável, `return` compatível, retorno garantido, braços de
   `when`, aridade/tipos de chamadas). Erros lançam `Exception` com posição.
+  Módulos: `types.ei` (tipos/escopos/assinaturas), `context.ei` (`Checker` e
+  tabela de símbolos), `flow.ei` (retorno garantido), `infer.ei` (inferência
+  recursiva de expressões/statements) e `checker.ei` (entrada `check` e
+  checagem de funções/programa).
 - **IR (`src/ir/`)**: uma representação intermediária **própria do compilador**
   (sem tipos do LLVM). `module.ei` define os valores (`IrModule`, `IrFunction`,
   `IrExpr`, `IrStmt`, `IrWhenArm`); `lower.ei` converte o AST na IR, resolve
@@ -92,7 +96,7 @@ selfhost/
 │   ├── main.ei               # CLI fina (args -> Driver)
 │   ├── support/ascii.ei      # primitivas sem dependência de outras camadas
 │   ├── frontend/             # token, lexer, ast, parser.ei + parser/*
-│   ├── sema/checker.ei       # typechecker starter
+│   ├── sema/                 # types, context, flow, infer + checker.ei (entry)
 │   ├── ir/                   # module.ei + lower.ei (AST -> IR)
 │   ├── backend/              # llvm_native, llvm, llvm_codegen, link
 │   └── driver/driver.ei      # orquestração das fases + I/O
@@ -225,11 +229,13 @@ imports/`init`/`test` e não seleciona passes/target.
 ## Limitações e próximos passos (resumo)
 
 - **Frontend:** faltam declarações (`type`, `contract`, `skill`, `object`,
-  `enum`, `union`, `lib`, anotações), generics/nullable/tipos compostos,
+  `union`, `lib`, anotações), generics/nullable/tipos compostos,
   lambdas/trailing blocks, interpolação no AST, `is`/`!is`, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
-- **Sema:** só tipos primitivos; rejeita arrays/map/for/try/member/index/
-  method/imports; falta fluxo de exceções, generics e módulos.
+- **Sema:** só tipos primitivos; rejeita `enum`, arrays/map/for/try/member/
+  index/method/imports; falta fluxo de exceções, generics e módulos. O parser
+  já lê `enum Name [: Type] { V1, V2 }`, mas valores/tipos de enum ainda não
+  têm sema/IR.
 - **IR/backend:** só funções `Int` com subconjunto de operadores; faltam
   `for`/`leave`, `try`/`throw`, method/std calls, globais/strings, structs/
   unions/enums/vtables, switch e mais goldens além de `arith`/`control_flow`.

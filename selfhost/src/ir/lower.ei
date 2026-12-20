@@ -398,6 +398,10 @@ fun rejectUnsupportedProgramSections(program: Program): Void {
         val importDecl = program.imports.get(0)
         throw Exception("IR lowering does not support imports yet at ${importDecl.line}:${importDecl.col}")
     }
+    if (program.enums.size() > 0) {
+        val enumDecl = program.enums.get(0)
+        throw Exception("IR lowering does not support enum declarations yet at ${enumDecl.line}:${enumDecl.col}")
+    }
     val initBlock = program.init
     if (initBlock != null) {
         throw Exception("IR lowering does not support init blocks yet at ${initBlock.line}:${initBlock.col}")

@@ -157,6 +157,14 @@ type ImportDecl(
     val col: Int = 0
 )
 
+type EnumDecl(
+    val name: String,
+    val variants: List<String>,
+    val valueType: String = "",
+    val line: Int = 0,
+    val col: Int = 0
+)
+
 type TestDecl(
     val name: String,
     val statements: List<Stmt>,
@@ -198,5 +206,6 @@ type Program(
     val functions: List<FunDecl>,
     val imports: List<ImportDecl> = [],
     val tests: List<TestDecl> = [],
-    val init: InitDecl? = null
+    val init: InitDecl? = null,
+    val enums: List<EnumDecl> = []
 )

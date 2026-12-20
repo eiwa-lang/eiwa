@@ -1,0 +1,73 @@
+import { MutableList, MutableMap } from "std.collections"
+import { Exception } from "std.exceptions"
+import { Expr, FunDecl } from ".frontend.ast"
+import { FunctionSig, Scope, ValueType, Variable } from ".sema.types"
+
+type Checker(
+    var scopes: MutableList<Scope>,
+    var functions: MutableMap<String, FunctionSig>,
+    var currentReturn: ValueType,
+    var loopDepth: Int
+) {
+    fun fail(line: Int, col: Int, message: String): Void {
+        throw Exception("Type error at ${line}:${col}: ${message}")
+    }
+
+    fun pushScope(): Void {
+        scopes.add(Scope(MutableList<Variable>()))
+    }
+
+    fun popScope(): Void {
+        scopes.remove(scopes.size() - 1)
+    }
+
+    fun declareVariable(name: String, valueType: ValueType, mutable: Bool, line: Int, col: Int): Void {
+        val scope = scopes.get(scopes.size() - 1)
+        if (scope.find(name) != null) {
+            fail(line, col, "duplicate variable '${name}'")
+        }
+        scope.variables.add(Variable(name, valueType, mutable))
+    }
+
+    fun lookupVariable(name: String): Variable? {
+        return repeat(scopes.size()) { offset ->
+            val scope = scopes.get(scopes.size() - 1 - offset)
+            val found = scope.find(name)
+            if (found != null) {
+                leave found
+            }
+        }
+    }
+
+    fun resolveType(name: String, line: Int, col: Int): ValueType {
+        val found = ValueType.byValue(name)
+        if (found != null) {
+            return found
+        }
+        fail(line, col, "unknown type '${name}'")
+        return ValueType.VoidType
+    }
+
+    fun findFunction(name: String): FunctionSig? = functions.get(name)
+
+    fun declareFunction(funDecl: FunDecl): Void {
+        if (functions.contains(funDecl.name)) {
+            fail(funDecl.line, funDecl.col, "duplicate function '${funDecl.name}'")
+        }
+        val paramTypes = MutableList<ValueType>()
+        for (funDecl.params) { param ->
+            paramTypes.add(resolveType(param.typeName, funDecl.line, funDecl.col))
+        }
+        val returnType = resolveType(funDecl.returnType, funDecl.line, funDecl.col)
+        functions.put(funDecl.name, FunctionSig(funDecl.name, paramTypes.freeze(), returnType))
+    }
+
+    fun requireExpr(value: Expr?, line: Int, col: Int): Expr {
+        if (value != null) {
+            return value
+        }
+        throw Exception("Type error at ${line}:${col}: malformed expression")
+    }
+}
+
+fun createChecker(): Checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), ValueType.VoidType, 0)

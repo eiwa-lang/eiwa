@@ -4,6 +4,7 @@ import { TokenKind } from ".frontend.token"
 import {
     FunBody,
     FunBodyKind,
+    EnumDecl,
     FunDecl,
     ImportDecl,
     InitDecl,
@@ -59,6 +60,34 @@ fun parseFun(p: Parser): FunDecl {
     return FunDecl(name = name, params = params.freeze(), returnType = returnType, body = body, line = funToken.line, col = funToken.col)
 }
 
+fun parseEnum(p: Parser): EnumDecl {
+    val token = p.expect(TokenKind.Enum, "'enum'")
+    val name = p.expect(TokenKind.Identifier, "enum name").lexeme
+    var valueType = ""
+    if (p.match(TokenKind.Colon)) {
+        valueType = p.expect(TokenKind.Identifier, "enum value type").lexeme
+    }
+    p.expect(TokenKind.LBrace, "'{' after enum name")
+    val variants = MutableList<String>()
+    if (!p.check(TokenKind.RBrace)) {
+        loop {
+            val variant = p.expect(TokenKind.Identifier, "enum variant name")
+            if (p.check(TokenKind.Eq)) {
+                throw Exception("Enum variant values are not supported by the selfhost parser yet at ${variant.line}:${variant.col}")
+            }
+            variants.add(variant.lexeme)
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+            if (p.check(TokenKind.RBrace)) {
+                leave
+            }
+        }
+    }
+    p.expect(TokenKind.RBrace, "'}' after enum variants")
+    return EnumDecl(name = name, variants = variants.freeze(), valueType = valueType, line = token.line, col = token.col)
+}
+
 fun parseImport(p: Parser): ImportDecl {
     val token = p.expect(TokenKind.Import, "'import'")
     p.expect(TokenKind.LBrace, "'{' after 'import'")
@@ -98,10 +127,13 @@ fun parseProgram(p: Parser): Program {
     val functions = MutableList<FunDecl>()
     val imports = MutableList<ImportDecl>()
     val tests = MutableList<TestDecl>()
+    val enums = MutableList<EnumDecl>()
     var initDecl: InitDecl? = null
     while (!p.atEnd()) {
         if (p.check(TokenKind.Fun)) {
             functions.add(parseFun(p))
+        } else if (p.check(TokenKind.Enum)) {
+            enums.add(parseEnum(p))
         } else if (p.check(TokenKind.Import)) {
             imports.add(parseImport(p))
         } else if (p.check(TokenKind.Test)) {
@@ -117,5 +149,5 @@ fun parseProgram(p: Parser): Program {
             throw Exception("Expected top-level declaration at ${token.line}:${token.col}")
         }
     }
-    return Program(functions = functions.freeze(), imports = imports.freeze(), tests = tests.freeze(), init = initDecl)
+    return Program(functions = functions.freeze(), imports = imports.freeze(), tests = tests.freeze(), init = initDecl, enums = enums.freeze())
 }

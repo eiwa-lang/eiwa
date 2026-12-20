@@ -312,6 +312,7 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(x: Int): Int = when (x) {\n}\n", "when requires at least one arm")
     expectLowerError("fun f(x: Int): Int {\nwhen {\nx -> {\nreturn 1\n}\n}\nreturn 0\n}", "when condition must be Bool")
     expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
+    expectLowerError("enum E { A, B }\nfun f(): Int = 1", "enum declarations")
     expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
     expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")
 }
