@@ -1,14 +1,44 @@
 import { List, MutableList } from "std.collections"
 
-enum ValueType: String {
+enum ValueKind: String {
     IntType = "Int",
     BoolType = "Bool",
     DoubleType = "Double",
     StringType = "String",
-    VoidType = "Void"
+    VoidType = "Void",
+    EnumType = "Enum"
 }
 
-fun isNumeric(valueType: ValueType): Bool = valueType == ValueType.IntType || valueType == ValueType.DoubleType
+type ValueType(val kind: ValueKind, val name: String = "") {
+    fun label(): String {
+        if (kind == ValueKind.EnumType) {
+            return name
+        }
+        return kind.value
+    }
+}
+
+fun intType(): ValueType = ValueType(ValueKind.IntType)
+
+fun boolType(): ValueType = ValueType(ValueKind.BoolType)
+
+fun doubleType(): ValueType = ValueType(ValueKind.DoubleType)
+
+fun stringType(): ValueType = ValueType(ValueKind.StringType)
+
+fun voidType(): ValueType = ValueType(ValueKind.VoidType)
+
+fun enumType(name: String): ValueType = ValueType(ValueKind.EnumType, name)
+
+fun builtinType(name: String): ValueType? {
+    val kind = ValueKind.byValue(name)
+    if (kind != null && kind != ValueKind.EnumType) {
+        return ValueType(kind)
+    }
+    return null
+}
+
+fun isNumeric(valueType: ValueType): Bool = valueType.kind == ValueKind.IntType || valueType.kind == ValueKind.DoubleType
 
 type Variable(val name: String, val valueType: ValueType, val mutable: Bool)
 

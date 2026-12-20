@@ -1,6 +1,6 @@
 import { FunBodyKind, FunDecl, Program } from ".frontend.ast"
 import { Checker, createChecker } from ".sema.context"
-import { ValueType } from ".sema.types"
+import { voidType } from ".sema.types"
 import { blockGuaranteesReturn } from ".sema.flow"
 import { checkStatements, inferExpr } from ".sema.infer"
 
@@ -21,16 +21,16 @@ fun checkFunction(checker: Checker, funDecl: FunDecl): Void {
         val expr = checker.requireExpr(body.expr, funDecl.line, funDecl.col)
         val actual = inferExpr(checker, expr)
         if (actual != sig.returnType) {
-            checker.fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.value}, got ${actual.value}")
+            checker.fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.label()}, got ${actual.label()}")
         }
     } else {
         checkStatements(checker, body.statements)
-        if (sig.returnType != ValueType.VoidType && !blockGuaranteesReturn(body.statements)) {
-            checker.fail(funDecl.line, funDecl.col, "function '${funDecl.name}' must return a value of type ${sig.returnType.value} on all paths")
+        if (sig.returnType != voidType() && !blockGuaranteesReturn(body.statements)) {
+            checker.fail(funDecl.line, funDecl.col, "function '${funDecl.name}' must return a value of type ${sig.returnType.label()} on all paths")
         }
     }
     checker.popScope()
-    checker.currentReturn = ValueType.VoidType
+    checker.currentReturn = voidType()
 }
 
 fun checkProgram(checker: Checker, program: Program): Void {
@@ -38,9 +38,8 @@ fun checkProgram(checker: Checker, program: Program): Void {
         val importDecl = program.imports.get(0)
         checker.fail(importDecl.line, importDecl.col, "imports are not supported by the selfhost checker yet")
     }
-    if (program.enums.size() > 0) {
-        val enumDecl = program.enums.get(0)
-        checker.fail(enumDecl.line, enumDecl.col, "enum declarations are not supported by the selfhost checker yet")
+    for (program.enums) { enumDecl ->
+        checker.declareEnum(enumDecl)
     }
     for (program.functions) { funDecl ->
         checker.declareFunction(funDecl)
@@ -50,14 +49,14 @@ fun checkProgram(checker: Checker, program: Program): Void {
     }
     val initBlock = program.init
     if (initBlock != null) {
-        checker.currentReturn = ValueType.VoidType
+        checker.currentReturn = voidType()
         checker.loopDepth = 0
         checker.pushScope()
         checkStatements(checker, initBlock.statements)
         checker.popScope()
     }
     for (program.tests) { testDecl ->
-        checker.currentReturn = ValueType.VoidType
+        checker.currentReturn = voidType()
         checker.loopDepth = 0
         checker.pushScope()
         checkStatements(checker, testDecl.statements)

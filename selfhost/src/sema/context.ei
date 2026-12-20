@@ -1,11 +1,12 @@
-import { MutableList, MutableMap } from "std.collections"
+import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
-import { Expr, FunDecl } from ".frontend.ast"
-import { FunctionSig, Scope, ValueType, Variable } from ".sema.types"
+import { EnumDecl, Expr, FunDecl } from ".frontend.ast"
+import { FunctionSig, Scope, ValueKind, ValueType, Variable, builtinType, enumType, voidType } from ".sema.types"
 
 type Checker(
     var scopes: MutableList<Scope>,
     var functions: MutableMap<String, FunctionSig>,
+    var enums: MutableMap<String, List<String>>,
     var currentReturn: ValueType,
     var loopDepth: Int
 ) {
@@ -40,12 +41,41 @@ type Checker(
     }
 
     fun resolveType(name: String, line: Int, col: Int): ValueType {
-        val found = ValueType.byValue(name)
+        val found = builtinType(name)
         if (found != null) {
             return found
         }
+        if (enums.contains(name)) {
+            return enumType(name)
+        }
         fail(line, col, "unknown type '${name}'")
-        return ValueType.VoidType
+        return voidType()
+    }
+
+    fun declareEnum(enumDecl: EnumDecl): Void {
+        if (enums.contains(enumDecl.name)) {
+            fail(enumDecl.line, enumDecl.col, "duplicate enum '${enumDecl.name}'")
+        }
+        if (enumDecl.valueType != "") {
+            val builtin = builtinType(enumDecl.valueType)
+            if (builtin != null && builtin.kind == ValueKind.VoidType) {
+                fail(enumDecl.line, enumDecl.col, "Unsupported value type for enum '${enumDecl.name}': use a scalar, concrete type or contract.")
+            }
+            if (builtin == null && !enums.contains(enumDecl.valueType)) {
+                fail(enumDecl.line, enumDecl.col, "Unknown or unsupported value type '${enumDecl.valueType}' for enum '${enumDecl.name}'")
+            }
+            if (enumDecl.variants.size() > 0) {
+                fail(enumDecl.line, enumDecl.col, "Enum variant '${enumDecl.variants.get(0)}' requires a value of type ${enumDecl.valueType}")
+            }
+        }
+        val seen = MutableList<String>()
+        for (enumDecl.variants) { variant ->
+            if (seen.contains(variant)) {
+                fail(enumDecl.line, enumDecl.col, "duplicate enum variant '${enumDecl.name}.${variant}'")
+            }
+            seen.add(variant)
+        }
+        enums.put(enumDecl.name, enumDecl.variants)
     }
 
     fun findFunction(name: String): FunctionSig? = functions.get(name)
@@ -70,4 +100,4 @@ type Checker(
     }
 }
 
-fun createChecker(): Checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), ValueType.VoidType, 0)
+fun createChecker(): Checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), MutableMap<String, List<String>>(), voidType(), 0)

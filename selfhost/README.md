@@ -232,10 +232,11 @@ imports/`init`/`test` e não seleciona passes/target.
   `union`, `lib`, anotações), generics/nullable/tipos compostos,
   lambdas/trailing blocks, interpolação no AST, `is`/`!is`, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
-- **Sema:** só tipos primitivos; rejeita `enum`, arrays/map/for/try/member/
-  index/method/imports; falta fluxo de exceções, generics e módulos. O parser
-  já lê `enum Name [: Type] { V1, V2 }`, mas valores/tipos de enum ainda não
-  têm sema/IR.
+- **Sema:** tipos primitivos + tipos `enum` nomeados (declarações, variantes
+  `Enum.Variant` e `when` sobre enum; enums tipados `: T` ainda são rejeitados
+  porque o parser não lê `= valor` nas variantes); rejeita arrays/map/for/try/
+  member/index/method/imports; falta fluxo de exceções, generics e módulos.
+  O IR/lowering ainda rejeita declarações `enum`.
 - **IR/backend:** só funções `Int` com subconjunto de operadores; faltam
   `for`/`leave`, `try`/`throw`, method/std calls, globais/strings, structs/
   unions/enums/vtables, switch e mais goldens além de `arith`/`control_flow`.
