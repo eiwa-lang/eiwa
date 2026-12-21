@@ -787,9 +787,9 @@ pub const LLVMEmitter = struct {
         defer type_owner.deinit();
         var func_owner = std.StringHashMap(*ast.ASTNode).init(self.allocator);
         defer func_owner.deinit();
-        if (split) {
-            for (modules.items) |m| {
-                if (m.data != .program) continue;
+        for (modules.items) |m| {
+            if (m.data != .program) continue;
+            if (split) {
                 const in_dep = if (self.unit_dep_modules) |deps| deps.contains(m) else (if (is_entry) !self.unitOwns(m) else self.unitOwns(m));
                 const candidate = if (is_entry) !in_dep else in_dep;
                 for (m.data.program.statements) |stmt| {
@@ -824,6 +824,15 @@ pub const LLVMEmitter = struct {
                             const gop = try func_owner.getOrPut(fnm);
                             if (!gop.found_existing) gop.value_ptr.* = m;
                         }
+                    }
+                }
+            } else {
+                for (m.data.program.statements) |stmt| {
+                    if (stmt.data == .type_decl) {
+                        const t = stmt.data.type_decl;
+                        const nm = t.resolved_c_name orelse t.name;
+                        try module_type_names.put(nm, {});
+                        try module_type_names.put(t.name, {});
                     }
                 }
             }

@@ -9,36 +9,37 @@ fun blockGuaranteesReturn(statements: List<Stmt>): Bool {
 }
 
 fun guaranteesReturn(stmt: Stmt): Bool {
-    if (stmt.kind == StmtKind.Return) {
-        return true
-    }
-    if (stmt.kind == StmtKind.Block) {
-        return blockGuaranteesReturn(stmt.statements)
-    }
-    if (stmt.kind == StmtKind.If) {
-        val elseBranch = stmt.elseBranch
-        if (elseBranch == null) {
-            return false
-        }
-        return blockGuaranteesReturn(stmt.statements) && guaranteesReturn(elseBranch)
-    }
-    if (stmt.kind == StmtKind.When) {
-        if (stmt.arms.size() == 0) {
-            return false
-        }
-        var hasElse = false
-        for (stmt.arms) { arm ->
-            if (arm.isElse) {
-                hasElse = true
-            }
-            if (arm.expr != null) {
-                return false
-            }
-            if (!blockGuaranteesReturn(arm.statements)) {
-                return false
+    return when (stmt.kind) {
+        StmtKind.Return -> true
+        StmtKind.Block -> blockGuaranteesReturn(stmt.statements)
+        StmtKind.If -> {
+            val elseBranch = stmt.elseBranch
+            if (elseBranch == null) {
+                false
+            } else {
+                blockGuaranteesReturn(stmt.statements) && guaranteesReturn(elseBranch)
             }
         }
-        return hasElse
+        StmtKind.When -> {
+            if (stmt.arms.size() == 0) {
+                false
+            } else {
+                var hasElse = false
+                var valid = true
+                for (stmt.arms) { arm ->
+                    if (arm.isElse) {
+                        hasElse = true
+                    }
+                    if (arm.expr != null) {
+                        valid = false
+                    }
+                    if (!blockGuaranteesReturn(arm.statements)) {
+                        valid = false
+                    }
+                }
+                valid && hasElse
+            }
+        }
+        else -> false
     }
-    return false
 }

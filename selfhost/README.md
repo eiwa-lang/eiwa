@@ -7,7 +7,7 @@ selfhost está em fase de **readiness do Stage 0**, com slices experimentais
 que já lexam, parseiam, checam tipos, baixam para IR e emitem IR LLVM.
 
 > Estado atual: `lexer`, `parser`, `checker` primitivo, `ir` starter, codegen
-> LLVM com paridade nos goldens `arith`, `control_flow` e `when_enum`, wrappers
+> LLVM com paridade nos goldens `arith`, `control_flow`, `when_enum` e `type_methods`, wrappers
 > de backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
 
 ## O que é self-hosting?
@@ -79,7 +79,7 @@ CLI fina (`selfhost/src/main.ei`) faz parsing de argumentos e delega ao driver.
   - `llvm_native.ei` é a única FFI crua (`@Header`/`@Alias` + `lib`).
   - `llvm.ei` embrulha a API C com objetos `Llvm` e ciclo de vida explícito
     (`create`/`dispose`).
-  - `llvm_codegen.ei` consome a IR, emite funções/basic blocks/instruções,
+  - `llvm_codegen.ei` (entrada + `llvm_codegen/{declarations,emitter}.ei`) consome a IR, emite funções/basic blocks/instruções,
     roda `mem2reg`, verifica e imprime o IR LLVM.
   - `link.ei` é o único módulo que inicia processos (driver de link).
 - **Driver/CLI (`src/driver/`, `src/main.ei`)**: leitura de arquivo, checagem
@@ -232,16 +232,17 @@ imports/`init`/`test` e não seleciona passes/target.
   `union`, `lib`, anotações), generics/nullable/tipos compostos,
   lambdas/trailing blocks, interpolação no AST, `is`/`!is`, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
-- **Sema:** tipos primitivos + tipos `enum` nomeados (declarações, variantes
-  `Enum.Variant` e `when` sobre enum; enums tipados `: T` ainda são rejeitados
-  porque o parser não lê `= valor` nas variantes); rejeita arrays/map/for/try/
-  member/index/method/imports; falta fluxo de exceções, generics e módulos.
-- **IR/backend:** funções com retorno `Int` e parâmetros `Int`/`enum`, subset de
-  operadores, declarações `enum` e variantes `Enum.Variant` em `when`
-  (inicialização de runtime das variantes ainda não é emitida); faltam
-  `for`/`leave`, `try`/`throw`, method/std calls, globais/strings, structs/
-  unions/vtables, switch e mais goldens além de `arith`/`control_flow`/
-  `when_enum`.
+- **Sema:** tipos primitivos + tipos `enum` e `type` nomeados (declarações,
+  campos, construtores, métodos, `Enum.Variant` e `when` sobre enum; enums
+  tipados `: T` ainda são rejeitados porque o parser não lê `= valor` nas
+  variantes); rejeita arrays/map/for/try/index/métodos fora de `type`/imports;
+  falta fluxo de exceções, generics e módulos.
+- **IR/backend:** funções com retorno/parâmetros `Int`/enum/tipo nomeado, subset
+  de operadores (inclui `*`), declarações `enum`/`type`, construtores,
+  campos/métodos e variantes em `when` (inicialização de runtime das variantes
+  ainda não é emitida); faltam `for`/`leave`, `try`/`throw`, std calls,
+  globais/strings, unions/vtables/contratos, switch e mais goldens além de
+  `arith`/`control_flow`/`when_enum`/`type_methods`.
 - **Driver/readiness:** CLI completa, saída objeto, passes, validação Linux
   do Slice 0, determinismo debug/cross e corpus golden de CLI/LSP.
 

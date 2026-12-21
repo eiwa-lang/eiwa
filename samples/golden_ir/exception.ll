@@ -11,14 +11,6 @@ entry:
   %text = getelementptr inbounds nuw %GoldenFailure, ptr %0, i32 0, i32 0
   %prop_val = load ptr, ptr %text, align 8
   ret ptr %prop_val
-
-entry1:                                           ; No predecessors!
-  %this2 = alloca ptr, align 8
-  store ptr %0, ptr %this2, align 8
-  %this_val23 = load ptr, ptr %this2, align 8
-  %text4 = getelementptr inbounds nuw %GoldenFailure, ptr %this_val23, i32 0, i32 0
-  %prop_val5 = load ptr, ptr %text4, align 8
-  ret ptr %prop_val5
 }
 define i64 @GoldenParse_Int(i64 %0) {
 entry:

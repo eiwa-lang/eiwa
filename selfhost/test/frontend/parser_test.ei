@@ -449,11 +449,43 @@ test "selfhost parser: duplicate init and unknown top-level declaration are reje
 
     var unknownTopLevel = false
     try {
-        parse("type Foo(val x: Int)")
+        parse("whatever")
     } catch {
         unknownTopLevel = true
     }
     assert(unknownTopLevel)
+}
+
+test "selfhost parser: type declarations with fields and methods" {
+    val program = parse("type GoldenPoint(val x: Int, var y: Int) {\nfun sum(): Int = x + y\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}")
+    assert(program.types.size() == 1)
+    val decl = program.types.get(0)
+    assert(decl.name == "GoldenPoint")
+    assert(decl.fields.size() == 2)
+    assert(decl.fields.get(0).name == "x")
+    assert(decl.fields.get(0).typeName == "Int")
+    assert(decl.fields.get(0).mutable == false)
+    assert(decl.fields.get(1).name == "y")
+    assert(decl.fields.get(1).mutable == true)
+    assert(decl.methods.size() == 2)
+    assert(decl.methods.get(0).name == "sum")
+    assert(decl.methods.get(0).returnType == "Int")
+    assert(decl.methods.get(1).name == "scaled")
+    assert(decl.methods.get(1).returnType == "GoldenPoint")
+    assert(decl.methods.get(1).params.size() == 1)
+    assert(decl.methods.get(1).params.get(0).name == "k")
+
+    val noBody = parse("type Foo(val x: Int)")
+    assert(noBody.types.size() == 1)
+    assert(noBody.types.get(0).methods.size() == 0)
+
+    var badField = false
+    try {
+        parse("type Bad(x: Int)")
+    } catch {
+        badField = true
+    }
+    assert(badField)
 }
 
 test "selfhost parser: postfix member, method calls and indexing" {

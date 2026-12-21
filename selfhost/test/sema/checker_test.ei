@@ -87,6 +87,24 @@ test "selfhost checker: when statements and expressions types" {
     expectTypeError("fun bad(x: Int): Int {\nval v = when (x) {\nelse -> {\nval y = 1\ny\n}\n}\nreturn y\n}", "undeclared identifier 'y'")
 }
 
+test "selfhost checker: type declarations, fields, constructors and methods" {
+    checkSource("type GoldenPoint(val x: Int, val y: Int) {\nfun sum(): Int = x + y\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}\nfun total(p: GoldenPoint): Int = p.sum()\nfun make(): GoldenPoint = GoldenPoint(1, 2)\nfun chain(): Int = GoldenPoint(1, 2).scaled(3).sum()")
+
+    expectTypeError("type Bad(val x: Missing)\nfun f(): Int = 1", "unknown type 'Missing'")
+    expectTypeError("type A(val x: Int)\ntype A(val y: Int)\nfun f(): Int = 1", "duplicate type 'A'")
+    expectTypeError("type A(val x: Int, val x: Int)\nfun f(): Int = 1", "duplicate field 'x'")
+    expectTypeError("type P(val x: Int)\nfun f(): P = P(true)", "argument 1 of 'P' expects Int, got Bool")
+    expectTypeError("type P(val x: Int)\nfun f(): P = P(1, 2)", "constructor 'P' expects 1 argument(s), got 2")
+    expectTypeError("type P(val x: Int)\nfun f(p: P): Int = p.y", "unknown field 'y' on 'P'")
+    expectTypeError("type P(val x: Int) {\nfun sum(): Int = x\n}\nfun f(p: P): Int = p.missing()", "unknown method 'missing' on 'P'")
+    expectTypeError("type P(val x: Int) {\nfun add(k: Int): Int = x + k\n}\nfun f(p: P): Int = p.add(true)", "argument 1 of 'P.add' expects Int, got Bool")
+    expectTypeError("type P(val x: Int) {\nfun add(k: Int): Int = x + k\n}\nfun f(p: P): Int = p.add(1, 2)", "method 'P.add' expects 1 argument(s), got 2")
+    expectTypeError("type P(val x: Int) {\nfun sum(): Int = x + true\n}\nfun f(): Int = 1", "invalid operands for '+'")
+    expectTypeError("type P(val x: Int) {\nfun sum(): Int = x\nfun sum(): Int = x\n}\nfun f(): Int = 1", "duplicate method 'sum'")
+    checkSource("type P(val x: Int) {\nfun get(): Int = this.x\n}\ntype Point(val x: Int, val y: Int) {\nfun add(x: Int): Int = x + y\n}\ntype Q(val x: Int) {\nfun a(): Int = x\nfun b(): Int = a()\n}\ntype Node(val next: Other)\ntype Other(val x: Int)\ntype Counter(var n: Int) {\nfun inc(): Int {\nn = n + 1\nreturn n\n}\n}")
+    expectTypeError("type P(val x: Int) {\nfun bad(): Int {\nx = 1\nreturn x\n}\n}\nfun f(): Int = 1", "cannot assign to val 'x'")
+}
+
 test "selfhost checker: enum declarations and variants" {
     checkSource("enum Mode { FAST, SAFE, OFF }\nfun bonus(mode: Mode): Int = when (mode) {\nMode.FAST -> 3\nMode.SAFE -> 2\nMode.OFF -> 0\nelse -> 1\n}\nfun pick(): Int {\nval m = Mode.SAFE\nreturn when (m) {\nMode.FAST -> 1\nelse -> 2\n}\n}\nfun same(m: Mode): Mode = m")
 

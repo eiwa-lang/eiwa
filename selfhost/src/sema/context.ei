@@ -1,14 +1,16 @@
 import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
-import { EnumDecl, Expr, FunDecl } from ".frontend.ast"
-import { FunctionSig, Scope, ValueKind, ValueType, Variable, builtinType, enumType, voidType } from ".sema.types"
+import { EnumDecl, Expr, FunDecl, TypeDecl } from ".frontend.ast"
+import { FieldSig, FunctionSig, Scope, TypeSig, ValueKind, ValueType, Variable, builtinType, enumType, namedType, voidType } from ".sema.types"
 
 type Checker(
     var scopes: MutableList<Scope>,
     var functions: MutableMap<String, FunctionSig>,
     var enums: MutableMap<String, List<String>>,
+    var types: MutableMap<String, TypeSig>,
     var currentReturn: ValueType,
-    var loopDepth: Int
+    var loopDepth: Int,
+    var currentType: String
 ) {
     fun fail(line: Int, col: Int, message: String): Void {
         throw Exception("Type error at ${line}:${col}: ${message}")
@@ -48,6 +50,9 @@ type Checker(
         if (enums.contains(name)) {
             return enumType(name)
         }
+        if (types.contains(name)) {
+            return namedType(name)
+        }
         fail(line, col, "unknown type '${name}'")
         return voidType()
     }
@@ -55,6 +60,9 @@ type Checker(
     fun declareEnum(enumDecl: EnumDecl): Void {
         if (enums.contains(enumDecl.name)) {
             fail(enumDecl.line, enumDecl.col, "duplicate enum '${enumDecl.name}'")
+        }
+        if (types.contains(enumDecl.name)) {
+            fail(enumDecl.line, enumDecl.col, "duplicate type '${enumDecl.name}'")
         }
         if (enumDecl.valueType != "") {
             val builtin = builtinType(enumDecl.valueType)
@@ -78,6 +86,40 @@ type Checker(
         enums.put(enumDecl.name, enumDecl.variants)
     }
 
+    fun declareTypeName(typeDecl: TypeDecl): Void {
+        if (types.contains(typeDecl.name) || enums.contains(typeDecl.name)) {
+            fail(typeDecl.line, typeDecl.col, "duplicate type '${typeDecl.name}'")
+        }
+        types.put(typeDecl.name, TypeSig(typeDecl.name, [], MutableMap<String, FunctionSig>()))
+    }
+
+    fun declareType(typeDecl: TypeDecl): Void {
+        val fields = MutableList<FieldSig>()
+        val seenFields = MutableList<String>()
+        for (typeDecl.fields) { field ->
+            if (seenFields.contains(field.name)) {
+                fail(field.line, field.col, "duplicate field '${field.name}'")
+            }
+            seenFields.add(field.name)
+            fields.add(FieldSig(field.name, resolveType(field.typeName, field.line, field.col), field.mutable))
+        }
+        val methods = MutableMap<String, FunctionSig>()
+        for (typeDecl.methods) { method ->
+            if (methods.contains(method.name)) {
+                fail(method.line, method.col, "duplicate method '${method.name}'")
+            }
+            val paramTypes = MutableList<ValueType>()
+            for (method.params) { param ->
+                paramTypes.add(resolveType(param.typeName, method.line, method.col))
+            }
+            val returnType = resolveType(method.returnType, method.line, method.col)
+            methods.put(method.name, FunctionSig(method.name, paramTypes.freeze(), returnType))
+        }
+        types.put(typeDecl.name, TypeSig(typeDecl.name, fields.freeze(), methods))
+    }
+
+    fun findType(name: String): TypeSig? = types.get(name)
+
     fun findFunction(name: String): FunctionSig? = functions.get(name)
 
     fun declareFunction(funDecl: FunDecl): Void {
@@ -100,4 +142,4 @@ type Checker(
     }
 }
 
-fun createChecker(): Checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), MutableMap<String, List<String>>(), voidType(), 0)
+fun createChecker(): Checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), MutableMap<String, List<String>>(), MutableMap<String, TypeSig>(), voidType(), 0, "")

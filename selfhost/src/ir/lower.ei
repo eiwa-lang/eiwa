@@ -1,396 +1,24 @@
 import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
-import { TokenKind } from ".frontend.token"
-import {
-    Expr,
-    ExprKind,
-    FunBodyKind,
-    FunDecl,
-    Param,
-    Program,
-    Stmt,
-    StmtKind,
-    WhenArm
-} from ".frontend.ast"
+import { FunDecl, Param, Program, Stmt } from ".frontend.ast"
 import {
     IrEnum,
-    IrExpr,
-    IrExprKind,
+    IrField,
     IrFunction,
     IrModule,
-    IrOperator,
     IrStmt,
+    IrStruct,
     IrType,
-    IrWhenArm,
-    irAssign,
-    irBinary,
-    irCall,
-    irEnumVariant,
-    irExprStmt,
-    irIf,
-    irInt,
-    irLocal,
-    irParam,
-    irReturn,
-    irMangledFunctionName,
-    irUnary,
-    irVarDecl,
-    irWhenArm,
-    irWhenExpr,
-    irWhenStmt,
-    irWhile,
+    enumIrType,
     intIrType,
-    enumIrType
+    namedIrType
 } from ".ir.module"
-
-type IrLocal(val name: String, val index: Int, val depth: Int)
-
-type LowerFunctionSig(val name: String, val paramTypes: List<IrType>)
-
-type IrLowerer(
-    val params: List<Param>,
-    val functions: MutableMap<String, LowerFunctionSig>,
-    val enums: List<IrEnum>,
-    var locals: MutableList<IrLocal>,
-    var depth: Int,
-    var nextIndex: Int
-) {
-    fun pushScope(): Void {
-        depth = depth + 1
-    }
-
-    fun popScope(): Void {
-        loop {
-            if (locals.size() == 0) {
-                leave
-            }
-            val last = locals.get(locals.size() - 1)
-            if (last.depth != depth) {
-                leave
-            }
-            locals.remove(locals.size() - 1)
-        }
-        depth = depth - 1
-    }
-
-    fun declare(name: String): Int {
-        val index = nextIndex
-        nextIndex = nextIndex + 1
-        locals.add(IrLocal(name, index, depth))
-        return index
-    }
-
-    fun findLocal(name: String): Int {
-        var found = -1
-        for (locals) { local ->
-            if (local.name == name) {
-                found = local.index
-            }
-        }
-        return found
-    }
-
-    fun resolve(name: String, line: Int, col: Int): IrExpr {
-        val localIndex = findLocal(name)
-        if (localIndex >= 0) {
-            return irLocal(localIndex)
-        }
-        val paramIndex = findParam(name, params)
-        if (paramIndex >= 0) {
-            return irParam(paramIndex)
-        }
-        throw Exception("IR lowering: unknown local or parameter '${name}' at ${line}:${col}")
-    }
-}
-
-fun findParam(name: String, params: List<Param>): Int {
-    for (params) { i, param ->
-        if (param.name == name) {
-            return i
-        }
-    }
-    return -1
-}
-
-fun lowerBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
-    return when (op) {
-        TokenKind.Plus -> IrOperator.Add
-        TokenKind.Minus -> IrOperator.Sub
-        TokenKind.Percent -> IrOperator.SRem
-        TokenKind.Amp -> IrOperator.BitAnd
-        TokenKind.Pipe -> IrOperator.BitOr
-        TokenKind.Caret -> IrOperator.BitXor
-        TokenKind.ShiftLeft -> IrOperator.ShiftLeft
-        TokenKind.ShiftRight -> IrOperator.ShiftRight
-        TokenKind.EqEq -> IrOperator.Eq
-        TokenKind.Less -> IrOperator.Lt
-        else -> {
-            throw Exception("IR lowering: unsupported binary operator at ${line}:${col}")
-        }
-    }
-}
-
-fun requireLowerExpr(value: Expr?, message: String): Expr {
-    if (value != null) {
-        return value
-    }
-    throw Exception(message)
-}
-
-fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
-    if (expr.kind == ExprKind.IntLiteral) {
-        return irInt(expr.intValue)
-    }
-    if (expr.kind == ExprKind.Identifier) {
-        return ctx.resolve(expr.name, expr.line, expr.col)
-    }
-    if (expr.kind == ExprKind.Unary) {
-        if (expr.op != TokenKind.Tilde) {
-            throw Exception("IR lowering: unsupported unary operator at ${expr.line}:${expr.col}")
-        }
-        val operand = requireLowerExpr(expr.operand, "IR lowering: missing unary operand at ${expr.line}:${expr.col}")
-        return irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
-    }
-    if (expr.kind == ExprKind.Binary) {
-        val op = lowerBinaryOp(expr.op, expr.line, expr.col)
-        val left = requireLowerExpr(expr.left, "IR lowering: missing left operand at ${expr.line}:${expr.col}")
-        val right = requireLowerExpr(expr.right, "IR lowering: missing right operand at ${expr.line}:${expr.col}")
-        return irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
-    }
-    if (expr.kind == ExprKind.Member) {
-        val receiver = expr.receiver
-        if (receiver != null && receiver.kind == ExprKind.Identifier) {
-            val enumName = receiver.name
-            for (ctx.enums) { enumDecl ->
-                if (enumDecl.name == enumName) {
-                    if (!enumDecl.variants.contains(expr.name)) {
-                        throw Exception("IR lowering: unknown enum variant '${enumName}.${expr.name}' at ${expr.line}:${expr.col}")
-                    }
-                    return irEnumVariant(enumName, expr.name)
-                }
-            }
-        }
-        throw Exception("IR lowering: unsupported expression at ${expr.line}:${expr.col}")
-    }
-    if (expr.kind == ExprKind.When) {
-        return lowerWhenExpr(expr, ctx)
-    }
-    if (expr.kind == ExprKind.Call) {
-        if (expr.receiver != null) {
-            throw Exception("IR lowering: method calls are not supported at ${expr.line}:${expr.col}")
-        }
-        val sig = ctx.functions.get(expr.name)
-        if (sig == null) {
-            throw Exception("IR lowering: unknown function '${expr.name}' at ${expr.line}:${expr.col}")
-        }
-        if (expr.args.size() != sig.paramTypes.size()) {
-            throw Exception("IR lowering: function '${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()} at ${expr.line}:${expr.col}")
-        }
-        val args = MutableList<IrExpr>()
-        for (expr.args) { arg ->
-            args.add(lowerExpr(arg, ctx))
-        }
-        return irCall(irMangledFunctionName(sig.name, sig.paramTypes), args.freeze())
-    }
-    throw Exception("IR lowering: unsupported expression at ${expr.line}:${expr.col}")
-}
-
-fun requireBoolCondition(condition: IrExpr, what: String, line: Int, col: Int): IrExpr {
-    if (condition.kind == IrExprKind.Binary && (condition.op == IrOperator.Eq || condition.op == IrOperator.Lt)) {
-        return condition
-    }
-    throw Exception("IR lowering: ${what} condition must be Bool at ${line}:${col}")
-}
-
-fun validateWhenArms(arms: List<WhenArm>, requireElse: Bool, line: Int, col: Int): Void {
-    if (arms.size() == 0) {
-        throw Exception("IR lowering: when requires at least one arm at ${line}:${col}")
-    }
-    var seenElse = false
-    for (arms) { i, arm ->
-        if (arm.isElse) {
-            if (seenElse) {
-                throw Exception("IR lowering: duplicate when else arm at ${line}:${col}")
-            }
-            seenElse = true
-            if (i + 1 != arms.size()) {
-                throw Exception("IR lowering: when else arm must be last at ${line}:${col}")
-            }
-        } else if (arm.conditions.size() == 0) {
-            throw Exception("IR lowering: when arm requires a condition at ${line}:${col}")
-        }
-    }
-    if (requireElse && !seenElse) {
-        throw Exception("IR lowering: when expression requires an else arm at ${line}:${col}")
-    }
-}
-
-fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<IrExpr> {
-    val conditions = MutableList<IrExpr>()
-    for (arm.conditions) { conditionExpr ->
-        val lowered = lowerExpr(conditionExpr, ctx)
-        if (subject == null) {
-            conditions.add(requireBoolCondition(lowered, "when", conditionExpr.line, conditionExpr.col))
-        } else {
-            conditions.add(lowered)
-        }
-    }
-    return conditions.freeze()
-}
-
-fun lowerWhenExpr(expr: Expr, ctx: IrLowerer): IrExpr {
-    val subjectExpr = expr.subject
-    var subject: IrExpr? = null
-    if (subjectExpr != null) {
-        subject = lowerExpr(subjectExpr, ctx)
-    }
-    validateWhenArms(expr.arms, true, expr.line, expr.col)
-    val arms = MutableList<IrWhenArm>()
-    for (expr.arms) { arm ->
-        val conditions = lowerWhenConditions(arm, subject, ctx)
-        val body = MutableList<IrStmt>()
-        var result: IrExpr? = null
-        val armExpr = arm.expr
-        if (armExpr != null) {
-            result = lowerExpr(armExpr, ctx)
-        } else {
-            val statements = arm.statements
-            if (statements.size() == 0) {
-                throw Exception("IR lowering: when arm block must end with an expression at ${expr.line}:${expr.col}")
-            }
-            val last = statements.get(statements.size() - 1)
-            if (last.kind != StmtKind.Expression) {
-                throw Exception("IR lowering: when arm block must end with an expression at ${last.line}:${last.col}")
-            }
-            val lastExpr = requireLowerExpr(last.expr, "IR lowering: missing when arm expression at ${last.line}:${last.col}")
-            val prefix = MutableList<Stmt>()
-            for (statements) { i, statement ->
-                if (i + 1 < statements.size()) {
-                    prefix.add(statement)
-                }
-            }
-            ctx.pushScope()
-            lowerInto(prefix.freeze(), ctx, body)
-            result = lowerExpr(lastExpr, ctx)
-            ctx.popScope()
-        }
-        arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), result))
-    }
-    return irWhenExpr(subject, arms.freeze())
-}
-
-fun lowerWhenStmt(stmt: Stmt, ctx: IrLowerer): IrStmt {
-    val subjectExpr = stmt.expr
-    var subject: IrExpr? = null
-    if (subjectExpr != null) {
-        subject = lowerExpr(subjectExpr, ctx)
-    }
-    validateWhenArms(stmt.arms, false, stmt.line, stmt.col)
-    val arms = MutableList<IrWhenArm>()
-    for (stmt.arms) { arm ->
-        val conditions = lowerWhenConditions(arm, subject, ctx)
-        val body = MutableList<IrStmt>()
-        val armExpr = arm.expr
-        if (armExpr != null) {
-            body.add(irExprStmt(lowerExpr(armExpr, ctx)))
-        } else {
-            ctx.pushScope()
-            lowerInto(arm.statements, ctx, body)
-            ctx.popScope()
-        }
-        arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), null))
-    }
-    return irWhenStmt(subject, arms.freeze())
-}
-
-fun lowerInto(statements: List<Stmt>, ctx: IrLowerer, out: MutableList<IrStmt>): Void {
-    for (statements) { stmt ->
-        if (stmt.kind == StmtKind.Block) {
-            ctx.pushScope()
-            lowerInto(stmt.statements, ctx, out)
-            ctx.popScope()
-        } else {
-            out.add(lowerStatement(stmt, ctx))
-        }
-    }
-}
-
-fun lowerBody(statements: List<Stmt>, ctx: IrLowerer): List<IrStmt> {
-    val out = MutableList<IrStmt>()
-    lowerInto(statements, ctx, out)
-    return out.freeze()
-}
-
-fun lowerElseBranch(elseBranch: Stmt?, ctx: IrLowerer): List<IrStmt> {
-    val out = MutableList<IrStmt>()
-    if (elseBranch != null) {
-        ctx.pushScope()
-        if (elseBranch.kind == StmtKind.Block) {
-            lowerInto(elseBranch.statements, ctx, out)
-        } else {
-            out.add(lowerStatement(elseBranch, ctx))
-        }
-        ctx.popScope()
-    }
-    return out.freeze()
-}
-
-fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
-    if (stmt.kind == StmtKind.Expression) {
-        val expr = requireLowerExpr(stmt.expr, "IR lowering: missing expression at ${stmt.line}:${stmt.col}")
-        return irExprStmt(lowerExpr(expr, ctx))
-    }
-    if (stmt.kind == StmtKind.When) {
-        return lowerWhenStmt(stmt, ctx)
-    }
-    if (stmt.kind == StmtKind.ValDecl || stmt.kind == StmtKind.VarDecl) {
-        val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing initializer at ${stmt.line}:${stmt.col}")
-        val value = lowerExpr(valueExpr, ctx)
-        val index = ctx.declare(stmt.name)
-        return irVarDecl(index, stmt.name, value)
-    }
-    if (stmt.kind == StmtKind.Assign) {
-        val index = ctx.findLocal(stmt.name)
-        if (index < 0) {
-            throw Exception("IR lowering: unknown local '${stmt.name}' at ${stmt.line}:${stmt.col}")
-        }
-        val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing assignment value at ${stmt.line}:${stmt.col}")
-        return irAssign(index, lowerExpr(valueExpr, ctx))
-    }
-    if (stmt.kind == StmtKind.If) {
-        val conditionExpr = requireLowerExpr(stmt.expr, "IR lowering: missing if condition at ${stmt.line}:${stmt.col}")
-        val condition = requireBoolCondition(lowerExpr(conditionExpr, ctx), "if", stmt.line, stmt.col)
-        ctx.pushScope()
-        val body = lowerBody(stmt.statements, ctx)
-        ctx.popScope()
-        val elseBody = lowerElseBranch(stmt.elseBranch, ctx)
-        return irIf(condition, body, elseBody)
-    }
-    if (stmt.kind == StmtKind.While) {
-        val conditionExpr = requireLowerExpr(stmt.expr, "IR lowering: missing while condition at ${stmt.line}:${stmt.col}")
-        val condition = requireBoolCondition(lowerExpr(conditionExpr, ctx), "while", stmt.line, stmt.col)
-        ctx.pushScope()
-        val body = lowerBody(stmt.statements, ctx)
-        ctx.popScope()
-        return irWhile(condition, body)
-    }
-    if (stmt.kind == StmtKind.Return) {
-        val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing return value at ${stmt.line}:${stmt.col}")
-        return irReturn(lowerExpr(valueExpr, ctx))
-    }
-    throw Exception("IR lowering: unsupported statement at ${stmt.line}:${stmt.col}")
-}
-
-fun lowerFunctionBody(funDecl: FunDecl, ctx: IrLowerer): List<IrStmt> {
-    val body = funDecl.body
-    if (body.kind == FunBodyKind.Expression) {
-        val expr = requireLowerExpr(body.expr, "IR lowering: missing expression body at ${funDecl.line}:${funDecl.col}")
-        val out = MutableList<IrStmt>()
-        out.add(irReturn(lowerExpr(expr, ctx)))
-        return out.freeze()
-    }
-    return lowerBody(body.statements, ctx)
-}
+import {
+    IrLocal,
+    IrLowerer,
+    LowerFunctionSig
+} from ".ir.lower.context"
+import { lowerFunctionBody, lowerInto } from ".ir.lower.body"
 
 fun isDeclaredEnum(name: String, enums: List<IrEnum>): Bool {
     for (enums) { enumDecl ->
@@ -401,28 +29,93 @@ fun isDeclaredEnum(name: String, enums: List<IrEnum>): Bool {
     return false
 }
 
-fun lowerParamTypes(funDecl: FunDecl, enums: List<IrEnum>): List<IrType> {
-    if (funDecl.returnType != "Int") {
-        throw Exception("IR lowering only supports Int functions yet: '${funDecl.name}' returns ${funDecl.returnType}")
+fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>, line: Int, col: Int): IrType {
+    if (typeName == "Int") {
+        return intIrType()
     }
+    if (isDeclaredEnum(typeName, enums)) {
+        return enumIrType(typeName)
+    }
+    if (typeNames.contains(typeName)) {
+        return namedIrType(typeName)
+    }
+    throw Exception("IR lowering only supports Int, enum or type yet: unknown type '${typeName}' at ${line}:${col}")
+}
+
+fun lowerParamTypes(funDecl: FunDecl, enums: List<IrEnum>, typeNames: List<String>): List<IrType> {
     val paramTypes = MutableList<IrType>()
     for (funDecl.params) { param ->
-        if (param.typeName == "Int") {
-            paramTypes.add(intIrType())
-        } else if (isDeclaredEnum(param.typeName, enums)) {
-            paramTypes.add(enumIrType(param.typeName))
-        } else {
-            throw Exception("IR lowering only supports Int or enum functions yet: '${funDecl.name}' parameter '${param.name}' is ${param.typeName}")
-        }
+        paramTypes.add(resolveIrType(param.typeName, enums, typeNames, funDecl.line, funDecl.col))
     }
     return paramTypes.freeze()
 }
 
-fun lowerFunction(funDecl: FunDecl, functions: MutableMap<String, LowerFunctionSig>, enums: List<IrEnum>): IrFunction {
-    val paramTypes = lowerParamTypes(funDecl, enums)
-    val ctx = IrLowerer(funDecl.params, functions, enums, MutableList<IrLocal>(), 0, 0)
+fun createLowerer(
+    params: List<Param>,
+    functions: MutableMap<String, LowerFunctionSig>,
+    enums: List<IrEnum>,
+    structs: List<IrStruct>,
+    typeNames: List<String>,
+    currentType: String
+): IrLowerer {
+    return IrLowerer(
+        params,
+        functions,
+        enums,
+        structs,
+        typeNames,
+        currentType,
+        MutableList<IrLocal>(),
+        0,
+        0,
+        { statements: List<Stmt>, inner: IrLowerer, out: MutableList<IrStmt> -> lowerInto(statements, inner, out) }
+    )
+}
+
+fun lowerFunction(
+    funDecl: FunDecl,
+    functions: MutableMap<String, LowerFunctionSig>,
+    enums: List<IrEnum>,
+    structs: List<IrStruct>,
+    typeNames: List<String>
+): IrFunction {
+    val paramTypes = lowerParamTypes(funDecl, enums, typeNames)
+    val returnType = resolveIrType(funDecl.returnType, enums, typeNames, funDecl.line, funDecl.col)
+    val ctx = createLowerer(funDecl.params, functions, enums, structs, typeNames, "")
     val body = lowerFunctionBody(funDecl, ctx)
-    return IrFunction(funDecl.name, paramTypes, intIrType(), body)
+    val paramNames = MutableList<String>()
+    for (funDecl.params) { param ->
+        paramNames.add(param.name)
+    }
+    return IrFunction(funDecl.name, paramTypes, returnType, body, mangle = true, paramNames = paramNames.freeze())
+}
+
+fun lowerMethod(
+    typeDeclName: String,
+    method: FunDecl,
+    functions: MutableMap<String, LowerFunctionSig>,
+    enums: List<IrEnum>,
+    structs: List<IrStruct>,
+    typeNames: List<String>
+): IrFunction {
+    val paramTypes = MutableList<IrType>()
+    paramTypes.add(namedIrType(typeDeclName))
+    val params = MutableList<Param>()
+    params.add(Param("this", typeDeclName))
+    for (method.params) { param ->
+        paramTypes.add(resolveIrType(param.typeName, enums, typeNames, method.line, method.col))
+        params.add(param)
+    }
+    val returnType = resolveIrType(method.returnType, enums, typeNames, method.line, method.col)
+    val ctx = createLowerer(params.freeze(), functions, enums, structs, typeNames, typeDeclName)
+    val body = lowerFunctionBody(method, ctx)
+    val name = "${typeDeclName}_${method.name}"
+    val paramNames = MutableList<String>()
+    paramNames.add("this")
+    for (method.params) { param ->
+        paramNames.add(param.name)
+    }
+    return IrFunction(name, paramTypes.freeze(), returnType, body, mangle = false, paramNames = paramNames.freeze())
 }
 
 fun rejectUnsupportedProgramSections(program: Program): Void {
@@ -447,13 +140,53 @@ fun lowerProgram(program: Program): IrModule {
         enums.add(IrEnum(enumDecl.name, enumDecl.variants))
     }
     val frozenEnums = enums.freeze()
+    val typeNames = MutableList<String>()
+    for (program.types) { typeDecl ->
+        typeNames.add(typeDecl.name)
+    }
+    val frozenTypeNames = typeNames.freeze()
+    val structs = MutableList<IrStruct>()
+    for (program.types) { typeDecl ->
+        val fields = MutableList<IrField>()
+        for (typeDecl.fields) { field ->
+            fields.add(IrField(field.name, resolveIrType(field.typeName, frozenEnums, frozenTypeNames, field.line, field.col)))
+        }
+        structs.add(IrStruct(typeDecl.name, fields.freeze()))
+    }
+    val frozenStructs = structs.freeze()
     val signatures = MutableMap<String, LowerFunctionSig>()
+    for (frozenStructs) { structDecl ->
+        val constructorParams = MutableList<IrType>()
+        for (structDecl.fields) { field ->
+            constructorParams.add(field.ty)
+        }
+        signatures.put(structDecl.name, LowerFunctionSig(structDecl.name, constructorParams.freeze(), namedIrType(structDecl.name), false))
+    }
+    for (program.types) { typeDecl ->
+        for (typeDecl.methods) { method ->
+            val methodParams = MutableList<IrType>()
+            methodParams.add(namedIrType(typeDecl.name))
+            for (method.params) { param ->
+                methodParams.add(resolveIrType(param.typeName, frozenEnums, frozenTypeNames, method.line, method.col))
+            }
+            val methodName = "${typeDecl.name}_${method.name}"
+            val methodReturn = resolveIrType(method.returnType, frozenEnums, frozenTypeNames, method.line, method.col)
+            signatures.put(methodName, LowerFunctionSig(methodName, methodParams.freeze(), methodReturn, false))
+        }
+    }
     for (program.functions) { funDecl ->
-        signatures.put(funDecl.name, LowerFunctionSig(funDecl.name, lowerParamTypes(funDecl, frozenEnums)))
+        val paramTypes = lowerParamTypes(funDecl, frozenEnums, frozenTypeNames)
+        val returnType = resolveIrType(funDecl.returnType, frozenEnums, frozenTypeNames, funDecl.line, funDecl.col)
+        signatures.put(funDecl.name, LowerFunctionSig(funDecl.name, paramTypes, returnType, true))
     }
     val functions = MutableList<IrFunction>()
-    for (program.functions) { funDecl ->
-        functions.add(lowerFunction(funDecl, signatures, frozenEnums))
+    for (program.types) { typeDecl ->
+        for (typeDecl.methods) { method ->
+            functions.add(lowerMethod(typeDecl.name, method, signatures, frozenEnums, frozenStructs, frozenTypeNames))
+        }
     }
-    return IrModule(functions = functions.freeze(), enums = frozenEnums)
+    for (program.functions) { funDecl ->
+        functions.add(lowerFunction(funDecl, signatures, frozenEnums, frozenStructs, frozenTypeNames))
+    }
+    return IrModule(functions = functions.freeze(), enums = frozenEnums, structs = frozenStructs)
 }

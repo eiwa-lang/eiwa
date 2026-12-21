@@ -107,6 +107,35 @@ test "selfhost codegen: when_enum golden parity" {
     assert(countOccurrences(ir, expected) == 1)
 }
 
+test "selfhost codegen: type_methods golden parity" {
+    val module = lowerProgram(parse("type GoldenPoint(val x: Int, val y: Int) {\nfun sum(): Int = x + y\n\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 3)
+    assert(countOccurrences(ir, "declare ptr @GC_malloc(i64)") == 1)
+    val typeLine = "%GoldenPoint = type { i64, i64 }"
+    val ctorIr = "define ptr @GoldenPoint(i64 %0, i64 %1) {\nentry:\n  %raw_inst = call ptr @GC_malloc(i64 ptrtoint (ptr getelementptr (%GoldenPoint, ptr null, i32 1) to i64))\n  %field_gep = getelementptr inbounds nuw %GoldenPoint, ptr %raw_inst, i32 0, i32 0\n  store i64 %0, ptr %field_gep, align 4\n  %field_gep1 = getelementptr inbounds nuw %GoldenPoint, ptr %raw_inst, i32 0, i32 1\n  store i64 %1, ptr %field_gep1, align 4\n  ret ptr %raw_inst\n}"
+    val sumIr = "define i64 @GoldenPoint_sum(ptr %0) {\nentry:\n  %x = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 0\n  %prop_val = load i64, ptr %x, align 4\n  %y = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 1\n  %prop_val2 = load i64, ptr %y, align 4\n  %addtmp = add i64 %prop_val, %prop_val2\n  ret i64 %addtmp\n}"
+    val scaledIr = "define ptr @GoldenPoint_scaled(ptr %0, i64 %1) {\nentry:\n  %x = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 0\n  %prop_val = load i64, ptr %x, align 4\n  %multmp = mul i64 %prop_val, %1\n  %y = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 1\n  %prop_val2 = load i64, ptr %y, align 4\n  %multmp4 = mul i64 %prop_val2, %1\n  %calltmp = call ptr @GoldenPoint(i64 %multmp, i64 %multmp4)\n  ret ptr %calltmp\n}"
+    assert(countOccurrences(ir, typeLine) == 1)
+    assert(countOccurrences(ir, ctorIr) == 1)
+    assert(countOccurrences(ir, sumIr) == 1)
+    assert(countOccurrences(ir, scaledIr) == 1)
+}
+
+test "selfhost codegen: method scope, sibling calls and field assignment" {
+    val module = lowerProgram(parse("type P(val x: Int) {\nfun get(): Int = this.x\nfun add(x: Int): Int = x + x\nfun call(): Int = get()\n}\ntype Counter(var n: Int) {\nfun inc(): Int {\nn = n + 1\nreturn n\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 6)
+    val getIr = "define i64 @P_get(ptr %0) {\nentry:\n  %x = getelementptr inbounds nuw %P, ptr %0, i32 0, i32 0\n  %prop_val = load i64, ptr %x, align 4\n  ret i64 %prop_val\n}"
+    val addIr = "define i64 @P_add(ptr %0, i64 %1) {\nentry:\n  %addtmp = add i64 %1, %1\n  ret i64 %addtmp\n}"
+    val callIr = "define i64 @P_call(ptr %0) {\nentry:\n  %calltmp = call i64 @P_get(ptr %0)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, getIr) == 1)
+    assert(countOccurrences(ir, addIr) == 1)
+    assert(countOccurrences(ir, callIr) == 1)
+    assert(ir.indexOf("define i64 @Counter_inc(ptr %0)") >= 0)
+    assert(ir.indexOf("store i64 %addtmp, ptr %n, align 4") >= 0)
+}
+
 test "selfhost codegen: masks runtime shift counts" {
     val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
     val ir = LlvmCodegen.emit(module)

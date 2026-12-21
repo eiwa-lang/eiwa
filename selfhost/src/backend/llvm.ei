@@ -143,6 +143,10 @@ object Llvm {
 
     fun allocatedType(alloca: Pointer): Pointer = NativeLLVM.getAllocatedType(alloca)
 
+    fun getTypeByName(ctx: Pointer, name: String): Pointer? = NativeLLVM.getTypeByName(ctx, name)
+
+    fun sizeOf(ty: Pointer): Pointer = NativeLLVM.sizeOf(ty)
+
     fun globalValueType(value: Pointer): Pointer = NativeLLVM.globalGetValueType(value)
 
     fun functionType(ret: Pointer, params: Pointer?, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
@@ -184,6 +188,8 @@ object Llvm {
     fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
 
     fun buildSub(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildSub(builder, lhs, rhs, name)
+
+    fun buildMul(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildMul(builder, lhs, rhs, name)
 
     fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildSRem(builder, lhs, rhs, name)
 

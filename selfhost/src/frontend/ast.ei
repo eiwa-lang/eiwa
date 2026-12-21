@@ -202,10 +202,27 @@ type FunDecl(
     val col: Int = 0
 )
 
+type FieldDecl(
+    val name: String,
+    val typeName: String,
+    val mutable: Bool = false,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
+type TypeDecl(
+    val name: String,
+    val fields: List<FieldDecl>,
+    val methods: List<FunDecl>,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
 type Program(
     val functions: List<FunDecl>,
     val imports: List<ImportDecl> = [],
     val tests: List<TestDecl> = [],
     val init: InitDecl? = null,
-    val enums: List<EnumDecl> = []
+    val enums: List<EnumDecl> = [],
+    val types: List<TypeDecl> = []
 )

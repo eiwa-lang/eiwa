@@ -1,0 +1,173 @@
+import { List, MutableList } from "std.collections"
+import { Exception } from "std.exceptions"
+import {
+    FunBodyKind,
+    FunDecl,
+    Stmt,
+    StmtKind
+} from ".frontend.ast"
+import {
+    IrExpr,
+    IrStmt,
+    IrWhenArm,
+    irAssign,
+    irExprStmt,
+    irFieldAssign,
+    irIf,
+    irParam,
+    irReturn,
+    irVarDecl,
+    irWhenArm,
+    irWhenStmt,
+    irWhile
+} from ".ir.module"
+import {
+    IrLowerer,
+    findField,
+    findFieldIndex,
+    findStruct
+} from ".ir.lower.context"
+import {
+    exprTypeName,
+    lowerExpr,
+    lowerWhenConditions,
+    requireBoolCondition,
+    requireLowerExpr,
+    validateWhenArms
+} from ".ir.lower.expression"
+
+fun lowerWhenStmt(stmt: Stmt, ctx: IrLowerer): IrStmt {
+    val subjectExpr = stmt.expr
+    var subject: IrExpr? = null
+    if (subjectExpr != null) {
+        subject = lowerExpr(subjectExpr, ctx)
+    }
+    validateWhenArms(stmt.arms, false, stmt.line, stmt.col)
+    val arms = MutableList<IrWhenArm>()
+    for (stmt.arms) { arm ->
+        val conditions = lowerWhenConditions(arm, subject, ctx)
+        val body = MutableList<IrStmt>()
+        val armExpr = arm.expr
+        if (armExpr != null) {
+            body.add(irExprStmt(lowerExpr(armExpr, ctx)))
+        } else {
+            ctx.pushScope()
+            lowerInto(arm.statements, ctx, body)
+            ctx.popScope()
+        }
+        arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), null))
+    }
+    return irWhenStmt(subject, arms.freeze())
+}
+
+fun lowerInto(statements: List<Stmt>, ctx: IrLowerer, out: MutableList<IrStmt>): Void {
+    for (statements) { stmt ->
+        if (stmt.kind == StmtKind.Block) {
+            ctx.pushScope()
+            lowerInto(stmt.statements, ctx, out)
+            ctx.popScope()
+        } else {
+            out.add(lowerStatement(stmt, ctx))
+        }
+    }
+}
+
+fun lowerBody(statements: List<Stmt>, ctx: IrLowerer): List<IrStmt> {
+    val out = MutableList<IrStmt>()
+    lowerInto(statements, ctx, out)
+    return out.freeze()
+}
+
+fun lowerElseBranch(elseBranch: Stmt?, ctx: IrLowerer): List<IrStmt> {
+    val out = MutableList<IrStmt>()
+    if (elseBranch != null) {
+        ctx.pushScope()
+        if (elseBranch.kind == StmtKind.Block) {
+            lowerInto(elseBranch.statements, ctx, out)
+        } else {
+            out.add(lowerStatement(elseBranch, ctx))
+        }
+        ctx.popScope()
+    }
+    return out.freeze()
+}
+
+fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
+    return when (stmt.kind) {
+        StmtKind.Expression -> {
+            val expr = requireLowerExpr(stmt.expr, "IR lowering: missing expression at ${stmt.line}:${stmt.col}")
+            irExprStmt(lowerExpr(expr, ctx))
+        }
+        StmtKind.When -> lowerWhenStmt(stmt, ctx)
+        StmtKind.ValDecl, StmtKind.VarDecl -> {
+            val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing initializer at ${stmt.line}:${stmt.col}")
+            val value = lowerExpr(valueExpr, ctx)
+            var typeName = stmt.typeName
+            if (typeName == "") {
+                typeName = exprTypeName(valueExpr, ctx)
+            }
+            val index = ctx.declare(stmt.name, typeName)
+            irVarDecl(index, stmt.name, value)
+        }
+        StmtKind.Assign -> {
+            val index = ctx.findLocal(stmt.name)
+            if (index >= 0) {
+                val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing assignment value at ${stmt.line}:${stmt.col}")
+                irAssign(index, lowerExpr(valueExpr, ctx))
+            } else {
+                var result: IrStmt? = null
+                if (ctx.currentType != "") {
+                    val structDecl = findStruct(ctx.currentType, ctx.structs)
+                    if (structDecl != null) {
+                        val field = findField(structDecl, stmt.name)
+                        if (field != null) {
+                            val fieldIndex = findFieldIndex(structDecl, stmt.name)
+                            val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing assignment value at ${stmt.line}:${stmt.col}")
+                            result = irFieldAssign(irParam(0), ctx.currentType, field.name, fieldIndex, field.ty, lowerExpr(valueExpr, ctx))
+                        }
+                    }
+                }
+                val assigned = result
+                if (assigned == null) {
+                    throw Exception("IR lowering: unknown local '${stmt.name}' at ${stmt.line}:${stmt.col}")
+                }
+                assigned
+            }
+        }
+        StmtKind.If -> {
+            val conditionExpr = requireLowerExpr(stmt.expr, "IR lowering: missing if condition at ${stmt.line}:${stmt.col}")
+            val condition = requireBoolCondition(lowerExpr(conditionExpr, ctx), "if", stmt.line, stmt.col)
+            ctx.pushScope()
+            val body = lowerBody(stmt.statements, ctx)
+            ctx.popScope()
+            val elseBody = lowerElseBranch(stmt.elseBranch, ctx)
+            irIf(condition, body, elseBody)
+        }
+        StmtKind.While -> {
+            val conditionExpr = requireLowerExpr(stmt.expr, "IR lowering: missing while condition at ${stmt.line}:${stmt.col}")
+            val condition = requireBoolCondition(lowerExpr(conditionExpr, ctx), "while", stmt.line, stmt.col)
+            ctx.pushScope()
+            val body = lowerBody(stmt.statements, ctx)
+            ctx.popScope()
+            irWhile(condition, body)
+        }
+        StmtKind.Return -> {
+            val valueExpr = requireLowerExpr(stmt.value, "IR lowering: missing return value at ${stmt.line}:${stmt.col}")
+            irReturn(lowerExpr(valueExpr, ctx))
+        }
+        else -> {
+            throw Exception("IR lowering: unsupported statement at ${stmt.line}:${stmt.col}")
+        }
+    }
+}
+
+fun lowerFunctionBody(funDecl: FunDecl, ctx: IrLowerer): List<IrStmt> {
+    val body = funDecl.body
+    if (body.kind == FunBodyKind.Expression) {
+        val expr = requireLowerExpr(body.expr, "IR lowering: missing expression body at ${funDecl.line}:${funDecl.col}")
+        val out = MutableList<IrStmt>()
+        out.add(irReturn(lowerExpr(expr, ctx)))
+        return out.freeze()
+    }
+    return lowerBody(body.statements, ctx)
+}

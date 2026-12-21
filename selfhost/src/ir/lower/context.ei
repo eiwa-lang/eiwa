@@ -1,0 +1,147 @@
+import { List, MutableList, MutableMap } from "std.collections"
+import { Exception } from "std.exceptions"
+import { Param, Stmt } from ".frontend.ast"
+import {
+    IrEnum,
+    IrExpr,
+    IrField,
+    IrStmt,
+    IrStruct,
+    IrType,
+    irFieldAccess,
+    irLocal,
+    irParam
+} from ".ir.module"
+
+type IrLocal(val name: String, val index: Int, val depth: Int, val typeName: String = "")
+
+type LowerFunctionSig(val name: String, val paramTypes: List<IrType>, val returnType: IrType, val mangle: Bool)
+
+type IrLowerer(
+    val params: List<Param>,
+    val functions: MutableMap<String, LowerFunctionSig>,
+    val enums: List<IrEnum>,
+    val structs: List<IrStruct>,
+    val typeNames: List<String>,
+    val currentType: String,
+    var locals: MutableList<IrLocal>,
+    var depth: Int,
+    var nextIndex: Int,
+    val lowerBlock: (List<Stmt>, IrLowerer, MutableList<IrStmt>) -> Void
+) {
+    fun pushScope(): Void {
+        depth = depth + 1
+    }
+
+    fun popScope(): Void {
+        loop {
+            if (locals.size() == 0) {
+                leave
+            }
+            val last = locals.get(locals.size() - 1)
+            if (last.depth != depth) {
+                leave
+            }
+            locals.remove(locals.size() - 1)
+        }
+        depth = depth - 1
+    }
+
+    fun declare(name: String, typeName: String = ""): Int {
+        val index = nextIndex
+        nextIndex = nextIndex + 1
+        locals.add(IrLocal(name, index, depth, typeName))
+        return index
+    }
+
+    fun findLocal(name: String): Int {
+        var found = -1
+        for (locals) { local ->
+            if (local.name == name) {
+                found = local.index
+            }
+        }
+        return found
+    }
+
+    fun findLocalType(name: String): String {
+        var found = ""
+        for (locals) { local ->
+            if (local.name == name) {
+                found = local.typeName
+            }
+        }
+        return found
+    }
+
+    fun findParamType(name: String): String {
+        for (params) { param ->
+            if (param.name == name) {
+                return param.typeName
+            }
+        }
+        return ""
+    }
+
+    fun resolve(name: String, line: Int, col: Int): IrExpr {
+        val localIndex = findLocal(name)
+        if (localIndex >= 0) {
+            return irLocal(localIndex)
+        }
+        if (name == "this" && currentType != "") {
+            return irParam(0)
+        }
+        val paramIndex = findParam(name, params)
+        if (paramIndex >= 0) {
+            return irParam(paramIndex)
+        }
+        if (currentType != "") {
+            val structDecl = findStruct(currentType, structs)
+            if (structDecl != null) {
+                for (structDecl.fields) { i, field ->
+                    if (field.name == name) {
+                        return irFieldAccess(irParam(0), currentType, field.name, i, field.ty)
+                    }
+                }
+                throw Exception("IR lowering: unknown local, parameter or field '${name}' at ${line}:${col}")
+            }
+        }
+        throw Exception("IR lowering: unknown local or parameter '${name}' at ${line}:${col}")
+    }
+}
+
+fun findStruct(name: String, structs: List<IrStruct>): IrStruct? {
+    for (structs) { structDecl ->
+        if (structDecl.name == name) {
+            return structDecl
+        }
+    }
+    return null
+}
+
+fun findField(structDecl: IrStruct, name: String): IrField? {
+    for (structDecl.fields) { field ->
+        if (field.name == name) {
+            return field
+        }
+    }
+    return null
+}
+
+fun findFieldIndex(structDecl: IrStruct, name: String): Int {
+    for (structDecl.fields) { i, field ->
+        if (field.name == name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fun findParam(name: String, params: List<Param>): Int {
+    for (params) { i, param ->
+        if (param.name == name) {
+            return i
+        }
+    }
+    return -1
+}

@@ -61,6 +61,12 @@ lib NativeLLVM {
     @Alias("LLVMGetAllocatedType")
     fun getAllocatedType(alloca: Pointer): Pointer
 
+    @Alias("LLVMGetTypeByName2")
+    fun getTypeByName(ctx: Pointer, name: String): Pointer?
+
+    @Alias("LLVMSizeOf")
+    fun sizeOf(ty: Pointer): Pointer
+
     @Alias("LLVMGlobalGetValueType")
     fun globalGetValueType(value: Pointer): Pointer
 
@@ -123,6 +129,9 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildSub")
     fun buildSub(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildMul")
+    fun buildMul(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
 
     @Alias("LLVMBuildSRem")
     fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer

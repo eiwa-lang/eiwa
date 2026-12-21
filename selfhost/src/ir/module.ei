@@ -2,12 +2,13 @@ import { List } from "std.collections"
 
 enum IrTypeKind: String {
     IntType = "Int",
-    EnumType = "Enum"
+    EnumType = "Enum",
+    NamedType = "Named"
 }
 
 type IrType(val kind: IrTypeKind, val name: String = "") {
     fun label(): String {
-        if (kind == IrTypeKind.EnumType) {
+        if (kind == IrTypeKind.EnumType || kind == IrTypeKind.NamedType) {
             return name
         }
         return kind.value
@@ -18,6 +19,8 @@ fun intIrType(): IrType = IrType(IrTypeKind.IntType)
 
 fun enumIrType(name: String): IrType = IrType(IrTypeKind.EnumType, name)
 
+fun namedIrType(name: String): IrType = IrType(IrTypeKind.NamedType, name)
+
 enum IrExprKind {
     IntLiteral,
     Param,
@@ -26,12 +29,14 @@ enum IrExprKind {
     Binary,
     Call,
     EnumVariant,
+    FieldAccess,
     When
 }
 
 enum IrOperator {
     Add,
     Sub,
+    Mul,
     SRem,
     BitAnd,
     BitOr,
@@ -56,6 +61,11 @@ type IrExpr(
     val args: List<IrExpr> = [],
     val enumName: String = "",
     val variantName: String = "",
+    val receiver: IrExpr? = null,
+    val structName: String = "",
+    val fieldName: String = "",
+    val fieldIndex: Int = 0,
+    val fieldType: IrType = intIrType(),
     val subject: IrExpr? = null,
     val arms: List<IrWhenArm> = []
 )
@@ -74,11 +84,14 @@ fun irCall(callName: String, args: List<IrExpr>): IrExpr = IrExpr(kind = IrExprK
 
 fun irEnumVariant(enumName: String, variantName: String): IrExpr = IrExpr(kind = IrExprKind.EnumVariant, enumName = enumName, variantName = variantName)
 
+fun irFieldAccess(receiver: IrExpr, structName: String, fieldName: String, fieldIndex: Int, fieldType: IrType): IrExpr = IrExpr(kind = IrExprKind.FieldAccess, receiver = receiver, structName = structName, fieldName = fieldName, fieldIndex = fieldIndex, fieldType = fieldType)
+
 fun irWhenExpr(subject: IrExpr?, arms: List<IrWhenArm>): IrExpr = IrExpr(kind = IrExprKind.When, subject = subject, arms = arms)
 
 enum IrStmtKind {
     VarDecl,
     Assign,
+    FieldAssign,
     Expression,
     If,
     While,
@@ -95,12 +108,19 @@ type IrStmt(
     val body: List<IrStmt> = [],
     val elseBody: List<IrStmt> = [],
     val subject: IrExpr? = null,
-    val arms: List<IrWhenArm> = []
+    val arms: List<IrWhenArm> = [],
+    val receiver: IrExpr? = null,
+    val structName: String = "",
+    val fieldName: String = "",
+    val fieldIndex: Int = 0,
+    val fieldType: IrType = intIrType()
 )
 
 fun irVarDecl(index: Int, name: String, value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.VarDecl, localIndex = index, name = name, value = value)
 
 fun irAssign(index: Int, value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Assign, localIndex = index, value = value)
+
+fun irFieldAssign(receiver: IrExpr, structName: String, fieldName: String, fieldIndex: Int, fieldType: IrType, value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.FieldAssign, value = value, receiver = receiver, structName = structName, fieldName = fieldName, fieldIndex = fieldIndex, fieldType = fieldType)
 
 fun irIf(condition: IrExpr, body: List<IrStmt>, elseBody: List<IrStmt>): IrStmt = IrStmt(kind = IrStmtKind.If, condition = condition, body = body, elseBody = elseBody)
 
@@ -125,7 +145,9 @@ type IrFunction(
     val name: String,
     val paramTypes: List<IrType>,
     val returnType: IrType,
-    val body: List<IrStmt>
+    val body: List<IrStmt>,
+    val mangle: Bool = true,
+    val paramNames: List<String> = []
 )
 
 fun irMangledFunctionName(name: String, paramTypes: List<IrType>): String {
@@ -138,4 +160,8 @@ fun irMangledFunctionName(name: String, paramTypes: List<IrType>): String {
 
 type IrEnum(val name: String, val variants: List<String>)
 
-type IrModule(val functions: List<IrFunction>, val enums: List<IrEnum> = [])
+type IrField(val name: String, val ty: IrType)
+
+type IrStruct(val name: String, val fields: List<IrField>)
+
+type IrModule(val functions: List<IrFunction>, val enums: List<IrEnum> = [], val structs: List<IrStruct> = [])

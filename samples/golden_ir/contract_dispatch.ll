@@ -17,18 +17,6 @@ entry:
   %prop_val2 = load i64, ptr %h, align 4
   %multmp = mul i64 %prop_val, %prop_val2
   ret i64 %multmp
-
-entry3:                                           ; No predecessors!
-  %this4 = alloca ptr, align 8
-  store ptr %0, ptr %this4, align 8
-  %this_val25 = load ptr, ptr %this4, align 8
-  %w6 = getelementptr inbounds nuw %GoldenRect, ptr %this_val25, i32 0, i32 0
-  %prop_val7 = load i64, ptr %w6, align 4
-  %this_val28 = load ptr, ptr %this4, align 8
-  %h9 = getelementptr inbounds nuw %GoldenRect, ptr %this_val28, i32 0, i32 1
-  %prop_val10 = load i64, ptr %h9, align 4
-  %multmp11 = mul i64 %prop_val7, %prop_val10
-  ret i64 %multmp11
 }
 define ptr @GoldenTri(i64 %0, i64 %1) {
 entry:
@@ -48,19 +36,6 @@ entry:
   %multmp = mul i64 %prop_val, %prop_val2
   %divtmp = sdiv i64 %multmp, 2
   ret i64 %divtmp
-
-entry3:                                           ; No predecessors!
-  %this4 = alloca ptr, align 8
-  store ptr %0, ptr %this4, align 8
-  %this_val25 = load ptr, ptr %this4, align 8
-  %b6 = getelementptr inbounds nuw %GoldenTri, ptr %this_val25, i32 0, i32 0
-  %prop_val7 = load i64, ptr %b6, align 4
-  %this_val28 = load ptr, ptr %this4, align 8
-  %h9 = getelementptr inbounds nuw %GoldenTri, ptr %this_val28, i32 0, i32 1
-  %prop_val10 = load i64, ptr %h9, align 4
-  %multmp11 = mul i64 %prop_val7, %prop_val10
-  %divtmp12 = sdiv i64 %multmp11, 2
-  ret i64 %divtmp12
 }
 define i64 @GoldenTotal_GoldenShape_GoldenShape({ ptr, ptr } %0, { ptr, ptr } %1) {
 entry:

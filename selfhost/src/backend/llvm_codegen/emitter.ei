@@ -1,0 +1,404 @@
+import { MutableList } from "std.collections"
+import { Standard } from "std.core"
+import { Exception } from "std.exceptions"
+import { IntPredicate, Llvm } from ".backend.llvm"
+import {
+    IrExpr,
+    IrExprKind,
+    IrFunction,
+    IrOperator,
+    IrStmt,
+    IrStmtKind,
+    IrTypeKind,
+    IrWhenArm
+} from ".ir.module"
+import { llvmTypeFor } from ".backend.llvm_codegen.declarations"
+
+type EmitParams(val slots: MutableList<Pointer>, val names: List<String>)
+
+type EmitCtx(
+    val ctx: Pointer,
+    val builder: Pointer,
+    val i64: Pointer,
+    val mod: Pointer,
+    val fn: Pointer,
+    val locals: MutableList<Pointer>,
+    val localNames: MutableList<String>,
+    val params: EmitParams
+)
+
+fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
+    val shiftMask: Int = 63
+    return when (op) {
+        IrOperator.Add -> Llvm.buildAdd(builder, lhs, rhs, "addtmp")
+        IrOperator.Sub -> Llvm.buildSub(builder, lhs, rhs, "subtmp")
+        IrOperator.Mul -> Llvm.buildMul(builder, lhs, rhs, "multmp")
+        IrOperator.SRem -> Llvm.buildSRem(builder, lhs, rhs, "remtmp")
+        IrOperator.BitAnd -> Llvm.buildAnd(builder, lhs, rhs, "bitandtmp")
+        IrOperator.BitOr -> Llvm.buildOr(builder, lhs, rhs, "bitortmp")
+        IrOperator.BitXor -> Llvm.buildXor(builder, lhs, rhs, "bitxortmp")
+        IrOperator.ShiftLeft -> {
+            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "shlmask")
+            Llvm.buildShl(builder, lhs, count, "shltmp")
+        }
+        IrOperator.ShiftRight -> {
+            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "ashrmask")
+            Llvm.buildAShr(builder, lhs, count, "ashrtmp")
+        }
+        IrOperator.Eq -> Llvm.buildICmp(builder, IntPredicate.EQ, lhs, rhs, "eqtmp")
+        IrOperator.Lt -> Llvm.buildICmp(builder, IntPredicate.SLT, lhs, rhs, "lttmp")
+        else -> {
+            throw Exception("IR codegen: unsupported binary operator")
+        }
+    }
+}
+
+fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
+    val operand = expr.operand
+    if (operand == null) {
+        throw Exception("IR codegen: missing unary operand")
+    }
+    val value = emitIrExpr(emit, operand)
+    if (expr.op != IrOperator.BitNot) {
+        throw Exception("IR codegen: unsupported unary operator")
+    }
+    return Llvm.buildNot(emit.builder, value, "bittmp")
+}
+
+fun emitIrBinaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
+    val left = expr.left
+    val right = expr.right
+    if (left == null || right == null) {
+        throw Exception("IR codegen: missing binary operand")
+    }
+    val lhs = emitIrExpr(emit, left)
+    val rhs = emitIrExpr(emit, right)
+    return emitIrBinary(emit.builder, emit.i64, lhs, rhs, expr.op)
+}
+
+fun emitIrCallExpr(emit: EmitCtx, expr: IrExpr): Pointer {
+    val callee = Llvm.getNamedFunction(emit.mod, expr.callName)
+    if (callee == null) {
+        throw Exception("IR codegen: unknown function '${expr.callName}'")
+    }
+    val argCount = expr.args.size()
+    var argValues: Pointer? = null
+    if (argCount > 0) {
+        val argsPtr = Standard.gcMalloc(argCount * 8)
+        repeat(argCount) { i ->
+            val argExpr = expr.args.get(i)
+            val value = emitIrExpr(emit, argExpr)
+            Standard.storeInt64(argsPtr + i * 8, value as Int)
+        }
+        argValues = argsPtr
+    }
+    val fnTy = Llvm.globalValueType(callee)
+    return Llvm.buildCall(emit.builder, fnTy, callee, argValues, argCount, "calltmp")
+}
+
+fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
+    var combined: Pointer? = null
+    for (conditions) { condExpr ->
+        val condValue = emitIrExpr(emit, condExpr)
+        var match: Pointer = condValue
+        if (hasSubject) {
+            val slot = subjectSlot
+            if (slot == null) {
+                throw Exception("IR codegen: missing when subject")
+            }
+            val subjectVal = Llvm.buildLoad(emit.builder, subjectType, slot, "when_subj_load")
+            match = Llvm.buildICmp(emit.builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
+        }
+        val prev = combined
+        if (prev == null) {
+            combined = match
+        } else {
+            combined = Llvm.buildOr(emit.builder, prev, match, "when_match")
+        }
+    }
+    val result = combined
+    if (result == null) {
+        throw Exception("IR codegen: when arm has no conditions")
+    }
+    return result
+}
+
+fun emitIrWhen(emit: EmitCtx, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer?, hasResult: Bool): Void {
+    val hasSubject = subjectExpr != null
+    var subjectSlot: Pointer? = null
+    var subjectType: Pointer = emit.i64
+    if (subjectExpr != null) {
+        val subjectVal = emitIrExpr(emit, subjectExpr)
+        subjectType = Llvm.typeOf(subjectVal)
+        val slot = Llvm.allocInEntryBlock(emit.ctx, emit.builder, subjectType, "when_subj")
+        Llvm.buildStore(emit.builder, subjectVal, slot)
+        subjectSlot = slot
+    }
+    val mergeBB = Llvm.appendBlock(emit.ctx, emit.fn, "when.merge")
+    for (arms) { i, arm ->
+        val isLast = i + 1 == arms.size()
+        val bodyBB = Llvm.appendBlock(emit.ctx, emit.fn, "when.body")
+        var nextBB: Pointer? = null
+        if (!arm.isElse && !isLast) {
+            nextBB = Llvm.appendBlock(emit.ctx, emit.fn, "when.next")
+        }
+        if (arm.isElse) {
+            Llvm.buildBr(emit.builder, bodyBB)
+        } else {
+            val cond = emitIrWhenCondition(emit, subjectSlot, subjectType, hasSubject, arm.conditions)
+            var falseTarget = mergeBB
+            val nextBlock = nextBB
+            if (nextBlock != null) {
+                falseTarget = nextBlock
+            }
+            Llvm.buildCondBr(emit.builder, cond, bodyBB, falseTarget)
+        }
+        Llvm.positionAtEnd(emit.builder, bodyBB)
+        emitIrStatements(emit, arm.body)
+        if (hasResult && !Llvm.hasTerminator(emit.builder)) {
+            val resultExpr = arm.result
+            if (resultExpr == null) {
+                throw Exception("IR codegen: missing when arm result")
+            }
+            val resultValue = emitIrExpr(emit, resultExpr)
+            val slot = resultSlot
+            if (slot == null) {
+                throw Exception("IR codegen: missing when result slot")
+            }
+            Llvm.buildStore(emit.builder, resultValue, slot)
+        }
+        if (!Llvm.hasTerminator(emit.builder)) {
+            Llvm.buildBr(emit.builder, mergeBB)
+        }
+        val nextBlock = nextBB
+        if (nextBlock != null) {
+            Llvm.positionAtEnd(emit.builder, nextBlock)
+        }
+    }
+    Llvm.positionAtEnd(emit.builder, mergeBB)
+}
+
+fun emitIrWhenExpr(emit: EmitCtx, expr: IrExpr): Pointer {
+    val resultSlot = Llvm.allocInEntryBlock(emit.ctx, emit.builder, emit.i64, "when_res")
+    emitIrWhen(emit, expr.subject, expr.arms, resultSlot, true)
+    return Llvm.buildLoad(emit.builder, emit.i64, resultSlot, "when_res_val")
+}
+
+fun emitIrFieldAccess(emit: EmitCtx, expr: IrExpr): Pointer {
+    val receiverExpr = expr.receiver
+    if (receiverExpr == null) {
+        throw Exception("IR codegen: missing field receiver")
+    }
+    val receiverVal = emitIrExpr(emit, receiverExpr)
+    val structTy = Llvm.getTypeByName(emit.ctx, expr.structName)
+    if (structTy == null) {
+        throw Exception("IR codegen: unknown struct '${expr.structName}'")
+    }
+    val fieldPtr = Llvm.buildStructGEP(emit.builder, structTy, receiverVal, expr.fieldIndex, expr.fieldName)
+    return Llvm.buildLoad(emit.builder, llvmTypeFor(emit.ctx, emit.i64, expr.fieldType), fieldPtr, "prop_val")
+}
+
+fun emitIrEnumVariant(ctx: Pointer, builder: Pointer, mod: Pointer, expr: IrExpr): Pointer {
+    val globalName = "${expr.enumName}_${expr.variantName}"
+    val global = Llvm.getNamedGlobal(mod, globalName)
+    if (global == null) {
+        throw Exception("IR codegen: unknown enum variant '${globalName}'")
+    }
+    return Llvm.buildLoad(builder, Llvm.pointerType(ctx), global, "obj_var_load")
+}
+
+fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
+    return when (expr.kind) {
+        IrExprKind.IntLiteral -> Llvm.constInt(emit.i64, expr.intValue)
+        IrExprKind.Param -> {
+            if (emit.params.slots.size() > 0) {
+                val slot = emit.params.slots.get(expr.paramIndex)
+                val paramName = emit.params.names.get(expr.paramIndex)
+                if (paramName == "this") {
+                    Llvm.buildLoad(emit.builder, Llvm.allocatedType(slot), slot, "this_val2")
+                } else {
+                    Llvm.buildLoad(emit.builder, Llvm.allocatedType(slot), slot, "${paramName}_val")
+                }
+            } else {
+                Llvm.getParam(emit.fn, expr.paramIndex)
+            }
+        }
+        IrExprKind.Local -> {
+            val slot = emit.locals.get(expr.localIndex)
+            Llvm.buildLoad(emit.builder, Llvm.allocatedType(slot), slot, "${emit.localNames.get(expr.localIndex)}_val")
+        }
+        IrExprKind.Unary -> emitIrUnaryExpr(emit, expr)
+        IrExprKind.Binary -> emitIrBinaryExpr(emit, expr)
+        IrExprKind.Call -> emitIrCallExpr(emit, expr)
+        IrExprKind.EnumVariant -> emitIrEnumVariant(emit.ctx, emit.builder, emit.mod, expr)
+        IrExprKind.FieldAccess -> emitIrFieldAccess(emit, expr)
+        IrExprKind.When -> emitIrWhenExpr(emit, expr)
+        else -> {
+            throw Exception("IR codegen: unsupported expression")
+        }
+    }
+}
+
+fun emitIrStatements(emit: EmitCtx, statements: List<IrStmt>): Void {
+    for (statements) { stmt ->
+        if (!Llvm.hasTerminator(emit.builder)) {
+            emitIrStmt(emit, stmt)
+        }
+    }
+}
+
+fun emitIrVarDeclStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val valueExpr = stmt.value
+    if (valueExpr == null) {
+        throw Exception("IR codegen: missing variable initializer")
+    }
+    val value = emitIrExpr(emit, valueExpr)
+    val slot = Llvm.allocInEntryBlock(emit.ctx, emit.builder, Llvm.typeOf(value), stmt.name)
+    Llvm.buildStore(emit.builder, value, slot)
+    emit.locals.add(slot)
+    emit.localNames.add(stmt.name)
+}
+
+fun emitIrFieldAssignStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val valueExpr = stmt.value
+    if (valueExpr == null) {
+        throw Exception("IR codegen: missing field assignment value")
+    }
+    val receiverExpr = stmt.receiver
+    if (receiverExpr == null) {
+        throw Exception("IR codegen: missing field assignment receiver")
+    }
+    val receiverVal = emitIrExpr(emit, receiverExpr)
+    val structTy = Llvm.getTypeByName(emit.ctx, stmt.structName)
+    if (structTy == null) {
+        throw Exception("IR codegen: unknown struct '${stmt.structName}'")
+    }
+    val fieldPtr = Llvm.buildStructGEP(emit.builder, structTy, receiverVal, stmt.fieldIndex, stmt.fieldName)
+    val value = emitIrExpr(emit, valueExpr)
+    Llvm.buildStore(emit.builder, value, fieldPtr)
+}
+
+fun emitIrAssignStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val valueExpr = stmt.value
+    if (valueExpr == null) {
+        throw Exception("IR codegen: missing assignment value")
+    }
+    val value = emitIrExpr(emit, valueExpr)
+    Llvm.buildStore(emit.builder, value, emit.locals.get(stmt.localIndex))
+}
+
+fun emitIrReturnStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val valueExpr = stmt.value
+    if (valueExpr == null) {
+        throw Exception("IR codegen: missing return value")
+    }
+    val value = emitIrExpr(emit, valueExpr)
+    Llvm.buildRet(emit.builder, value)
+}
+
+fun emitIrIfStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val conditionExpr = stmt.condition
+    if (conditionExpr == null) {
+        throw Exception("IR codegen: missing if condition")
+    }
+    val condition = emitIrExpr(emit, conditionExpr)
+    val thenBB = Llvm.appendBlock(emit.ctx, emit.fn, "if.then")
+    var elseBB: Pointer? = null
+    if (stmt.elseBody.size() > 0) {
+        elseBB = Llvm.appendBlock(emit.ctx, emit.fn, "if.else")
+    }
+    val mergeBB = Llvm.appendBlock(emit.ctx, emit.fn, "if.merge")
+    var falseTarget = mergeBB
+    val elseTarget = elseBB
+    if (elseTarget != null) {
+        falseTarget = elseTarget
+    }
+    Llvm.buildCondBr(emit.builder, condition, thenBB, falseTarget)
+    Llvm.positionAtEnd(emit.builder, thenBB)
+    emitIrStatements(emit, stmt.body)
+    if (!Llvm.hasTerminator(emit.builder)) {
+        Llvm.buildBr(emit.builder, mergeBB)
+    }
+    val elseBlock = elseBB
+    if (elseBlock != null) {
+        Llvm.positionAtEnd(emit.builder, elseBlock)
+        emitIrStatements(emit, stmt.elseBody)
+        if (!Llvm.hasTerminator(emit.builder)) {
+            Llvm.buildBr(emit.builder, mergeBB)
+        }
+    }
+    Llvm.positionAtEnd(emit.builder, mergeBB)
+}
+
+fun emitIrWhileStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val conditionExpr = stmt.condition
+    if (conditionExpr == null) {
+        throw Exception("IR codegen: missing while condition")
+    }
+    val condBB = Llvm.appendBlock(emit.ctx, emit.fn, "while.cond")
+    val bodyBB = Llvm.appendBlock(emit.ctx, emit.fn, "while.body")
+    val afterBB = Llvm.appendBlock(emit.ctx, emit.fn, "while.after")
+    Llvm.buildBr(emit.builder, condBB)
+    Llvm.positionAtEnd(emit.builder, condBB)
+    val condition = emitIrExpr(emit, conditionExpr)
+    Llvm.buildCondBr(emit.builder, condition, bodyBB, afterBB)
+    Llvm.positionAtEnd(emit.builder, bodyBB)
+    emitIrStatements(emit, stmt.body)
+    if (!Llvm.hasTerminator(emit.builder)) {
+        Llvm.buildBr(emit.builder, condBB)
+    }
+    Llvm.positionAtEnd(emit.builder, afterBB)
+}
+
+fun emitIrExprStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    val valueExpr = stmt.value
+    if (valueExpr == null) {
+        throw Exception("IR codegen: missing expression")
+    }
+    emitIrExpr(emit, valueExpr)
+}
+
+fun emitIrWhenStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    emitIrWhen(emit, stmt.subject, stmt.arms, null, false)
+}
+
+fun emitIrStmt(emit: EmitCtx, stmt: IrStmt): Void {
+    when (stmt.kind) {
+        IrStmtKind.VarDecl -> emitIrVarDeclStmt(emit, stmt)
+        IrStmtKind.Assign -> emitIrAssignStmt(emit, stmt)
+        IrStmtKind.FieldAssign -> emitIrFieldAssignStmt(emit, stmt)
+        IrStmtKind.Expression -> emitIrExprStmt(emit, stmt)
+        IrStmtKind.Return -> emitIrReturnStmt(emit, stmt)
+        IrStmtKind.If -> emitIrIfStmt(emit, stmt)
+        IrStmtKind.While -> emitIrWhileStmt(emit, stmt)
+        IrStmtKind.When -> emitIrWhenStmt(emit, stmt)
+        else -> {
+            throw Exception("IR codegen: unsupported statement")
+        }
+    }
+}
+
+fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fnValue: Pointer, fn: IrFunction): Void {
+    val entry = Llvm.appendBlock(ctx, fnValue, "entry")
+    Llvm.positionAtEnd(builder, entry)
+    val locals = MutableList<Pointer>()
+    val localNames = MutableList<String>()
+    val paramSlots = MutableList<Pointer>()
+    if (!fn.mangle) {
+        for (fn.paramTypes) { i, paramType ->
+            val paramName = fn.paramNames.get(i)
+            val slot = Llvm.buildAlloca(builder, llvmTypeFor(ctx, i64, paramType), paramName)
+            Llvm.buildStore(builder, Llvm.getParam(fnValue, i), slot)
+            paramSlots.add(slot)
+        }
+    }
+    val emit = EmitCtx(ctx, builder, i64, mod, fnValue, locals, localNames, EmitParams(paramSlots, fn.paramNames))
+    emitIrStatements(emit, fn.body)
+    if (!Llvm.hasTerminator(builder)) {
+        val fallback = when (fn.returnType.kind) {
+            IrTypeKind.IntType -> Llvm.constInt(i64, 0)
+            else -> Llvm.constNull(llvmTypeFor(ctx, i64, fn.returnType))
+        }
+        Llvm.buildRet(builder, fallback)
+    }
+}

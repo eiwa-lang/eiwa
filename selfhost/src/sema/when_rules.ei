@@ -1,0 +1,36 @@
+import { List } from "std.collections"
+import { WhenArm } from ".frontend.ast"
+import { Checker } from ".sema.context"
+import { ValueType, doubleType, intType, isNumeric, voidType } from ".sema.types"
+
+fun validateWhenArms(checker: Checker, arms: List<WhenArm>, line: Int, col: Int): Void {
+    if (arms.size() == 0) {
+        checker.fail(line, col, "when requires at least one arm")
+        return
+    }
+    for (arms) { i, arm ->
+        if (arm.isElse) {
+            if (i + 1 != arms.size()) {
+                checker.fail(line, col, "when else arm must be last")
+                return
+            }
+        } else if (arm.conditions.size() == 0) {
+            checker.fail(line, col, "when arm requires a condition")
+            return
+        }
+    }
+}
+
+fun mergeWhenTypes(checker: Checker, left: ValueType, right: ValueType, line: Int, col: Int): ValueType {
+    if (left == right) {
+        return left
+    }
+    if (isNumeric(left) && isNumeric(right)) {
+        if (left == doubleType() || right == doubleType()) {
+            return doubleType()
+        }
+        return intType()
+    }
+    checker.fail(line, col, "when arm type mismatch: expected ${left.label()}, got ${right.label()}")
+    return voidType()
+}

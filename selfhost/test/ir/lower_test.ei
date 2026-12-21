@@ -338,10 +338,156 @@ test "selfhost ir: lowers enum declarations and variant matching" {
     }
 }
 
+test "selfhost ir: lowers type declarations, constructors and methods" {
+    val module = lowerProgram(parse("type GoldenPoint(val x: Int, val y: Int) {\nfun sum(): Int = x + y\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}\nfun total(p: GoldenPoint): Int = p.sum()\nfun getX(p: GoldenPoint): Int = p.x"))
+    assert(module.structs.size() == 1)
+    val structDecl = module.structs.get(0)
+    assert(structDecl.name == "GoldenPoint")
+    assert(structDecl.fields.size() == 2)
+    assert(structDecl.fields.get(0).name == "x")
+    assert(structDecl.fields.get(0).ty.label() == "Int")
+    assert(structDecl.fields.get(1).name == "y")
+    assert(module.functions.size() == 4)
+
+    val sum = module.functions.get(0)
+    assert(sum.name == "GoldenPoint_sum")
+    assert(sum.mangle == false)
+    assert(sum.paramTypes.size() == 1)
+    assert(sum.paramTypes.get(0).label() == "GoldenPoint")
+    assert(sum.returnType.label() == "Int")
+    val sumRet = sum.body.get(0)
+    assert(sumRet.kind == IrStmtKind.Return)
+    val sumValue = sumRet.value
+    if (sumValue != null) {
+        assert(sumValue.kind == IrExprKind.Binary)
+        assert(sumValue.op == IrOperator.Add)
+        val left = sumValue.left
+        val right = sumValue.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.FieldAccess)
+            assert(left.fieldName == "x")
+            assert(left.fieldIndex == 0)
+            assert(left.structName == "GoldenPoint")
+            assert(right.kind == IrExprKind.FieldAccess)
+            assert(right.fieldName == "y")
+            assert(right.fieldIndex == 1)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val scaled = module.functions.get(1)
+    assert(scaled.name == "GoldenPoint_scaled")
+    assert(scaled.mangle == false)
+    assert(scaled.paramTypes.size() == 2)
+    assert(scaled.paramTypes.get(0).label() == "GoldenPoint")
+    assert(scaled.paramTypes.get(1).label() == "Int")
+    assert(scaled.returnType.label() == "GoldenPoint")
+    val scaledRet = scaled.body.get(0)
+    val scaledValue = scaledRet.value
+    if (scaledValue != null) {
+        assert(scaledValue.kind == IrExprKind.Call)
+        assert(scaledValue.callName == "GoldenPoint")
+        assert(scaledValue.args.size() == 2)
+        val firstArg = scaledValue.args.get(0)
+        assert(firstArg.kind == IrExprKind.Binary)
+        assert(firstArg.op == IrOperator.Mul)
+        val xAccess = firstArg.left
+        val kParam = firstArg.right
+        if (xAccess != null && kParam != null) {
+            assert(xAccess.kind == IrExprKind.FieldAccess)
+            assert(xAccess.fieldName == "x")
+            assert(kParam.kind == IrExprKind.Param)
+            assert(kParam.paramIndex == 1)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val total = module.functions.get(2)
+    assert(total.name == "total")
+    assert(total.paramTypes.get(0).label() == "GoldenPoint")
+    val totalRet = total.body.get(0)
+    val totalValue = totalRet.value
+    if (totalValue != null) {
+        assert(totalValue.kind == IrExprKind.Call)
+        assert(totalValue.callName == "GoldenPoint_sum")
+        assert(totalValue.args.size() == 1)
+        assert(totalValue.args.get(0).kind == IrExprKind.Param)
+    } else {
+        assert(false)
+    }
+
+    val getX = module.functions.get(3)
+    val getXRet = getX.body.get(0)
+    val getXValue = getXRet.value
+    if (getXValue != null) {
+        assert(getXValue.kind == IrExprKind.FieldAccess)
+        assert(getXValue.fieldName == "x")
+        assert(getXValue.fieldIndex == 0)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers method scope, sibling calls and field assignment" {
+    val module = lowerProgram(parse("type P(val x: Int) {\nfun a(): Int = x\nfun b(): Int = a()\n}\ntype Counter(var n: Int) {\nfun inc(): Int {\nn = n + 1\nreturn n\n}\n}"))
+    assert(module.functions.size() == 3)
+    val sibling = module.functions.get(1)
+    assert(sibling.name == "P_b")
+    val siblingRet = sibling.body.get(0)
+    val siblingCall = siblingRet.value
+    if (siblingCall != null) {
+        assert(siblingCall.kind == IrExprKind.Call)
+        assert(siblingCall.callName == "P_a")
+        assert(siblingCall.args.size() == 1)
+        assert(siblingCall.args.get(0).kind == IrExprKind.Param)
+        assert(siblingCall.args.get(0).paramIndex == 0)
+    } else {
+        assert(false)
+    }
+
+    val inc = module.functions.get(2)
+    assert(inc.name == "Counter_inc")
+    assert(inc.body.size() == 2)
+    val assign = inc.body.get(0)
+    assert(assign.kind == IrStmtKind.FieldAssign)
+    assert(assign.structName == "Counter")
+    assert(assign.fieldName == "n")
+    assert(assign.fieldIndex == 0)
+    val assignValue = assign.value
+    if (assignValue != null) {
+        assert(assignValue.kind == IrExprKind.Binary)
+        assert(assignValue.op == IrOperator.Add)
+        val left = assignValue.left
+        if (left != null) {
+            assert(left.kind == IrExprKind.FieldAccess)
+            assert(left.fieldName == "n")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val incRet = inc.body.get(1)
+    assert(incRet.kind == IrStmtKind.Return)
+    val incValue = incRet.value
+    if (incValue != null) {
+        assert(incValue.kind == IrExprKind.FieldAccess)
+        assert(incValue.fieldName == "n")
+    } else {
+        assert(false)
+    }
+}
+
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
     expectLowerError("fun f(): Int = true", "unsupported expression")
-    expectLowerError("fun f(a: Int): Int = a * 2", "unsupported binary operator")
+    expectLowerError("fun f(a: Int): Int = a / 2", "unsupported binary operator")
     expectLowerError("fun f(a: Int): Int {\nfor (a) { it }\nreturn a\n}", "unsupported statement")
     expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
     expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
@@ -349,6 +495,9 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(): Int = missing()", "unknown function 'missing'")
     expectLowerError("fun add(a: Int, b: Int): Int = a + b\nfun f(): Int = add(1)", "expects 2 argument(s), got 1")
     expectLowerError("fun f(x: Int): Int = x.abs()", "method calls are not supported")
+    expectLowerError("type P(val x: Missing)\nfun f(): Int = 1", "unknown type 'Missing'")
+    expectLowerError("type P(val x: Int)\nfun f(p: P): Int = p.y", "unknown field 'y' on 'P'")
+    expectLowerError("type P(val x: Int) {\nfun sum(): Int = x\n}\nfun f(p: P): Int = p.missing()", "unknown method 'missing' on 'P'")
     expectLowerError("fun f(x: Int): Int = when (x) {\n1 -> 2\n}", "when expression requires an else arm")
     expectLowerError("fun f(x: Int): Int = when (x) {\nelse -> 1\n1 -> 2\n}", "when else arm must be last")
     expectLowerError("fun f(x: Int): Int = when (x) {\n}\n", "when requires at least one arm")

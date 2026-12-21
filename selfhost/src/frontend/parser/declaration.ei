@@ -5,12 +5,14 @@ import {
     FunBody,
     FunBodyKind,
     EnumDecl,
+    FieldDecl,
     FunDecl,
     ImportDecl,
     InitDecl,
     Param,
     Program,
-    TestDecl
+    TestDecl,
+    TypeDecl
 } from ".frontend.ast"
 import { Parser } from ".frontend.parser.core"
 import { parseExpression } from ".frontend.parser.expression"
@@ -88,6 +90,51 @@ fun parseEnum(p: Parser): EnumDecl {
     return EnumDecl(name = name, variants = variants.freeze(), valueType = valueType, line = token.line, col = token.col)
 }
 
+fun parseField(p: Parser): FieldDecl {
+    val token = p.peek()
+    var mutable = false
+    if (p.match(TokenKind.Val)) {
+        mutable = false
+    } else if (p.match(TokenKind.Var)) {
+        mutable = true
+    } else {
+        throw Exception("Expected 'val' or 'var' before field name at ${token.line}:${token.col}")
+    }
+    val name = p.expect(TokenKind.Identifier, "field name").lexeme
+    p.expect(TokenKind.Colon, "':' after field name")
+    val typeName = p.expect(TokenKind.Identifier, "field type").lexeme
+    return FieldDecl(name = name, typeName = typeName, mutable = mutable, line = token.line, col = token.col)
+}
+
+fun parseType(p: Parser): TypeDecl {
+    val token = p.expect(TokenKind.Type, "'type'")
+    val name = p.expect(TokenKind.Identifier, "type name").lexeme
+    val fields = MutableList<FieldDecl>()
+    if (p.match(TokenKind.LParen)) {
+        if (!p.check(TokenKind.RParen)) {
+            loop {
+                fields.add(parseField(p))
+                if (!p.match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        p.expect(TokenKind.RParen, "')' after type fields")
+    }
+    val methods = MutableList<FunDecl>()
+    if (p.match(TokenKind.LBrace)) {
+        while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+            if (!p.check(TokenKind.Fun)) {
+                val bad = p.peek()
+                throw Exception("Expected method declaration at ${bad.line}:${bad.col}")
+            }
+            methods.add(parseFun(p))
+        }
+        p.expect(TokenKind.RBrace, "'}' after type body")
+    }
+    return TypeDecl(name = name, fields = fields.freeze(), methods = methods.freeze(), line = token.line, col = token.col)
+}
+
 fun parseImport(p: Parser): ImportDecl {
     val token = p.expect(TokenKind.Import, "'import'")
     p.expect(TokenKind.LBrace, "'{' after 'import'")
@@ -128,12 +175,15 @@ fun parseProgram(p: Parser): Program {
     val imports = MutableList<ImportDecl>()
     val tests = MutableList<TestDecl>()
     val enums = MutableList<EnumDecl>()
+    val types = MutableList<TypeDecl>()
     var initDecl: InitDecl? = null
     while (!p.atEnd()) {
         if (p.check(TokenKind.Fun)) {
             functions.add(parseFun(p))
         } else if (p.check(TokenKind.Enum)) {
             enums.add(parseEnum(p))
+        } else if (p.check(TokenKind.Type)) {
+            types.add(parseType(p))
         } else if (p.check(TokenKind.Import)) {
             imports.add(parseImport(p))
         } else if (p.check(TokenKind.Test)) {
@@ -149,5 +199,5 @@ fun parseProgram(p: Parser): Program {
             throw Exception("Expected top-level declaration at ${token.line}:${token.col}")
         }
     }
-    return Program(functions = functions.freeze(), imports = imports.freeze(), tests = tests.freeze(), init = initDecl, enums = enums.freeze())
+    return Program(functions = functions.freeze(), imports = imports.freeze(), tests = tests.freeze(), init = initDecl, enums = enums.freeze(), types = types.freeze())
 }

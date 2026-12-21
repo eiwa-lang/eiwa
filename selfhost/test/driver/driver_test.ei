@@ -16,6 +16,11 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     assert(enumIr.indexOf("@Mode_A = global ptr null") >= 0)
     assert(enumIr.indexOf("define i64 @pick_Mode(ptr %0)") >= 0)
 
+    val typeIr = Driver.compileSource("type Point(val x: Int) {\nfun get(): Int = x\n}\nfun read(p: Point): Int = p.get()")
+    assert(typeIr.indexOf("%Point = type { i64 }") >= 0)
+    assert(typeIr.indexOf("define i64 @Point_get(ptr %0)") >= 0)
+    assert(typeIr.indexOf("define i64 @read_Point(ptr %0)") >= 0)
+
     var rejected = false
     try {
         Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")
