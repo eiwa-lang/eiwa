@@ -610,6 +610,11 @@ leaves `id` narrowed below. Member chains never narrow — bind first
 (`val v = this.values.get(k)`). A `?.`/`!!` applied after the narrowing is
 a no-op and produces a `warning` (the build still passes).
 
+`Pointer` is non-nullable like any other `T`; use `Pointer?` (or `Pointer | Null`)
+for C handles that can be `NULL`. Comparing a non-nullable value with `null` using
+`== null` is a compile error; `!= null` on a non-nullable type compiles with a
+`warning` that the check is redundant.
+
 **Nullable FFI returns (`Pointer?`):**
 Declare C functions that can return `NULL` with `Pointer?`:
 

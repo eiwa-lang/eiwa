@@ -65,10 +65,10 @@ lib NativeLLVM {
     fun globalGetValueType(value: Pointer): Pointer
 
     @Alias("LLVMBuildCall2")
-    fun buildCall2(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer, @Int32 argCount: Int, name: String): Pointer
+    fun buildCall2(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer?, @Int32 argCount: Int, name: String): Pointer
 
     @Alias("LLVMFunctionType")
-    fun functionType(ret: Pointer, params: Pointer, @Int32 count: Int, @Int32 vararg: Int): Pointer
+    fun functionType(ret: Pointer, params: Pointer?, @Int32 count: Int, @Int32 vararg: Int): Pointer
 
     @Alias("LLVMAddFunction")
     fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer
@@ -295,7 +295,7 @@ lib NativeLLVM {
     fun disposePassBuilderOptions(options: Pointer): Void
 
     @Alias("LLVMRunPasses")
-    fun runPasses(mod: Pointer, passes: String, tm: Pointer, options: Pointer): Pointer?
+    fun runPasses(mod: Pointer, passes: String, tm: Pointer?, options: Pointer): Pointer?
 
     @Alias("LLVMGetErrorMessage")
     fun getErrorMessage(err: Pointer): Pointer?

@@ -9,9 +9,9 @@ lib Console {
 @Source("src/runtime/third_party/eiwa_stdio/stdio_helpers.c")
 lib NativeStdin {
     @Alias("eiwa_stdin")
-    fun stdinStream(): Pointer
+    fun stdinStream(): Pointer?
 
-    fun fgets(buffer: Pointer, size: Int, stream: Pointer): Pointer
+    fun fgets(buffer: Pointer, size: Int, stream: Pointer): Pointer?
 
     fun fread(buffer: Pointer, size: Int, count: Int, stream: Pointer): Int
 }

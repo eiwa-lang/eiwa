@@ -2,7 +2,7 @@ import { List, MutableList } from "std.collections"
 
 @Header("<stdio.h>")
 lib NativeFS {
-    fun fopen(path: String, mode: String): Pointer
+    fun fopen(path: String, mode: String): Pointer?
     fun fread(buffer: Pointer, size: Int, count: Int, stream: Pointer): Int
     fun fwrite(buffer: Pointer, size: Int, count: Int, stream: Pointer): Int
     fun fclose(stream: Pointer): Int
@@ -83,10 +83,10 @@ type File(val path: String) {
 @Source("src/runtime/third_party/eiwa_dir/dir_helpers.c")
 lib NativeDir {
     @Alias("eiwa_opendir")
-    fun opendir(path: String): Pointer
+    fun opendir(path: String): Pointer?
 
     @Alias("eiwa_readdir_name")
-    fun readdirName(dir: Pointer): Pointer
+    fun readdirName(dir: Pointer): Pointer?
 
     @Alias("eiwa_closedir")
     fun closedir(dir: Pointer): Int

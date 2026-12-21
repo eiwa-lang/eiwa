@@ -1,0 +1,4 @@
+test "non-nullable Pointer rejects null assignment" {
+    val p: Pointer = null
+    assert(p != null)
+}

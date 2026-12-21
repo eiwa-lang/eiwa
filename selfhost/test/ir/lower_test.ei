@@ -187,14 +187,10 @@ test "selfhost ir: resolves and lowers same-module calls" {
         assert(call.args.size() == 2)
         val firstArg = call.args.get(0)
         val secondArg = call.args.get(1)
-        if (firstArg != null && secondArg != null) {
-            assert(firstArg.kind == IrExprKind.Param)
-            assert(firstArg.paramIndex == 0)
-            assert(secondArg.kind == IrExprKind.Param)
-            assert(secondArg.paramIndex == 0)
-        } else {
-            assert(false)
-        }
+        assert(firstArg.kind == IrExprKind.Param)
+        assert(firstArg.paramIndex == 0)
+        assert(secondArg.kind == IrExprKind.Param)
+        assert(secondArg.paramIndex == 0)
     } else {
         assert(false)
     }

@@ -18,7 +18,7 @@ lib("posix") PosixThread {
     fun pthreadCreate(threadOut: Pointer, attr: Pointer, startRoutine: Pointer, arg: Pointer): Int
 
     @Alias("pthread_join")
-    fun pthreadJoin(thread: Pointer, retval: Pointer): Int
+    fun pthreadJoin(thread: Pointer, retval: Pointer?): Int
 
     @Alias("pthread_attr_init")
     fun pthreadAttrInit(attr: Pointer): Int
@@ -36,7 +36,7 @@ lib("posix") PosixThread {
     fun pthreadSelf(): Pointer
 
     @Alias("pthread_mutex_init")
-    fun pthreadMutexInit(mutex: Pointer, attr: Pointer): Int
+    fun pthreadMutexInit(mutex: Pointer, attr: Pointer?): Int
 
     @Alias("pthread_mutex_lock")
     fun pthreadMutexLock(mutex: Pointer): Int
@@ -48,7 +48,7 @@ lib("posix") PosixThread {
     fun pthreadMutexDestroy(mutex: Pointer): Int
 
     @Alias("pthread_cond_init")
-    fun pthreadCondInit(cond: Pointer, attr: Pointer): Int
+    fun pthreadCondInit(cond: Pointer, attr: Pointer?): Int
 
     @Alias("pthread_cond_wait")
     fun pthreadCondWait(cond: Pointer, mutex: Pointer): Int
@@ -72,7 +72,7 @@ lib("windows") Win32Thread {
     fun pthreadCreate(threadOut: Pointer, attr: Pointer, startRoutine: Pointer, arg: Pointer): Int
 
     @Alias("pthread_join")
-    fun pthreadJoin(thread: Pointer, retval: Pointer): Int
+    fun pthreadJoin(thread: Pointer, retval: Pointer?): Int
 
     @Alias("pthread_attr_init")
     fun pthreadAttrInit(attr: Pointer): Int
@@ -90,7 +90,7 @@ lib("windows") Win32Thread {
     fun pthreadSelf(): Pointer
 
     @Alias("pthread_mutex_init")
-    fun pthreadMutexInit(mutex: Pointer, attr: Pointer): Int
+    fun pthreadMutexInit(mutex: Pointer, attr: Pointer?): Int
 
     @Alias("pthread_mutex_lock")
     fun pthreadMutexLock(mutex: Pointer): Int
@@ -102,7 +102,7 @@ lib("windows") Win32Thread {
     fun pthreadMutexDestroy(mutex: Pointer): Int
 
     @Alias("pthread_cond_init")
-    fun pthreadCondInit(cond: Pointer, attr: Pointer): Int
+    fun pthreadCondInit(cond: Pointer, attr: Pointer?): Int
 
     @Alias("pthread_cond_wait")
     fun pthreadCondWait(cond: Pointer, mutex: Pointer): Int
@@ -122,17 +122,17 @@ lib("windows") Win32Thread {
 
 contract ThreadOpsContract {
     fun pthreadCreate(threadOut: Pointer, attr: Pointer, startRoutine: Pointer, arg: Pointer): Int
-    fun pthreadJoin(thread: Pointer, retval: Pointer): Int
+    fun pthreadJoin(thread: Pointer, retval: Pointer?): Int
     fun pthreadAttrInit(attr: Pointer): Int
     fun pthreadAttrSetstacksize(attr: Pointer, size: Int): Int
     fun pthreadAttrDestroy(attr: Pointer): Int
     fun pthreadDetach(thread: Pointer): Int
     fun pthreadSelf(): Pointer
-    fun pthreadMutexInit(mutex: Pointer, attr: Pointer): Int
+    fun pthreadMutexInit(mutex: Pointer, attr: Pointer?): Int
     fun pthreadMutexLock(mutex: Pointer): Int
     fun pthreadMutexUnlock(mutex: Pointer): Int
     fun pthreadMutexDestroy(mutex: Pointer): Int
-    fun pthreadCondInit(cond: Pointer, attr: Pointer): Int
+    fun pthreadCondInit(cond: Pointer, attr: Pointer?): Int
     fun pthreadCondWait(cond: Pointer, mutex: Pointer): Int
     fun pthreadCondSignal(cond: Pointer): Int
     fun pthreadCondBroadcast(cond: Pointer): Int
@@ -141,17 +141,17 @@ contract ThreadOpsContract {
 
 object("posix") NativeThread : ThreadOpsContract {
     implement fun pthreadCreate(threadOut: Pointer, attr: Pointer, startRoutine: Pointer, arg: Pointer): Int = PosixThread.pthreadCreate(threadOut, attr, startRoutine, arg)
-    implement fun pthreadJoin(thread: Pointer, retval: Pointer): Int = PosixThread.pthreadJoin(thread, retval)
+    implement fun pthreadJoin(thread: Pointer, retval: Pointer?): Int = PosixThread.pthreadJoin(thread, retval)
     implement fun pthreadAttrInit(attr: Pointer): Int = PosixThread.pthreadAttrInit(attr)
     implement fun pthreadAttrSetstacksize(attr: Pointer, size: Int): Int = PosixThread.pthreadAttrSetstacksize(attr, size)
     implement fun pthreadAttrDestroy(attr: Pointer): Int = PosixThread.pthreadAttrDestroy(attr)
     implement fun pthreadDetach(thread: Pointer): Int = PosixThread.pthreadDetach(thread)
     implement fun pthreadSelf(): Pointer = PosixThread.pthreadSelf()
-    implement fun pthreadMutexInit(mutex: Pointer, attr: Pointer): Int = PosixThread.pthreadMutexInit(mutex, attr)
+    implement fun pthreadMutexInit(mutex: Pointer, attr: Pointer?): Int = PosixThread.pthreadMutexInit(mutex, attr)
     implement fun pthreadMutexLock(mutex: Pointer): Int = PosixThread.pthreadMutexLock(mutex)
     implement fun pthreadMutexUnlock(mutex: Pointer): Int = PosixThread.pthreadMutexUnlock(mutex)
     implement fun pthreadMutexDestroy(mutex: Pointer): Int = PosixThread.pthreadMutexDestroy(mutex)
-    implement fun pthreadCondInit(cond: Pointer, attr: Pointer): Int = PosixThread.pthreadCondInit(cond, attr)
+    implement fun pthreadCondInit(cond: Pointer, attr: Pointer?): Int = PosixThread.pthreadCondInit(cond, attr)
     implement fun pthreadCondWait(cond: Pointer, mutex: Pointer): Int = PosixThread.pthreadCondWait(cond, mutex)
     implement fun pthreadCondSignal(cond: Pointer): Int = PosixThread.pthreadCondSignal(cond)
     implement fun pthreadCondBroadcast(cond: Pointer): Int = PosixThread.pthreadCondBroadcast(cond)
@@ -160,17 +160,17 @@ object("posix") NativeThread : ThreadOpsContract {
 
 object("windows") NativeThread : ThreadOpsContract {
     implement fun pthreadCreate(threadOut: Pointer, attr: Pointer, startRoutine: Pointer, arg: Pointer): Int = Win32Thread.pthreadCreate(threadOut, attr, startRoutine, arg)
-    implement fun pthreadJoin(thread: Pointer, retval: Pointer): Int = Win32Thread.pthreadJoin(thread, retval)
+    implement fun pthreadJoin(thread: Pointer, retval: Pointer?): Int = Win32Thread.pthreadJoin(thread, retval)
     implement fun pthreadAttrInit(attr: Pointer): Int = Win32Thread.pthreadAttrInit(attr)
     implement fun pthreadAttrSetstacksize(attr: Pointer, size: Int): Int = Win32Thread.pthreadAttrSetstacksize(attr, size)
     implement fun pthreadAttrDestroy(attr: Pointer): Int = Win32Thread.pthreadAttrDestroy(attr)
     implement fun pthreadDetach(thread: Pointer): Int = Win32Thread.pthreadDetach(thread)
     implement fun pthreadSelf(): Pointer = Win32Thread.pthreadSelf()
-    implement fun pthreadMutexInit(mutex: Pointer, attr: Pointer): Int = Win32Thread.pthreadMutexInit(mutex, attr)
+    implement fun pthreadMutexInit(mutex: Pointer, attr: Pointer?): Int = Win32Thread.pthreadMutexInit(mutex, attr)
     implement fun pthreadMutexLock(mutex: Pointer): Int = Win32Thread.pthreadMutexLock(mutex)
     implement fun pthreadMutexUnlock(mutex: Pointer): Int = Win32Thread.pthreadMutexUnlock(mutex)
     implement fun pthreadMutexDestroy(mutex: Pointer): Int = Win32Thread.pthreadMutexDestroy(mutex)
-    implement fun pthreadCondInit(cond: Pointer, attr: Pointer): Int = Win32Thread.pthreadCondInit(cond, attr)
+    implement fun pthreadCondInit(cond: Pointer, attr: Pointer?): Int = Win32Thread.pthreadCondInit(cond, attr)
     implement fun pthreadCondWait(cond: Pointer, mutex: Pointer): Int = Win32Thread.pthreadCondWait(cond, mutex)
     implement fun pthreadCondSignal(cond: Pointer): Int = Win32Thread.pthreadCondSignal(cond)
     implement fun pthreadCondBroadcast(cond: Pointer): Int = Win32Thread.pthreadCondBroadcast(cond)
@@ -292,25 +292,25 @@ lib NativeGC {
 @Source("src/runtime/third_party/eiwa_exc/exc_state.c")
 lib NativeExc {
     @Alias("eiwa_exc_current_get")
-    fun excCurrentGet(): Pointer
+    fun excCurrentGet(): Pointer?
 
     @Alias("eiwa_exc_current_set")
-    fun excCurrentSet(st: Pointer): Void
+    fun excCurrentSet(st: Pointer?): Void
 
     @Alias("eiwa_exc_top_get")
-    fun excTopGet(): Pointer
+    fun excTopGet(): Pointer?
 
     @Alias("eiwa_exc_top_set")
     fun excTopSet(p: Pointer): Void
 
     @Alias("eiwa_exc_active_data_get")
-    fun excActiveDataGet(): Pointer
+    fun excActiveDataGet(): Pointer?
 
     @Alias("eiwa_exc_active_data_set")
     fun excActiveDataSet(p: Pointer): Void
 
     @Alias("eiwa_exc_active_table_get")
-    fun excActiveTableGet(): Pointer
+    fun excActiveTableGet(): Pointer?
 
     @Alias("eiwa_exc_active_table_set")
     fun excActiveTableSet(p: Pointer): Void
@@ -319,10 +319,13 @@ lib NativeExc {
 // Context wrapper to pass closure to the pthread worker trampoline
 type ThreadTask(var action: () -> Void, var detach: Bool)
 
-fun threadTrampoline(arg: Pointer): Pointer {
+fun threadTrampoline(arg: Pointer?): Pointer? {
     if (arg != null) {
         NativeCrash.installCrashHandler()
         val sb = Standard.malloc(ThreadConstants.GC_STACK_BASE_SIZE)
+        if (sb == null) {
+            return null
+        }
         NativeGC.getStackBase(sb)
         NativeGC.registerMyThread(sb)
         Standard.free(sb)

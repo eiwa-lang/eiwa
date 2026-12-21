@@ -23,7 +23,7 @@ lib NativeCrash {
 @Header("<time.h>")
 lib NativeTime {
     @Alias("nanosleep")
-    fun nanosleep(req: Pointer, rem: Pointer): Int
+    fun nanosleep(req: Pointer, rem: Pointer?): Int
 }
 
 @Header("<sched.h>")
@@ -99,15 +99,15 @@ contract Continuation {
 }
 
 // Queue nodes carry the task's handler state across queueing (L7).
-type ContNode(val cont: Continuation, var next: ContNode?, var excState: Pointer = null)
+type ContNode(val cont: Continuation, var next: ContNode?, var excState: Pointer? = null)
 
 // Timer node for cooperative `sleep`: a continuation to re-schedule once the
 // virtual clock reaches `deadline`. Intrusive, kept in deadline order.
-type TimerNode(var deadline: Int, var cont: Continuation, var next: TimerNode?, var excState: Pointer = null)
+type TimerNode(var deadline: Int, var cont: Continuation, var next: TimerNode?, var excState: Pointer? = null)
 
 // I/O Waiter node for cooperative non-blocking I/O
 // events: 1 = POLLIN (readable), 4 = POLLOUT (writable)
-type IoWaiterNode(val fd: Int, val events: Int, val cont: Continuation, var next: IoWaiterNode?, var excState: Pointer = null)
+type IoWaiterNode(val fd: Int, val events: Int, val cont: Continuation, var next: IoWaiterNode?, var excState: Pointer? = null)
 
 type TaskScheduler(
     val mutex: RawMutex,
@@ -172,7 +172,7 @@ type TaskScheduler(
     }
 
     // Enqueue with explicit state (await drain; fresh spawns use nulls).
-    fun scheduleState(cont: Continuation, st: Pointer) {
+    fun scheduleState(cont: Continuation, st: Pointer?) {
         val node = ContNode(cont, null)
         node.excState = st
         this.mutex.lock()
@@ -415,6 +415,9 @@ type TaskScheduler(
 
     fun waitMs(ms: Int) {
         val ts = Standard.malloc(16)
+        if (ts == null) {
+            return
+        }
         var sec = ms / 1000
         var nsec = mod(ms, 1000) * 1000000
         var i = 0
@@ -497,10 +500,13 @@ type TaskScheduler(
 
 type WorkerTask(var dispatcher: Dispatcher)
 
-fun workerThreadTrampoline(arg: Pointer): Pointer {
+fun workerThreadTrampoline(arg: Pointer?): Pointer? {
     if (arg != null) {
         NativeCrash.installCrashHandler()
         val sb = Standard.malloc(16)
+        if (sb == null) {
+            return null
+        }
         NativeGC.getStackBase(sb)
         NativeGC.registerMyThread(sb)
         Standard.free(sb)
@@ -598,7 +604,7 @@ object Scheduler {
         Dispatchers.Default.scheduler.schedule(cont)
     }
 
-    fun scheduleState(cont: Continuation, st: Pointer) {
+    fun scheduleState(cont: Continuation, st: Pointer?) {
         Dispatchers.Default.ensureStarted()
         Dispatchers.Default.scheduler.scheduleState(cont, st)
     }
@@ -658,6 +664,9 @@ object Coroutine {
     @Suspend
     fun sleepNanos(nanosecs: Int): Int {
         val ts = Standard.malloc(16)
+        if (ts == null) {
+            return -1
+        }
         var sec = nanosecs / 1000000000
         var nsec = mod(nanosecs, 1000000000)
         var i = 0
@@ -736,7 +745,7 @@ object EventLoop {
 // StackTask & task API
 // ============================================================================
 
-type WaiterNode(val cont: Continuation, var next: WaiterNode?, var excState: Pointer = null)
+type WaiterNode(val cont: Continuation, var next: WaiterNode?, var excState: Pointer? = null)
 
 type StackTask<T>(
     var done: Bool,

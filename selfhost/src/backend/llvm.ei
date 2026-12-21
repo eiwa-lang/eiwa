@@ -145,7 +145,7 @@ object Llvm {
 
     fun globalValueType(value: Pointer): Pointer = NativeLLVM.globalGetValueType(value)
 
-    fun functionType(ret: Pointer, params: Pointer, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
+    fun functionType(ret: Pointer, params: Pointer?, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
 
     fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer = NativeLLVM.addFunction(mod, name, fnTy)
 
@@ -173,7 +173,7 @@ object Llvm {
 
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
 
-    fun buildCall(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer, count: Int, name: String = ""): Pointer = NativeLLVM.buildCall2(builder, fnTy, fn, args, count, name)
+    fun buildCall(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer?, count: Int, name: String = ""): Pointer = NativeLLVM.buildCall2(builder, fnTy, fn, args, count, name)
 
     fun buildStructGEP(builder: Pointer, ty: Pointer, ptr: Pointer, index: Int, name: String = ""): Pointer = NativeLLVM.buildStructGEP2(builder, ty, ptr, index, name)
 
@@ -254,11 +254,11 @@ object Llvm {
         }
         val rc = NativeLLVM.verifyModule(mod, 2, err.ptr)
         if (rc != 0) {
-            val msg = err.get() as Pointer
-            if (msg == null) {
+            val msg = err.get()
+            if (msg == 0) {
                 return "LLVM verification failed"
             }
-            return copyAndDisposeMessage(msg)
+            return copyAndDisposeMessage(msg as Pointer)
         }
         return null
     }
@@ -271,11 +271,11 @@ object Llvm {
         }
         val rc = NativeLLVM.printModuleToFile(mod, path, err.ptr)
         if (rc != 0) {
-            val msg = err.get() as Pointer
-            if (msg == null) {
+            val msg = err.get()
+            if (msg == 0) {
                 return "LLVM module print failed"
             }
-            return copyAndDisposeMessage(msg)
+            return copyAndDisposeMessage(msg as Pointer)
         }
         return null
     }
@@ -333,9 +333,9 @@ object Llvm {
         }
         val rc = NativeLLVM.getTargetFromTriple(triple, targetSlot.ptr, errSlot.ptr)
         if (rc != 0) {
-            val msg = errSlot.get() as Pointer
-            if (msg != null) {
-                throw Exception("LLVM target error: ${copyAndDisposeMessage(msg)}")
+            val msg = errSlot.get()
+            if (msg != 0) {
+                throw Exception("LLVM target error: ${copyAndDisposeMessage(msg as Pointer)}")
             }
             throw Exception("LLVM target error for triple")
         }
@@ -368,16 +368,16 @@ object Llvm {
         }
         val rc = NativeLLVM.targetMachineEmitToFile(tm, mod, path, fileType.value, err.ptr)
         if (rc != 0) {
-            val msg = err.get() as Pointer
-            if (msg == null) {
+            val msg = err.get()
+            if (msg == 0) {
                 return "LLVM object emission failed"
             }
-            return copyAndDisposeMessage(msg)
+            return copyAndDisposeMessage(msg as Pointer)
         }
         return null
     }
 
-    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer): String? {
+    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer?): String? {
         val options = NativeLLVM.createPassBuilderOptions()
         val err = NativeLLVM.runPasses(mod, pipeline, tm, options)
         NativeLLVM.disposePassBuilderOptions(options)
@@ -402,9 +402,9 @@ object Llvm {
         }
         val rc = NativeLLVM.createExecutionEngineForModule(eeSlot.ptr, mod, errSlot.ptr)
         if (rc != 0) {
-            val msg = errSlot.get() as Pointer
-            if (msg != null) {
-                throw Exception("LLVM JIT error: ${copyAndDisposeMessage(msg)}")
+            val msg = errSlot.get()
+            if (msg != 0) {
+                throw Exception("LLVM JIT error: ${copyAndDisposeMessage(msg as Pointer)}")
             }
             throw Exception("LLVM JIT creation failed")
         }

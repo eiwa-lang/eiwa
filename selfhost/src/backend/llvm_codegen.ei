@@ -71,57 +71,63 @@ fun emitIrCallExpr(ctx: Pointer, builder: Pointer, i64: Pointer, mod: Pointer, f
         throw Exception("IR codegen: unknown function '${expr.callName}'")
     }
     val argCount = expr.args.size()
-    var argValues: Pointer = null
+    var argValues: Pointer? = null
     if (argCount > 0) {
-        argValues = Standard.gcMalloc(argCount * 8)
+        val argsPtr = Standard.gcMalloc(argCount * 8)
         repeat(argCount) { i ->
             val argExpr = expr.args.get(i)
             val value = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, argExpr)
-            Standard.storeInt64(argValues + i * 8, value as Int)
+            Standard.storeInt64(argsPtr + i * 8, value as Int)
         }
+        argValues = argsPtr
     }
     val fnTy = Llvm.globalValueType(callee)
     return Llvm.buildCall(builder, fnTy, callee, argValues, argCount, "calltmp")
 }
 
-fun emitIrWhenCondition(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectSlot: Pointer, subjectType: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
-    var combined: Pointer = null
-    var hasCombined = false
+fun emitIrWhenCondition(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectSlot: Pointer?, subjectType: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
+    var combined: Pointer? = null
     for (conditions) { condExpr ->
         val condValue = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, condExpr)
         var match: Pointer = condValue
         if (hasSubject) {
-            val subjectVal = Llvm.buildLoad(builder, subjectType, subjectSlot, "when_subj_load")
+            val slot = subjectSlot
+            if (slot == null) {
+                throw Exception("IR codegen: missing when subject")
+            }
+            val subjectVal = Llvm.buildLoad(builder, subjectType, slot, "when_subj_load")
             match = Llvm.buildICmp(builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
         }
-        if (hasCombined) {
-            combined = Llvm.buildOr(builder, combined, match, "when_match")
-        } else {
+        val prev = combined
+        if (prev == null) {
             combined = match
-            hasCombined = true
+        } else {
+            combined = Llvm.buildOr(builder, prev, match, "when_match")
         }
     }
-    if (!hasCombined) {
+    val result = combined
+    if (result == null) {
         throw Exception("IR codegen: when arm has no conditions")
     }
-    return combined
+    return result
 }
 
-fun emitIrWhen(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer, hasResult: Bool): Void {
+fun emitIrWhen(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: Pointer, locals: MutableList<Pointer>, localNames: MutableList<String>, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer?, hasResult: Bool): Void {
     val hasSubject = subjectExpr != null
-    var subjectSlot: Pointer = null
+    var subjectSlot: Pointer? = null
     var subjectType: Pointer = i64
     if (subjectExpr != null) {
         val subjectVal = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, subjectExpr)
         subjectType = Llvm.typeOf(subjectVal)
-        subjectSlot = Llvm.allocInEntryBlock(ctx, builder, subjectType, "when_subj")
-        Llvm.buildStore(builder, subjectVal, subjectSlot)
+        val slot = Llvm.allocInEntryBlock(ctx, builder, subjectType, "when_subj")
+        Llvm.buildStore(builder, subjectVal, slot)
+        subjectSlot = slot
     }
     val mergeBB = Llvm.appendBlock(ctx, fn, "when.merge")
     for (arms) { i, arm ->
         val isLast = i + 1 == arms.size()
         val bodyBB = Llvm.appendBlock(ctx, fn, "when.body")
-        var nextBB: Pointer = null
+        var nextBB: Pointer? = null
         if (!arm.isElse && !isLast) {
             nextBB = Llvm.appendBlock(ctx, fn, "when.next")
         }
@@ -130,8 +136,9 @@ fun emitIrWhen(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: P
         } else {
             val cond = emitIrWhenCondition(ctx, mod, builder, i64, fn, locals, localNames, subjectSlot, subjectType, hasSubject, arm.conditions)
             var falseTarget = mergeBB
-            if (nextBB != null) {
-                falseTarget = nextBB
+            val nextBlock = nextBB
+            if (nextBlock != null) {
+                falseTarget = nextBlock
             }
             Llvm.buildCondBr(builder, cond, bodyBB, falseTarget)
         }
@@ -143,13 +150,18 @@ fun emitIrWhen(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn: P
                 throw Exception("IR codegen: missing when arm result")
             }
             val resultValue = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, resultExpr)
-            Llvm.buildStore(builder, resultValue, resultSlot)
+            val slot = resultSlot
+            if (slot == null) {
+                throw Exception("IR codegen: missing when result slot")
+            }
+            Llvm.buildStore(builder, resultValue, slot)
         }
         if (!Llvm.hasTerminator(builder)) {
             Llvm.buildBr(builder, mergeBB)
         }
-        if (nextBB != null) {
-            Llvm.positionAtEnd(builder, nextBB)
+        val nextBlock = nextBB
+        if (nextBlock != null) {
+            Llvm.positionAtEnd(builder, nextBlock)
         }
     }
     Llvm.positionAtEnd(builder, mergeBB)
@@ -234,14 +246,15 @@ fun emitIrIfStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn:
     }
     val condition = emitIrExpr(ctx, builder, i64, mod, fn, locals, localNames, conditionExpr)
     val thenBB = Llvm.appendBlock(ctx, fn, "if.then")
-    var elseBB: Pointer = null
+    var elseBB: Pointer? = null
     if (stmt.elseBody.size() > 0) {
         elseBB = Llvm.appendBlock(ctx, fn, "if.else")
     }
     val mergeBB = Llvm.appendBlock(ctx, fn, "if.merge")
     var falseTarget = mergeBB
-    if (elseBB != null) {
-        falseTarget = elseBB
+    val elseTarget = elseBB
+    if (elseTarget != null) {
+        falseTarget = elseTarget
     }
     Llvm.buildCondBr(builder, condition, thenBB, falseTarget)
     Llvm.positionAtEnd(builder, thenBB)
@@ -249,8 +262,9 @@ fun emitIrIfStmt(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fn:
     if (!Llvm.hasTerminator(builder)) {
         Llvm.buildBr(builder, mergeBB)
     }
-    if (elseBB != null) {
-        Llvm.positionAtEnd(builder, elseBB)
+    val elseBlock = elseBB
+    if (elseBlock != null) {
+        Llvm.positionAtEnd(builder, elseBlock)
         emitIrStatements(ctx, mod, builder, i64, fn, locals, localNames, stmt.elseBody)
         if (!Llvm.hasTerminator(builder)) {
             Llvm.buildBr(builder, mergeBB)
@@ -335,13 +349,14 @@ fun emitIrEnum(ctx: Pointer, mod: Pointer, i64: Pointer, enumDecl: IrEnum, index
 
 fun declareIrFunction(ctx: Pointer, mod: Pointer, i64: Pointer, fn: IrFunction): Pointer {
     val paramCount = fn.paramTypes.size()
-    var params: Pointer = null
+    var params: Pointer? = null
     if (paramCount > 0) {
-        params = Standard.gcMalloc(paramCount * 8)
+        val paramsPtr = Standard.gcMalloc(paramCount * 8)
         repeat(paramCount) { i ->
             val paramType = llvmTypeFor(ctx, i64, fn.paramTypes.get(i))
-            Standard.storeInt64(params + i * 8, paramType as Int)
+            Standard.storeInt64(paramsPtr + i * 8, paramType as Int)
         }
+        params = paramsPtr
     }
     val returnType = llvmTypeFor(ctx, i64, fn.returnType)
     val fnTy = Llvm.functionType(returnType, params, paramCount)

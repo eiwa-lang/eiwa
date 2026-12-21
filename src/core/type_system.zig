@@ -329,7 +329,6 @@ pub const Scope = struct {
 pub fn isNullable(t: *const EiwaType) bool {
     return switch (t.*) {
         .Null => true,
-        .Pointer => true,
         .Union => |u| isNullable(u.left) or isNullable(u.right),
         else => false,
     };
@@ -410,7 +409,6 @@ pub fn isCompatible(expected: *const EiwaType, actual: *const EiwaType) bool {
     if (expected.* == .Unknown or actual.* == .Unknown) return true;
     if (isNullable(expected) and actual.* == .Null) return true;
     if (isNullable(actual) and !isNullable(expected)) return false;
-    if (expected.* == .Pointer and actual.* == .Union and isNullable(actual)) return false;
 
     const exp_base = extractBaseType(expected);
     const act_base = extractBaseType(actual);
@@ -452,7 +450,7 @@ pub fn isCompatible(expected: *const EiwaType, actual: *const EiwaType) bool {
                 for (f_exp.params, 0..) |p_exp, i| {
                     if (!isCompatible(p_exp, f_act.params[i])) return false;
                 }
-return isCompatible(f_exp.return_type, f_act.return_type);
+                return isCompatible(f_exp.return_type, f_act.return_type);
             },
             else => return true,
         }
