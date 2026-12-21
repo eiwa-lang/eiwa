@@ -1,14 +1,19 @@
 import { List } from "std.collections"
+import { unionTypeLabel } from ".support.type_names"
 
 enum IrTypeKind: String {
     IntType = "Int",
     EnumType = "Enum",
     NamedType = "Named",
-    ContractType = "Contract"
+    ContractType = "Contract",
+    UnionType = "Union"
 }
 
 type IrType(val kind: IrTypeKind, val name: String = "") {
     fun label(): String {
+        if (kind == IrTypeKind.UnionType) {
+            return unionTypeLabel(name)
+        }
         if (kind == IrTypeKind.EnumType || kind == IrTypeKind.NamedType || kind == IrTypeKind.ContractType) {
             return name
         }
@@ -24,6 +29,8 @@ fun namedIrType(name: String): IrType = IrType(IrTypeKind.NamedType, name)
 
 fun contractIrType(name: String): IrType = IrType(IrTypeKind.ContractType, name)
 
+fun unionIrType(name: String): IrType = IrType(IrTypeKind.UnionType, name)
+
 enum IrExprKind {
     IntLiteral,
     Param,
@@ -35,7 +42,10 @@ enum IrExprKind {
     FieldAccess,
     When,
     VirtualCall,
-    CoerceToContract
+    CoerceToContract,
+    IsType,
+    CastUnion,
+    CoerceToUnion
 }
 
 enum IrOperator {
@@ -78,7 +88,8 @@ type IrExpr(
     val methodName: String = "",
     val methodIndex: Int = 0,
     val returnType: IrType = intIrType(),
-    val concreteTypeName: String = ""
+    val concreteTypeName: String = "",
+    val typeName: String = ""
 )
 
 fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
@@ -156,6 +167,24 @@ fun irCoerceToContract(operand: IrExpr, concreteTypeName: String, contractName: 
     operand = operand,
     concreteTypeName = concreteTypeName,
     contractName = contractName
+)
+
+fun irIsType(typeName: String): IrExpr = IrExpr(
+    kind = IrExprKind.IsType,
+    typeName = typeName
+)
+
+fun irCastUnion(operand: IrExpr, typeName: String): IrExpr = IrExpr(
+    kind = IrExprKind.CastUnion,
+    operand = operand,
+    typeName = typeName
+)
+
+fun irCoerceToUnion(operand: IrExpr, concreteTypeName: String, unionName: String): IrExpr = IrExpr(
+    kind = IrExprKind.CoerceToUnion,
+    operand = operand,
+    concreteTypeName = concreteTypeName,
+    typeName = unionName
 )
 
 enum IrStmtKind {
@@ -282,10 +311,13 @@ type IrContract(val name: String, val methods: List<IrContractMethod>)
 
 type IrVtable(val typeName: String, val contractName: String, val methodNames: List<String>)
 
+type IrDescriptor(val typeName: String, val tag: Int)
+
 type IrModule(
     val functions: List<IrFunction>,
     val enums: List<IrEnum> = [],
     val structs: List<IrStruct> = [],
     val contracts: List<IrContract> = [],
-    val vtables: List<IrVtable> = []
+    val vtables: List<IrVtable> = [],
+    val descriptors: List<IrDescriptor> = []
 )

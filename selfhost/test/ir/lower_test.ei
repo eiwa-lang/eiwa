@@ -657,3 +657,90 @@ test "selfhost ir: lowers when expressions with contract and named types" {
         assert(false)
     }
 }
+
+
+test "selfhost ir: lowers union types, descriptors and is/as patterns" {
+    val module = lowerProgram(parse("type GoldenCircle(val r: Int)\ntype GoldenSquare(val s: Int)\nfun GoldenArea(v: GoldenCircle | GoldenSquare): Int {\nreturn when (v) {\nis GoldenCircle -> (v as GoldenCircle).r * 3\nis GoldenSquare -> (v as GoldenSquare).s * 4\n}\n}\nfun call(): Int = GoldenArea(GoldenSquare(4))"))
+    assert(module.descriptors.size() == 2)
+    assert(module.descriptors.get(0).typeName == "GoldenCircle")
+    assert(module.descriptors.get(0).tag == 76607514051630556)
+    assert(module.descriptors.get(1).typeName == "GoldenSquare")
+    assert(module.descriptors.get(1).tag == -6575724488685379832)
+    assert(module.functions.size() == 2)
+    val area = module.functions.get(0)
+    assert(area.name == "GoldenArea")
+    assert(area.paramTypes.size() == 1)
+    assert(area.paramTypes.get(0).label() == "GoldenCircle_or_GoldenSquare")
+    val ret = area.body.get(0)
+    val whenValue = ret.value
+    if (whenValue != null) {
+        assert(whenValue.kind == IrExprKind.When)
+        assert(whenValue.arms.size() == 2)
+        val firstArm = whenValue.arms.get(0)
+        assert(firstArm.conditions.size() == 1)
+        assert(firstArm.conditions.get(0).kind == IrExprKind.IsType)
+        assert(firstArm.conditions.get(0).typeName == "GoldenCircle")
+        val armResult = firstArm.result
+        if (armResult != null) {
+            assert(armResult.kind == IrExprKind.Binary)
+            val left = armResult.left
+            if (left != null) {
+                assert(left.kind == IrExprKind.FieldAccess)
+                assert(left.fieldName == "r")
+                val receiver = left.receiver
+                if (receiver != null) {
+                    assert(receiver.kind == IrExprKind.CastUnion)
+                    assert(receiver.typeName == "GoldenCircle")
+                    val operand = receiver.operand
+                    if (operand != null) {
+                        assert(operand.kind == IrExprKind.Param)
+                        assert(operand.paramIndex == 0)
+                    } else {
+                        assert(false)
+                    }
+                } else {
+                    assert(false)
+                }
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val call = module.functions.get(1)
+    val callRet = call.body.get(0)
+    val callValue = callRet.value
+    if (callValue != null) {
+        assert(callValue.kind == IrExprKind.Call)
+        assert(callValue.callName == "GoldenArea_GoldenCircle_or_GoldenSquare")
+        assert(callValue.args.size() == 1)
+        val arg = callValue.args.get(0)
+        assert(arg.kind == IrExprKind.CoerceToUnion)
+        assert(arg.concreteTypeName == "GoldenSquare")
+        assert(arg.typeName == "GoldenCircle | GoldenSquare")
+    } else {
+        assert(false)
+    }
+
+    expectLowerError("type A(val x: Int)\nfun f(v: A | Missing): Int = 1", "unknown union member type 'Missing'")
+    expectLowerError("contract C {\nfun area(): Int\n}\ntype A(val x: Int)\nfun f(v: A | C): Int = 1", "contract 'C' cannot be a union member")
+
+    val enumModule = lowerProgram(parse("enum E { A }\ntype T(val x: Int)\nfun f(v: E | T): Int = 1\nfun g(): Int = f(E.A)"))
+    assert(enumModule.functions.size() == 2)
+    val enumCall = enumModule.functions.get(1)
+    assert(enumCall.name == "g")
+    val enumCallRet = enumCall.body.get(0)
+    val enumCallValue = enumCallRet.value
+    if (enumCallValue != null) {
+        assert(enumCallValue.kind == IrExprKind.Call)
+        val enumArg = enumCallValue.args.get(0)
+        assert(enumArg.kind == IrExprKind.CoerceToUnion)
+        assert(enumArg.concreteTypeName == "E")
+    } else {
+        assert(false)
+    }
+}

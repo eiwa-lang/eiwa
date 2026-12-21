@@ -8,7 +8,8 @@ que já lexam, parseiam, checam tipos, baixam para IR e emitem IR LLVM.
 
 > Estado atual: `lexer`, `parser`, `checker` primitivo, `ir` starter, codegen
 > LLVM com paridade nos goldens `arith`, `control_flow`, `when_enum`,
-> `type_methods` e `contract_dispatch` (contratos/vtables/fat pointers),
+> `type_methods`, `contract_dispatch` (contratos/vtables/fat pointers) e
+> `union_anon` (uniões anônimas/descritores/`is`/`as`),
 > wrappers de backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
 
 ## O que é self-hosting?
@@ -233,21 +234,23 @@ imports/`init`/`test` e não seleciona passes/target.
 
 - **Frontend:** faltam declarações (`skill`, `object`, `union`, `lib`,
   anotações), generics/nullable/tipos compostos,
-  lambdas/trailing blocks, interpolação no AST, `is`/`!is`, `try`/`throw`
+  lambdas/trailing blocks, interpolação no AST, `!is`, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
-- **Sema:** tipos primitivos + tipos `enum`, `type` nomeados e `contract`
-  (declarações, campos, construtores, métodos, implementação/conformidade de
-  contratos, `Enum.Variant` e `when` sobre enum; enums tipados `: T` ainda são
-  rejeitados porque o parser não lê `= valor` nas variantes); rejeita
+- **Sema:** tipos primitivos + tipos `enum`, `type` nomeados, `contract` e
+  uniões anônimas `A | B` (declarações, campos, construtores, métodos,
+  implementação/conformidade de contratos, `Enum.Variant`, `when` sobre enum,
+  exaustividade de união, `is`/`as`; enums tipados `: T` ainda são rejeitados
+  porque o parser não lê `= valor` nas variantes); rejeita
   arrays/map/for/try/index/imports; falta fluxo de exceções, generics e módulos.
 - **IR/backend:** funções com retorno/parâmetros `Int`/enum/tipo nomeado/
-  contrato, subset de operadores (inclui `*` e `/`), declarações
+  contrato/união, subset de operadores (inclui `*` e `/`), declarações
   `enum`/`type`/`contract`, construtores, campos/métodos, variantes em `when`,
-  vtables constantes e despacho virtual com fat pointer `{ ptr, ptr }`
-  (inicialização de runtime das variantes ainda não é emitida); faltam
-  `for`/`leave`, `try`/`throw`, std calls, globais/strings, unions, switch e
-  mais goldens além de `arith`/`control_flow`/`when_enum`/`type_methods`/
-  `contract_dispatch`.
+  vtables constantes e despacho virtual com fat pointer `{ ptr, ptr }`, uniões
+  anônimas `A | B` com descritores Wyhash e `is`/`as` (inicialização de runtime
+  das variantes ainda não é emitida); faltam `for`/`leave`, `try`/`throw`, std
+  calls, globais/strings, declarações `union` nomeadas, switch e mais goldens
+  além de `arith`/`control_flow`/`when_enum`/`type_methods`/
+  `contract_dispatch`/`union_anon`.
 - **Driver/readiness:** CLI completa, saída objeto, passes, validação Linux
   do Slice 0, determinismo debug/cross e corpus golden de CLI/LSP.
 

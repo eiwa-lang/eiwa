@@ -18,10 +18,13 @@ import {
     IrWhenArm,
     irBinary,
     irCall,
+    irCastUnion,
     irCoerceToContract,
+    irCoerceToUnion,
     irEnumVariant,
     irFieldAccess,
     irInt,
+    irIsType,
     irMangledFunctionName,
     irParam,
     irUnary,
@@ -30,9 +33,11 @@ import {
     irWhenExpr,
     intIrType
 } from ".ir.module"
+import { isUnionTypeName, unionMembers } from ".support.type_names"
 import {
     IrLowerer,
     LowerFunctionSig,
+    exprTypeName,
     findContract,
     findContractMethod,
     findContractMethodIndex,
@@ -63,111 +68,6 @@ fun lowerBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
     }
 }
 
-fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
-    return when (expr.kind) {
-        ExprKind.Identifier -> {
-            val localType = ctx.findLocalType(expr.name)
-            if (localType != "") {
-                return localType
-            }
-            if (expr.name == "this" && ctx.currentType != "") {
-                return ctx.currentType
-            }
-            val paramType = ctx.findParamType(expr.name)
-            if (paramType != "") {
-                return paramType
-            }
-            if (ctx.currentType != "") {
-                val structDecl = findStruct(ctx.currentType, ctx.structs)
-                if (structDecl != null) {
-                    val field = findField(structDecl, expr.name)
-                    if (field != null) {
-                        return field.ty.label()
-                    }
-                }
-            }
-            ""
-        }
-        ExprKind.Call -> {
-            val receiver = expr.receiver
-            if (receiver != null) {
-                val receiverType = exprTypeName(receiver, ctx)
-                if (receiverType != "") {
-                    val sig = ctx.functions.get("${receiverType}_${expr.name}")
-                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType)) {
-                        return sig.returnType.label()
-                    }
-                    val contractDecl = findContract(receiverType, ctx.contracts)
-                    if (contractDecl != null) {
-                        val method = findContractMethod(contractDecl, expr.name)
-                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType)) {
-                            return method.returnType.label()
-                        }
-                    }
-                }
-                ""
-            } else {
-                val sig = ctx.functions.get(expr.name)
-                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType)) {
-                    sig.returnType.label()
-                } else {
-                    ""
-                }
-            }
-        }
-        ExprKind.Member -> {
-            val receiver = expr.receiver
-            if (receiver == null) {
-                ""
-            } else {
-                val receiverType = exprTypeName(receiver, ctx)
-                if (receiverType == "") {
-                    ""
-                } else {
-                    val structDecl = findStruct(receiverType, ctx.structs)
-                    if (structDecl == null) {
-                        ""
-                    } else {
-                        val field = findField(structDecl, expr.name)
-                        if (field != null) {
-                            field.ty.label()
-                        } else {
-                            ""
-                        }
-                    }
-                }
-            }
-        }
-        ExprKind.When -> {
-            for (expr.arms) { arm ->
-                val armExpr = arm.expr
-                if (armExpr != null) {
-                    val armType = exprTypeName(armExpr, ctx)
-                    if (armType != "") {
-                        return armType
-                    }
-                } else {
-                    val statements = arm.statements
-                    if (statements.size() > 0) {
-                        val last = statements.get(statements.size() - 1)
-                        if (last.kind == StmtKind.Expression) {
-                            val lastExpr = last.expr
-                            if (lastExpr != null) {
-                                val lastType = exprTypeName(lastExpr, ctx)
-                                if (lastType != "") {
-                                    return lastType
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            ""
-        }
-        else -> ""
-    }
-}
-
 fun requireLowerExpr(value: Expr?, message: String): Expr {
     if (value != null) {
         return value
@@ -176,6 +76,15 @@ fun requireLowerExpr(value: Expr?, message: String): Expr {
 }
 
 fun coerceIfNeeded(value: IrExpr, actualTypeName: String, expectedType: IrType, ctx: IrLowerer, line: Int, col: Int): IrExpr {
+    if (expectedType.kind == IrTypeKind.UnionType) {
+        if (actualTypeName == expectedType.name || actualTypeName == expectedType.label()) {
+            return value
+        }
+        if (actualTypeName == "" || !unionMembers(expectedType.name).contains(actualTypeName)) {
+            throw Exception("IR lowering: type '${actualTypeName}' is not a member of union '${expectedType.label()}' at ${line}:${col}")
+        }
+        return irCoerceToUnion(value, actualTypeName, expectedType.name)
+    }
     if (expectedType.kind != IrTypeKind.ContractType) {
         return value
     }
@@ -364,10 +273,39 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
                 irCall(callName, args)
             }
         }
+        ExprKind.Cast -> {
+            val operand = requireLowerExpr(expr.operand, "IR lowering: missing cast operand at ${expr.line}:${expr.col}")
+            irCastUnion(lowerExpr(operand, ctx), expr.name)
+        }
         else -> {
             throw Exception("IR lowering: unsupported expression at ${expr.line}:${expr.col}")
         }
     }
+}
+
+fun whenCoversUnion(expr: Expr, ctx: IrLowerer): Bool {
+    val subjectExpr = expr.subject
+    if (subjectExpr == null) {
+        return false
+    }
+    val subjectType = exprTypeName(subjectExpr, ctx)
+    if (subjectType == "" || !isUnionTypeName(subjectType)) {
+        return false
+    }
+    for (unionMembers(subjectType)) { member ->
+        var covered = false
+        for (expr.arms) { arm ->
+            for (arm.conditions) { condition ->
+                if (condition.kind == ExprKind.IsType && condition.name == member) {
+                    covered = true
+                }
+            }
+        }
+        if (!covered) {
+            return false
+        }
+    }
+    return true
 }
 
 fun validateWhenArms(arms: List<WhenArm>, requireElse: Bool, line: Int, col: Int): Void {
@@ -396,8 +334,14 @@ fun validateWhenArms(arms: List<WhenArm>, requireElse: Bool, line: Int, col: Int
 fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<IrExpr> {
     val conditions = MutableList<IrExpr>()
     for (arm.conditions) { conditionExpr ->
-        val lowered = lowerExpr(conditionExpr, ctx)
-        if (subject == null) {
+        if (conditionExpr.kind == ExprKind.IsType) {
+            if (subject == null) {
+                throw Exception("IR lowering: is pattern requires a when subject at ${conditionExpr.line}:${conditionExpr.col}")
+            }
+            conditions.add(irIsType(conditionExpr.name))
+        } else {
+            val lowered = lowerExpr(conditionExpr, ctx)
+            if (subject == null) {
             conditions.add(
                 requireBoolCondition(
                     condition = lowered,
@@ -406,8 +350,9 @@ fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<Ir
                     col = conditionExpr.col
                 )
             )
-        } else {
-            conditions.add(lowered)
+            } else {
+                conditions.add(lowered)
+            }
         }
     }
     return conditions.freeze()
@@ -419,7 +364,7 @@ fun lowerWhenExprTyped(expr: Expr, resultType: IrType, ctx: IrLowerer): IrExpr {
     if (subjectExpr != null) {
         subject = lowerExpr(subjectExpr, ctx)
     }
-    validateWhenArms(expr.arms, true, expr.line, expr.col)
+    validateWhenArms(expr.arms, !whenCoversUnion(expr, ctx), expr.line, expr.col)
     val arms = MutableList<IrWhenArm>()
     for (expr.arms) { arm ->
         val conditions = lowerWhenConditions(arm, subject, ctx)

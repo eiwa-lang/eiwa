@@ -8,6 +8,7 @@ import {
     binaryExpr,
     boolExpr,
     callExpr,
+    castExpr,
     doubleExpr,
     identExpr,
     indexExpr,
@@ -18,7 +19,7 @@ import {
     stringExpr,
     unaryExpr
 } from ".frontend.ast"
-import { Parser } from ".frontend.parser.core"
+import { Parser, parseTypeName } from ".frontend.parser.core"
 
 fun parsePrimary(p: Parser): Expr {
     if (p.check(TokenKind.IntLiteral)) {
@@ -120,7 +121,13 @@ fun parseUnary(p: Parser): Expr {
         val operand = parseUnary(p)
         return unaryExpr(token.kind, operand, token.line, token.col)
     }
-    return parsePostfix(p)
+    var expr = parsePostfix(p)
+    while (p.check(TokenKind.As)) {
+        val token = p.advance()
+        val typeName = parseTypeName(p)
+        expr = castExpr(expr, typeName, token.line, token.col)
+    }
+    return expr
 }
 
 fun parseMultiplicative(p: Parser): Expr {

@@ -136,3 +136,22 @@ test "selfhost checker: contracts, conformance and virtual dispatch" {
     checkSource("contract Shape {\nfun area(): Int\n}\ntype P(val x: Int) : Shape {\nimplement fun area(): Int = x\n}\nfun f(p: P): Shape = p\nfun g(s: Shape): Int = s.area()")
     expectTypeError("type T(val x: Int) {\nimplement fun foo(): Int = x\n}\nfun f(): Int = 1", "not declared in any contract")
 }
+
+
+test "selfhost checker: union types, is patterns and as casts" {
+    checkSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\nis A -> (v as A).x\nis B -> (v as B).y\n}\nfun g(): Int = f(A(1))")
+    checkSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int {\nwhen (v) {\nis A -> {\nreturn (v as A).x\n}\nis B -> {\nreturn (v as B).y\n}\n}\n}")
+
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\nis A -> 1\n}", "when expression requires an else arm")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = 1\nfun g(v: A | B): Void {\nwhen (v) {\nis A -> {\n1\n}\n}\n}", "requires all members or an else arm")
+    expectTypeError("type A(val x: Int)\nfun f(v: Int | A): Int = 1", "unsupported union member type 'Int'")
+    expectTypeError("contract C {\nfun area(): Int\n}\ntype A(val x: Int)\nfun f(v: A | C): Int = 1\nfun g(): Int = 1", "contract 'C' cannot be a union member")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun pick(v: A | B, w: A | B): Int = when (v) {\nw -> 1\nelse -> 2\n}", "requires is patterns or an else arm")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B, w: A | B): Int {\nif (v == w) {\nreturn 1\n}\nreturn 2\n}", "union equality is not supported")
+    checkSource("enum E { A }\ntype T(val x: Int)\nfun f(v: E | T): Int = 1\nfun g(): Int = f(E.A)")
+    expectTypeError("type A(val x: Int)\nfun f(v: A): Int = when (v) {\nis A -> 1\nelse -> 0\n}", "is pattern requires a union subject")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\ntype C(val z: Int)\nfun f(v: A | B): Int = when (v) {\nis C -> 1\nis A -> 2\nis B -> 3\n}", "unknown union member 'C'")
+    expectTypeError("type A(val x: Int)\nfun f(v: A): Int = (v as A).x", "as cast requires a union value")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\ntype C(val z: Int)\nfun f(v: A | B): Int = (v as C).z", "cannot cast A_or_B to 'C'")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = (v as A).x + (v as B).y\nfun g(): Int = 1\ntype X(val a: Missing | Int)\nfun h(): Int = 1", "unknown union member type 'Missing'")
+}

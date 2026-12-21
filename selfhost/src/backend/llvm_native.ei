@@ -112,6 +112,9 @@ lib NativeLLVM {
     @Alias("LLVMSetGlobalConstant")
     fun setGlobalConstant(global: Pointer, @Int32 isConstant: Int): Void
 
+    @Alias("LLVMSetLinkage")
+    fun setLinkage(global: Pointer, @Int32 linkage: Int): Void
+
     @Alias("LLVMBuildAlloca")
     fun buildAlloca(builder: Pointer, ty: Pointer, name: String): Pointer
 
@@ -165,6 +168,9 @@ lib NativeLLVM {
 
     @Alias("LLVMPositionBuilderBefore")
     fun positionBuilderBefore(builder: Pointer, instr: Pointer): Void
+
+    @Alias("LLVMBuildPtrToInt")
+    fun buildPtrToInt(builder: Pointer, value: Pointer, destTy: Pointer, name: String): Pointer
 
     @Alias("LLVMBuildNot")
     fun buildNot(builder: Pointer, value: Pointer, name: String): Pointer

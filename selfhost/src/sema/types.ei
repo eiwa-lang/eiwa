@@ -1,4 +1,5 @@
 import { List, MutableList, MutableMap } from "std.collections"
+import { unionTypeLabel } from ".support.type_names"
 
 enum ValueKind: String {
     IntType = "Int",
@@ -7,11 +8,15 @@ enum ValueKind: String {
     StringType = "String",
     VoidType = "Void",
     EnumType = "Enum",
-    NamedType = "Named"
+    NamedType = "Named",
+    UnionType = "Union"
 }
 
 type ValueType(val kind: ValueKind, val name: String = "") {
     fun label(): String {
+        if (kind == ValueKind.UnionType) {
+            return unionTypeLabel(name)
+        }
         if (kind == ValueKind.EnumType || kind == ValueKind.NamedType) {
             return name
         }
@@ -33,9 +38,11 @@ fun enumType(name: String): ValueType = ValueType(ValueKind.EnumType, name)
 
 fun namedType(name: String): ValueType = ValueType(ValueKind.NamedType, name)
 
+fun unionType(name: String): ValueType = ValueType(ValueKind.UnionType, name)
+
 fun builtinType(name: String): ValueType? {
     val kind = ValueKind.byValue(name)
-    if (kind != null && kind != ValueKind.EnumType && kind != ValueKind.NamedType) {
+    if (kind != null && kind != ValueKind.EnumType && kind != ValueKind.NamedType && kind != ValueKind.UnionType) {
         return ValueType(kind)
     }
     return null

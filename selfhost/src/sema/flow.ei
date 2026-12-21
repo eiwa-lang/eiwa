@@ -1,5 +1,5 @@
 import { List } from "std.collections"
-import { Stmt, StmtKind } from ".frontend.ast"
+import { ExprKind, Stmt, StmtKind } from ".frontend.ast"
 
 fun blockGuaranteesReturn(statements: List<Stmt>): Bool {
     if (statements.size() == 0) {
@@ -25,10 +25,16 @@ fun guaranteesReturn(stmt: Stmt): Bool {
                 false
             } else {
                 var hasElse = false
+                var allIsType = true
                 var valid = true
                 for (stmt.arms) { arm ->
                     if (arm.isElse) {
                         hasElse = true
+                    }
+                    for (arm.conditions) { condition ->
+                        if (condition.kind != ExprKind.IsType) {
+                            allIsType = false
+                        }
                     }
                     if (arm.expr != null) {
                         valid = false
@@ -37,7 +43,7 @@ fun guaranteesReturn(stmt: Stmt): Bool {
                         valid = false
                     }
                 }
-                valid && hasElse
+                valid && (hasElse || allIsType)
             }
         }
         else -> false

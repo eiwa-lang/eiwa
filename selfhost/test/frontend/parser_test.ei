@@ -989,3 +989,48 @@ test "selfhost parser: contract declarations, type contracts and implement metho
     }
     assert(!missingMethod)
 }
+
+
+test "selfhost parser: union types, as casts and is patterns" {
+    val program = parse("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int {\nreturn when (v) {\nis A -> (v as A).x\nis B -> (v as B).y\n}\n}")
+    assert(program.types.size() == 2)
+    assert(program.functions.size() == 1)
+    val fn = program.functions.get(0)
+    assert(fn.params.size() == 1)
+    assert(fn.params.get(0).typeName == "A | B")
+    val ret = fn.body.statements.get(0)
+    assert(ret.kind == StmtKind.Return)
+    val whenValue = ret.value
+    if (whenValue != null) {
+        assert(whenValue.kind == ExprKind.When)
+        assert(whenValue.arms.size() == 2)
+        val firstArm = whenValue.arms.get(0)
+        assert(firstArm.isElse == false)
+        assert(firstArm.conditions.size() == 1)
+        assert(firstArm.conditions.get(0).kind == ExprKind.IsType)
+        assert(firstArm.conditions.get(0).name == "A")
+        val firstExpr = firstArm.expr
+        if (firstExpr != null) {
+            assert(firstExpr.kind == ExprKind.Member)
+            assert(firstExpr.name == "x")
+            val receiver = firstExpr.receiver
+            if (receiver != null) {
+                assert(receiver.kind == ExprKind.Cast)
+                assert(receiver.name == "A")
+                val operand = receiver.operand
+                if (operand != null) {
+                    assert(operand.kind == ExprKind.Identifier)
+                    assert(operand.name == "v")
+                } else {
+                    assert(false)
+                }
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+}

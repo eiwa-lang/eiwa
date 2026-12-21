@@ -1,7 +1,8 @@
 import { List } from "std.collections"
-import { WhenArm } from ".frontend.ast"
+import { ExprKind, WhenArm } from ".frontend.ast"
 import { Checker } from ".sema.context"
 import { ValueType, doubleType, intType, isNumeric, voidType } from ".sema.types"
+import { unionMembers } from ".support.type_names"
 
 fun validateWhenArms(checker: Checker, arms: List<WhenArm>, line: Int, col: Int): Void {
     if (arms.size() == 0) {
@@ -33,4 +34,21 @@ fun mergeWhenTypes(checker: Checker, left: ValueType, right: ValueType, line: In
     }
     checker.fail(line, col, "when arm type mismatch: expected ${left.label()}, got ${right.label()}")
     return voidType()
+}
+
+fun whenCoversUnion(arms: List<WhenArm>, unionName: String): Bool {
+    for (unionMembers(unionName)) { member ->
+        var covered = false
+        for (arms) { arm ->
+            for (arm.conditions) { condition ->
+                if (condition.kind == ExprKind.IsType && condition.name == member) {
+                    covered = true
+                }
+            }
+        }
+        if (!covered) {
+            return false
+        }
+    }
+    return true
 }

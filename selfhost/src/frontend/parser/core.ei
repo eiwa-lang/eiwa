@@ -55,3 +55,12 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
         return result
     }
 }
+
+fun parseTypeName(p: Parser): String {
+    var name = p.expect(TokenKind.Identifier, "type name").lexeme
+    while (p.match(TokenKind.Pipe)) {
+        val member = p.expect(TokenKind.Identifier, "union member type").lexeme
+        name = name + " | " + member
+    }
+    return name
+}

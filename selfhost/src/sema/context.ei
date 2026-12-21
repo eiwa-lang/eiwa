@@ -1,7 +1,8 @@
 import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
 import { ContractDecl, EnumDecl, Expr, FunDecl, TypeDecl } from ".frontend.ast"
-import { ContractSig, FieldSig, FunctionSig, Scope, TypeSig, ValueKind, ValueType, Variable, builtinType, enumType, namedType, voidType } from ".sema.types"
+import { ContractSig, FieldSig, FunctionSig, Scope, TypeSig, ValueKind, ValueType, Variable, builtinType, enumType, namedType, unionType, voidType } from ".sema.types"
+import { isUnionTypeName, unionMembers } from ".support.type_names"
 
 type Checker(
     var scopes: MutableList<Scope>,
@@ -44,6 +45,26 @@ type Checker(
     }
 
     fun resolveType(name: String, line: Int, col: Int): ValueType {
+        if (isUnionTypeName(name)) {
+            val members = unionMembers(name)
+            if (members.size() < 2) {
+                fail(line, col, "union type '${name}' requires at least two members")
+                return voidType()
+            }
+            for (members) { member ->
+                if (!enums.contains(member) && !types.contains(member)) {
+                    if (contracts.contains(member)) {
+                        fail(line, col, "contract '${member}' cannot be a union member")
+                    } else if (builtinType(member) != null) {
+                        fail(line, col, "unsupported union member type '${member}'")
+                    } else {
+                        fail(line, col, "unknown union member type '${member}'")
+                    }
+                    return voidType()
+                }
+            }
+            return unionType(name)
+        }
         val found = builtinType(name)
         if (found != null) {
             return found
@@ -136,6 +157,12 @@ type Checker(
     fun isAssignable(actual: ValueType, expected: ValueType): Bool {
         if (actual == expected) {
             return true
+        }
+        if (expected.kind == ValueKind.UnionType) {
+            if (actual.kind == ValueKind.NamedType || actual.kind == ValueKind.EnumType) {
+                return unionMembers(expected.name).contains(actual.name)
+            }
+            return false
         }
         if (expected.kind == ValueKind.NamedType && contracts.contains(expected.name)) {
             if (actual.kind == ValueKind.NamedType) {

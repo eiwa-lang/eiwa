@@ -17,7 +17,9 @@ enum ExprKind {
     For,
     Try,
     Throw,
-    When
+    When,
+    Cast,
+    IsType
 }
 
 type Expr(
@@ -180,6 +182,21 @@ fun whenExpr(subject: Expr?, arms: List<WhenArm>, line: Int = 0, col: Int = 0): 
     kind = ExprKind.When,
     subject = subject,
     arms = arms,
+    line = line,
+    col = col
+)
+
+fun castExpr(operand: Expr, typeName: String, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Cast,
+    operand = operand,
+    name = typeName,
+    line = line,
+    col = col
+)
+
+fun isTypeExpr(typeName: String, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.IsType,
+    name = typeName,
     line = line,
     col = col
 )

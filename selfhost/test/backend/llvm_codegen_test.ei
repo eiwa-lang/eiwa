@@ -192,3 +192,23 @@ test "selfhost codegen: contract_dispatch golden parity" {
     assert(namedWhenIr.indexOf("define ptr @make_Int(i64 %0)") >= 0)
     assert(namedWhenIr.indexOf("phi ptr") >= 0)
 }
+
+
+test "selfhost codegen: union_anon golden parity" {
+    val module = lowerProgram(parse("type GoldenCircle(val r: Int)\ntype GoldenSquare(val s: Int)\nfun GoldenArea(v: GoldenCircle | GoldenSquare): Int {\nreturn when (v) {\nis GoldenCircle -> (v as GoldenCircle).r * 3\nis GoldenSquare -> (v as GoldenSquare).s * 4\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 3)
+    assert(countOccurrences(ir, "@GoldenCircle_descriptor = linkonce_odr constant { i64 } { i64 76607514051630556 }") == 1)
+    assert(countOccurrences(ir, "@GoldenSquare_descriptor = linkonce_odr constant { i64 } { i64 -6575724488685379832 }") == 1)
+    val expected = "define i64 @GoldenArea_GoldenCircle_or_GoldenSquare({ ptr, ptr } %0) {\nentry:\n  %when_subj_data = extractvalue { ptr, ptr } %0, 0\n  %when_subj_vtable = extractvalue { ptr, ptr } %0, 1\n  %when_subj_int = ptrtoint ptr %when_subj_data to i64\n  %is_heap = icmp uge i64 %when_subj_int, 4096\n  %is_non_null = icmp ne ptr %when_subj_data, null\n  %not_heap = xor i1 %is_heap, true\n  %is_small = and i1 %is_non_null, %not_heap\n  %when_is_vt_eq = icmp eq ptr %when_subj_vtable, @GoldenCircle_descriptor\n  %fat_data_not_null = icmp ne ptr %when_subj_data, null\n  %is_match_fat = and i1 %fat_data_not_null, %when_is_vt_eq\n  br i1 %is_match_fat, label %when.body, label %when.next\n\nwhen.merge:                                       ; preds = %when.body2, %when.next, %when.body\n  %when_res.0 = phi i64 [ %multmp, %when.body ], [ %multmp17, %when.body2 ], [ undef, %when.next ]\n  ret i64 %when_res.0\n\nwhen.body:                                        ; preds = %entry\n  %fat_data = extractvalue { ptr, ptr } %0, 0\n  %r = getelementptr inbounds nuw %GoldenCircle, ptr %fat_data, i32 0, i32 0\n  %get_val = load i64, ptr %r, align 4\n  %multmp = mul i64 %get_val, 3\n  br label %when.merge\n\nwhen.next:                                        ; preds = %entry\n  %when_subj_data4 = extractvalue { ptr, ptr } %0, 0\n  %when_subj_vtable5 = extractvalue { ptr, ptr } %0, 1\n  %when_subj_int6 = ptrtoint ptr %when_subj_data4 to i64\n  %is_heap7 = icmp uge i64 %when_subj_int6, 4096\n  %is_non_null8 = icmp ne ptr %when_subj_data4, null\n  %not_heap9 = xor i1 %is_heap7, true\n  %is_small10 = and i1 %is_non_null8, %not_heap9\n  %when_is_vt_eq11 = icmp eq ptr %when_subj_vtable5, @GoldenSquare_descriptor\n  %fat_data_not_null12 = icmp ne ptr %when_subj_data4, null\n  %is_match_fat13 = and i1 %fat_data_not_null12, %when_is_vt_eq11\n  br i1 %is_match_fat13, label %when.body2, label %when.merge\n\nwhen.body2:                                       ; preds = %when.next\n  %fat_data15 = extractvalue { ptr, ptr } %0, 0\n  %s = getelementptr inbounds nuw %GoldenSquare, ptr %fat_data15, i32 0, i32 0\n  %get_val16 = load i64, ptr %s, align 4\n  %multmp17 = mul i64 %get_val16, 4\n  br label %when.merge\n}\n"
+    assert(countOccurrences(ir, expected) == 1)
+
+    val callIr = LlvmCodegen.emit(lowerProgram(parse("type GoldenCircle(val r: Int)\ntype GoldenSquare(val s: Int)\nfun GoldenArea(v: GoldenCircle | GoldenSquare): Int = 1\nfun call(): Int = GoldenArea(GoldenSquare(4))")))
+    assert(callIr.indexOf("%fat_data = insertvalue { ptr, ptr } undef, ptr %calltmp, 0") >= 0)
+    assert(callIr.indexOf("%fat_identity = insertvalue { ptr, ptr } %fat_data, ptr @GoldenSquare_descriptor, 1") >= 0)
+    assert(callIr.indexOf("call i64 @GoldenArea_GoldenCircle_or_GoldenSquare({ ptr, ptr } %fat_identity)") >= 0)
+
+    val enumIr = LlvmCodegen.emit(lowerProgram(parse("enum E { A }\ntype T(val x: Int)\nfun f(v: E | T): Int = 1\nfun g(): Int = f(E.A)")))
+    assert(enumIr.indexOf("@E_descriptor = linkonce_odr constant { i64 }") >= 0)
+    assert(enumIr.indexOf("%fat_identity = insertvalue { ptr, ptr } %fat_data, ptr @E_descriptor, 1") >= 0)
+}

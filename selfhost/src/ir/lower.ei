@@ -1,9 +1,10 @@
 import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
-import { FunDecl, Param, Program, Stmt } from ".frontend.ast"
+import { FunBodyKind, FunDecl, Param, Program, Stmt, StmtKind } from ".frontend.ast"
 import {
     IrContract,
     IrContractMethod,
+    IrDescriptor,
     IrEnum,
     IrField,
     IrFunction,
@@ -22,6 +23,8 @@ import {
     resolveIrType
 } from ".ir.lower.context"
 import { lowerFunctionBody, lowerInto } from ".ir.lower.body"
+import { isUnionTypeName, unionMembers } from ".support.type_names"
+import { wyhash } from ".support.wyhash"
 
 fun lowerParamTypes(funDecl: FunDecl, enums: List<IrEnum>, typeNames: List<String>, contracts: List<IrContract>): List<IrType> {
     val paramTypes = MutableList<IrType>()
@@ -187,6 +190,49 @@ fun rejectUnsupportedProgramSections(program: Program): Void {
     if (program.tests.size() > 0) {
         val testDecl = program.tests.get(0)
         throw Exception("IR lowering does not support test blocks yet at ${testDecl.line}:${testDecl.col}")
+    }
+}
+
+fun collectUnionMembers(typeName: String, out: MutableList<String>): Void {
+    if (isUnionTypeName(typeName)) {
+        for (unionMembers(typeName)) { member ->
+            if (!out.contains(member)) {
+                out.add(member)
+            }
+        }
+    }
+}
+
+fun collectUnionMembersFromStatements(statements: List<Stmt>, out: MutableList<String>): Void {
+    for (statements) { stmt ->
+        collectUnionMembersFromStmt(stmt, out)
+    }
+}
+
+fun collectUnionMembersFromStmt(stmt: Stmt, out: MutableList<String>): Void {
+    when (stmt.kind) {
+        StmtKind.ValDecl, StmtKind.VarDecl -> collectUnionMembers(stmt.typeName, out)
+        StmtKind.Block -> collectUnionMembersFromStatements(stmt.statements, out)
+        StmtKind.If -> {
+            collectUnionMembersFromStatements(stmt.statements, out)
+            val elseBranch = stmt.elseBranch
+            if (elseBranch != null) {
+                collectUnionMembersFromStmt(elseBranch, out)
+            }
+        }
+        StmtKind.While -> collectUnionMembersFromStatements(stmt.statements, out)
+        StmtKind.When -> {
+            for (stmt.arms) { arm ->
+                collectUnionMembersFromStatements(arm.statements, out)
+            }
+        }
+        StmtKind.Try -> {
+            collectUnionMembersFromStatements(stmt.statements, out)
+            for (stmt.catches) { catchClause ->
+                collectUnionMembersFromStatements(catchClause.statements, out)
+            }
+        }
+        else -> {}
     }
 }
 
@@ -384,11 +430,50 @@ fun lowerProgram(program: Program): IrModule {
             )
         )
     }
+    val unionMemberNames = MutableList<String>()
+    for (program.types) { typeDecl ->
+        for (typeDecl.fields) { field ->
+            collectUnionMembers(field.typeName, unionMemberNames)
+        }
+        for (typeDecl.methods) { method ->
+            collectUnionMembers(method.returnType, unionMemberNames)
+            for (method.params) { param ->
+                collectUnionMembers(param.typeName, unionMemberNames)
+            }
+            val body = method.body
+            if (body.kind == FunBodyKind.Block) {
+                collectUnionMembersFromStatements(body.statements, unionMemberNames)
+            }
+        }
+    }
+    for (program.contracts) { contractDecl ->
+        for (contractDecl.methods) { method ->
+            collectUnionMembers(method.returnType, unionMemberNames)
+            for (method.params) { param ->
+                collectUnionMembers(param.typeName, unionMemberNames)
+            }
+        }
+    }
+    for (program.functions) { funDecl ->
+        collectUnionMembers(funDecl.returnType, unionMemberNames)
+        for (funDecl.params) { param ->
+            collectUnionMembers(param.typeName, unionMemberNames)
+        }
+        val body = funDecl.body
+        if (body.kind == FunBodyKind.Block) {
+            collectUnionMembersFromStatements(body.statements, unionMemberNames)
+        }
+    }
+    val descriptors = MutableList<IrDescriptor>()
+    for (unionMemberNames) { member ->
+        descriptors.add(IrDescriptor(typeName = member, tag = wyhash(member)))
+    }
     return IrModule(
         functions = functions.freeze(),
         enums = frozenEnums,
         structs = frozenStructs,
         contracts = frozenContracts,
-        vtables = frozenVtables
+        vtables = frozenVtables,
+        descriptors = descriptors.freeze()
     )
 }

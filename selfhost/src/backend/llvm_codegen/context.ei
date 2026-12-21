@@ -1,0 +1,16 @@
+import { MutableList } from "std.collections"
+import { IrContract } from ".ir.module"
+
+type EmitParams(val slots: MutableList<Pointer>, val names: List<String>)
+
+type EmitCtx(
+    val ctx: Pointer,
+    val builder: Pointer,
+    val i64: Pointer,
+    val mod: Pointer,
+    val fn: Pointer,
+    val locals: MutableList<Pointer>,
+    val localNames: MutableList<String>,
+    val params: EmitParams,
+    val contracts: List<IrContract>
+)

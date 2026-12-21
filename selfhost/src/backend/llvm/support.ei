@@ -27,3 +27,38 @@ fun copyAndDisposeErrorMessage(raw: Pointer?): String {
     }
     return s
 }
+
+object LlvmSupport {
+    fun hasTerminator(builder: Pointer): Bool {
+        val block = NativeLLVM.getInsertBlock(builder)
+        if (block == null) {
+            return false
+        }
+        return NativeLLVM.getBasicBlockTerminator(block) != null
+    }
+
+    fun allocInEntryBlock(ctx: Pointer, builder: Pointer, ty: Pointer, name: String): Pointer {
+        val curBlock = NativeLLVM.getInsertBlock(builder)
+        if (curBlock == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val fn = NativeLLVM.getBasicBlockParent(curBlock)
+        if (fn == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val entryBlock = NativeLLVM.getEntryBasicBlock(fn)
+        if (entryBlock == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val tmp = NativeLLVM.createBuilder(ctx)
+        val first = NativeLLVM.getFirstInstruction(entryBlock)
+        if (first != null) {
+            NativeLLVM.positionBuilderBefore(tmp, first)
+        } else {
+            NativeLLVM.positionAtEnd(tmp, entryBlock)
+        }
+        val slot = NativeLLVM.buildAlloca(tmp, ty, name)
+        NativeLLVM.disposeBuilder(tmp)
+        return slot
+    }
+}

@@ -4,6 +4,7 @@ import { Llvm } from ".backend.llvm"
 import { IrModule } from ".ir.module"
 import {
     declareIrFunction,
+    emitIrDescriptor,
     emitIrEnum,
     emitIrStruct,
     emitIrVtable
@@ -23,6 +24,9 @@ object LlvmCodegen {
             }
             for (module.enums) { i, enumDecl ->
                 emitIrEnum(ctx, mod, i64, enumDecl, i)
+            }
+            for (module.descriptors) { descriptor ->
+                emitIrDescriptor(ctx, mod, i64, descriptor)
             }
             val fnValues = MutableList<Pointer>()
             for (module.functions) { fn ->

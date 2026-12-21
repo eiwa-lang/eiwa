@@ -23,12 +23,12 @@ import {
 } from ".ir.module"
 import {
     IrLowerer,
+    exprTypeName,
     findField,
     findFieldIndex,
     findStruct
 } from ".ir.lower.context"
 import {
-    exprTypeName,
     lowerExpr,
     lowerExprExpected,
     lowerExprForType,

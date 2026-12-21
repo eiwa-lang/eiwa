@@ -14,6 +14,7 @@ import {
     forExpr,
     forStmt,
     ifStmt,
+    isTypeExpr,
     leaveStmt,
     returnStmt,
     throwExpr,
@@ -26,7 +27,7 @@ import {
     whenStmt,
     whileStmt
 } from ".frontend.ast"
-import { Parser } from ".frontend.parser.core"
+import { Parser, parseTypeName } from ".frontend.parser.core"
 import { parseExpression } from ".frontend.parser.expression"
 
 fun parseBlock(p: Parser): List<Stmt> {
@@ -44,7 +45,7 @@ fun parseVarDecl(p: Parser, kind: StmtKind): Stmt {
     val name = p.expect(TokenKind.Identifier, "variable name").lexeme
     var typeName = ""
     if (p.match(TokenKind.Colon)) {
-        typeName = p.expect(TokenKind.Identifier, "type name").lexeme
+        typeName = parseTypeName(p)
     }
     p.expect(TokenKind.Eq, "'=' after variable name")
     val value = parseValueExpression(p)
@@ -238,7 +239,13 @@ fun parseWhen(p: Parser): Stmt {
             isElse = true
         } else {
             loop {
-                conditions.add(parseExpression(p))
+                if (p.check(TokenKind.Is)) {
+                    val isToken = p.advance()
+                    val targetType = parseTypeName(p)
+                    conditions.add(isTypeExpr(targetType, isToken.line, isToken.col))
+                } else {
+                    conditions.add(parseExpression(p))
+                }
                 if (!p.match(TokenKind.Comma)) {
                     leave
                 }

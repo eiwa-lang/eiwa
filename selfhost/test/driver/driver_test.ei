@@ -26,6 +26,11 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     assert(contractIr.indexOf("define i64 @total_Shape({ ptr, ptr } %0)") >= 0)
     assert(contractIr.indexOf("vtable_slot_gep") >= 0)
 
+    val unionIr = Driver.compileSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\nis A -> (v as A).x\nis B -> (v as B).y\n}")
+    assert(unionIr.indexOf("@A_descriptor = linkonce_odr constant { i64 }") >= 0)
+    assert(unionIr.indexOf("define i64 @f_A_or_B({ ptr, ptr } %0)") >= 0)
+    assert(unionIr.indexOf("is_match_fat") >= 0)
+
     var rejected = false
     try {
         Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")

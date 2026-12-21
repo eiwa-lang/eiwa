@@ -8,8 +8,10 @@ import {
     WhenArm
 } from ".frontend.ast"
 import { Checker } from ".sema.context"
-import { ValueType, ValueKind, boolType, doubleType, enumType, intType, isNumeric, namedType, stringType, voidType } from ".sema.types"
-import { mergeWhenTypes, validateWhenArms } from ".sema.when_rules"
+import { ValueType, ValueKind, boolType, doubleType, enumType, intType, isNumeric, stringType, voidType } from ".sema.types"
+import { unionMembers } from ".support.type_names"
+import { mergeWhenTypes, validateWhenArms, whenCoversUnion } from ".sema.when_rules"
+import { inferCall } from ".sema.calls"
 
 fun inferUnary(checker: Checker, expr: Expr): ValueType {
     val operand = checker.requireExpr(expr.operand, expr.line, expr.col)
@@ -87,7 +89,10 @@ fun inferBinary(checker: Checker, expr: Expr): ValueType {
             }
         }
         TokenKind.EqEq, TokenKind.BangEq -> {
-            if (leftType == rightType) {
+            if (leftType.kind == ValueKind.UnionType || rightType.kind == ValueKind.UnionType) {
+                checker.fail(expr.line, expr.col, "union equality is not supported by the selfhost checker yet")
+                boolType()
+            } else if (leftType == rightType) {
                 boolType()
             } else {
                 checker.fail(expr.line, expr.col, "invalid operands for equality: ${leftType.label()} and ${rightType.label()}")
@@ -118,11 +123,30 @@ fun inferBinary(checker: Checker, expr: Expr): ValueType {
 }
 
 fun checkWhenCondition(checker: Checker, cond: Expr, subjectType: ValueType?): Void {
+    if (cond.kind == ExprKind.IsType) {
+        if (subjectType == null) {
+            checker.fail(cond.line, cond.col, "is pattern requires a when subject")
+            return
+        }
+        if (subjectType.kind != ValueKind.UnionType) {
+            checker.fail(cond.line, cond.col, "is pattern requires a union subject, got ${subjectType.label()}")
+            return
+        }
+        val targetType = checker.resolveType(cond.name, cond.line, cond.col)
+        if (!unionMembers(subjectType.name).contains(targetType.label())) {
+            checker.fail(cond.line, cond.col, "unknown union member '${cond.name}' for ${subjectType.label()}")
+        }
+        return
+    }
     val condType = inferExpr(checker, cond)
     if (subjectType == null) {
         if (condType != boolType()) {
             checker.fail(cond.line, cond.col, "when condition must be Bool, got ${condType.label()}")
         }
+        return
+    }
+    if (subjectType.kind == ValueKind.UnionType) {
+        checker.fail(cond.line, cond.col, "when over union '${subjectType.label()}' requires is patterns or an else arm")
         return
     }
     if (condType != subjectType) {
@@ -187,7 +211,14 @@ fun inferWhenExpr(checker: Checker, expr: Expr): ValueType {
         }
     }
     if (!hasElse) {
-        checker.fail(expr.line, expr.col, "when expression requires an else arm")
+        var exhaustive = false
+        val subject = subjectType
+        if (subject != null && subject.kind == ValueKind.UnionType) {
+            exhaustive = whenCoversUnion(expr.arms, subject.name)
+        }
+        if (!exhaustive) {
+            checker.fail(expr.line, expr.col, "when expression requires an else arm")
+        }
     }
     return resultType
 }
@@ -199,7 +230,11 @@ fun checkWhenStatement(checker: Checker, stmt: Stmt): Void {
     if (subjectExpr != null) {
         subjectType = inferExpr(checker, subjectExpr)
     }
+    var hasElse = false
     for (stmt.arms) { arm ->
+        if (arm.isElse) {
+            hasElse = true
+        }
         for (arm.conditions) { condition ->
             checkWhenCondition(checker, condition, subjectType)
         }
@@ -212,95 +247,12 @@ fun checkWhenStatement(checker: Checker, stmt: Stmt): Void {
             checker.popScope()
         }
     }
-}
-
-fun checkCallArguments(checker: Checker, label: String, paramTypes: List<ValueType>, args: List<Expr>): Void {
-    for (args) { i, arg ->
-        val argType = inferExpr(checker, arg)
-        val expected = paramTypes.get(i)
-        if (!checker.isAssignable(argType, expected)) {
-            checker.fail(arg.line, arg.col, "argument ${i + 1} of '${label}' expects ${expected.label()}, got ${argType.label()}")
+    if (!hasElse) {
+        val subject = subjectType
+        if (subject != null && subject.kind == ValueKind.UnionType && !whenCoversUnion(stmt.arms, subject.name)) {
+            checker.fail(stmt.line, stmt.col, "when over union '${subject.label()}' requires all members or an else arm")
         }
     }
-}
-
-fun inferCall(checker: Checker, expr: Expr): ValueType {
-    val receiverExpr = expr.receiver
-    if (receiverExpr != null) {
-        val receiverType = inferExpr(checker, receiverExpr)
-        if (receiverType.kind != ValueKind.NamedType) {
-            checker.fail(expr.line, expr.col, "method calls are not supported by the selfhost checker yet")
-            return voidType()
-        }
-        val typeSig = checker.findType(receiverType.name)
-        if (typeSig == null) {
-            val contractSig = checker.findContract(receiverType.name)
-            if (contractSig == null) {
-                checker.fail(expr.line, expr.col, "unknown type '${receiverType.name}'")
-                return voidType()
-            }
-            val methodSig = contractSig.findMethod(expr.name)
-            if (methodSig == null) {
-                checker.fail(expr.line, expr.col, "unknown method '${expr.name}' on '${receiverType.name}'")
-                return voidType()
-            }
-            if (expr.args.size() != methodSig.paramTypes.size()) {
-                checker.fail(expr.line, expr.col, "method '${receiverType.name}.${expr.name}' expects ${methodSig.paramTypes.size()} argument(s), got ${expr.args.size()}")
-                return voidType()
-            }
-            checkCallArguments(checker, "${receiverType.name}.${expr.name}", methodSig.paramTypes, expr.args)
-            return methodSig.returnType
-        }
-        val sig = typeSig.methods.get(expr.name)
-        if (sig == null) {
-            checker.fail(expr.line, expr.col, "unknown method '${expr.name}' on '${receiverType.name}'")
-            return voidType()
-        }
-        if (expr.args.size() != sig.paramTypes.size()) {
-            checker.fail(expr.line, expr.col, "method '${receiverType.name}.${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()}")
-            return voidType()
-        }
-        checkCallArguments(checker, "${receiverType.name}.${expr.name}", sig.paramTypes, expr.args)
-        return sig.returnType
-    }
-    if (checker.currentType != "") {
-        val currentTypeSig = checker.findType(checker.currentType)
-        if (currentTypeSig != null) {
-            val methodSig = currentTypeSig.methods.get(expr.name)
-            if (methodSig != null) {
-                if (expr.args.size() != methodSig.paramTypes.size()) {
-                    checker.fail(expr.line, expr.col, "method '${checker.currentType}.${expr.name}' expects ${methodSig.paramTypes.size()} argument(s), got ${expr.args.size()}")
-                    return voidType()
-                }
-                checkCallArguments(checker, "${checker.currentType}.${expr.name}", methodSig.paramTypes, expr.args)
-                return methodSig.returnType
-            }
-        }
-    }
-    val sig = checker.findFunction(expr.name)
-    if (sig == null) {
-        val typeSig = checker.findType(expr.name)
-        if (typeSig != null) {
-            if (expr.args.size() != typeSig.fields.size()) {
-                checker.fail(expr.line, expr.col, "constructor '${expr.name}' expects ${typeSig.fields.size()} argument(s), got ${expr.args.size()}")
-                return voidType()
-            }
-            val fieldTypes = MutableList<ValueType>()
-            for (typeSig.fields) { field ->
-                fieldTypes.add(field.valueType)
-            }
-            checkCallArguments(checker, expr.name, fieldTypes.freeze(), expr.args)
-            return namedType(expr.name)
-        }
-        checker.fail(expr.line, expr.col, "unknown function '${expr.name}'")
-        return voidType()
-    }
-    if (expr.args.size() != sig.paramTypes.size()) {
-        checker.fail(expr.line, expr.col, "function '${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()}")
-        return voidType()
-    }
-    checkCallArguments(checker, expr.name, sig.paramTypes, expr.args)
-    return sig.returnType
 }
 
 fun inferExpr(checker: Checker, expr: Expr): ValueType {
@@ -320,7 +272,7 @@ fun inferExpr(checker: Checker, expr: Expr): ValueType {
         }
         ExprKind.Unary -> inferUnary(checker, expr)
         ExprKind.Binary -> inferBinary(checker, expr)
-        ExprKind.Call -> inferCall(checker, expr)
+        ExprKind.Call -> inferCall(checker, expr, { c: Checker, e: Expr -> inferExpr(c, e) })
         ExprKind.ArrayLiteral -> {
             checker.fail(expr.line, expr.col, "array literals are not supported by the selfhost checker yet")
             voidType()
@@ -342,6 +294,24 @@ fun inferExpr(checker: Checker, expr: Expr): ValueType {
             voidType()
         }
         ExprKind.When -> inferWhenExpr(checker, expr)
+        ExprKind.Cast -> {
+            val operand = checker.requireExpr(expr.operand, expr.line, expr.col)
+            val operandType = inferExpr(checker, operand)
+            if (operandType.kind != ValueKind.UnionType) {
+                checker.fail(expr.line, expr.col, "as cast requires a union value, got ${operandType.label()}")
+                return voidType()
+            }
+            val targetType = checker.resolveType(expr.name, expr.line, expr.col)
+            if (!unionMembers(operandType.name).contains(targetType.label())) {
+                checker.fail(expr.line, expr.col, "cannot cast ${operandType.label()} to '${expr.name}'")
+                return voidType()
+            }
+            targetType
+        }
+        ExprKind.IsType -> {
+            checker.fail(expr.line, expr.col, "is pattern is only supported in when conditions")
+            boolType()
+        }
         ExprKind.Member -> {
             val receiver = expr.receiver
             if (receiver != null && receiver.kind == ExprKind.Identifier) {
