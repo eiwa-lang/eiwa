@@ -89,6 +89,8 @@ object Llvm {
 
     fun int1Type(ctx: Pointer): Pointer = NativeLLVM.int1Type(ctx)
 
+    fun int8Type(ctx: Pointer): Pointer = NativeLLVM.int8Type(ctx)
+
     fun voidType(ctx: Pointer): Pointer = NativeLLVM.voidTypeInContext(ctx)
 
     fun int32Type(ctx: Pointer): Pointer = NativeLLVM.int32Type(ctx)
@@ -185,6 +187,16 @@ object Llvm {
     ): Pointer = NativeLLVM.buildLoad2(builder, ty, ptr, name)
 
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
+
+    fun buildIsNull(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildIsNull(builder, value, name)
+
+    fun buildSelect(
+        builder: Pointer,
+        cond: Pointer,
+        thenVal: Pointer,
+        elseVal: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSelect(builder, cond, thenVal, elseVal, name)
 
     fun buildCall(
         builder: Pointer,

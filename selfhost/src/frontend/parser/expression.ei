@@ -1,5 +1,7 @@
 import { List, MutableList } from "std.collections"
 import { compilerError } from ".support.diagnostics"
+import { NativeMemory } from "std.core"
+import { Ascii } from ".support.ascii"
 import { TokenKind } from ".frontend.token"
 import {
     Expr,
@@ -17,9 +19,149 @@ import {
     memberExpr,
     methodCallExpr,
     stringExpr,
+    stringTemplateExpr,
     unaryExpr
 } from ".frontend.ast"
+import { lexAt } from ".frontend.lexer"
 import { Parser, parseTypeName } from ".frontend.parser.core"
+
+fun stringByteAt(text: String, index: Int): Int = NativeMemory.readByte(text.ptr, index)
+
+fun isIdentStartByte(c: Int): Bool {
+    return (c >= Ascii.LowerA && c <= Ascii.LowerZ) || (c >= Ascii.UpperA && c <= Ascii.UpperZ) || c == Ascii.Underscore
+}
+
+fun isIdentByte(c: Int): Bool {
+    return isIdentStartByte(c) || (c >= Ascii.Zero && c <= Ascii.Nine)
+}
+
+fun stringHasInterpolation(raw: String): Bool {
+    var i = 0
+    while (i < raw.length) {
+        val c = stringByteAt(raw, i)
+        if (c == Ascii.Backslash) {
+            i = i + 2
+        } else {
+            if (c == Ascii.Dollar && i + 1 < raw.length) {
+                val next = stringByteAt(raw, i + 1)
+                if (next == Ascii.LBrace || isIdentStartByte(next)) {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+    }
+    return false
+}
+
+fun stringLineAt(baseLine: Int, raw: String, index: Int): Int {
+    var result = baseLine
+    var k = 0
+    while (k < index) {
+        if (stringByteAt(raw, k) == Ascii.LineFeed) {
+            result = result + 1
+        }
+        k = k + 1
+    }
+    return result
+}
+
+fun stringColAt(baseCol: Int, raw: String, index: Int, offset: Int): Int {
+    var lineStart = -1
+    var k = 0
+    while (k < index) {
+        if (stringByteAt(raw, k) == Ascii.LineFeed) {
+            lineStart = k
+        }
+        k = k + 1
+    }
+    if (lineStart >= 0) {
+        return index + offset - lineStart
+    }
+    return baseCol + index + offset + 1
+}
+
+fun parseStringTemplate(raw: String, line: Int, col: Int): Expr {
+    if (!stringHasInterpolation(raw)) {
+        return stringExpr(raw, line, col)
+    }
+    val parts = MutableList<Expr>()
+    var start = 0
+    var idx = 0
+    while (idx < raw.length) {
+        val c = stringByteAt(raw, idx)
+        if (c == Ascii.Backslash) {
+            idx = idx + 2
+        } else if (c == Ascii.Dollar && idx + 1 < raw.length && (stringByteAt(raw, idx + 1) == Ascii.LBrace || isIdentStartByte(stringByteAt(raw, idx + 1)))) {
+            if (idx > start) {
+                parts.add(stringExpr(raw.substring(start, idx), line, col))
+            }
+            val next = stringByteAt(raw, idx + 1)
+            if (next == Ascii.LBrace) {
+                var depth = 1
+                var j = idx + 2
+                var inQuote = false
+                while (j < raw.length && depth > 0) {
+                    val inner = stringByteAt(raw, j)
+                    if (inQuote) {
+                        if (inner == Ascii.Backslash && j + 1 < raw.length) {
+                            j = j + 2
+                        } else {
+                            if (inner == Ascii.Quote) {
+                                inQuote = false
+                            }
+                            j = j + 1
+                        }
+                    } else {
+                        if (inner == Ascii.Quote) {
+                            inQuote = true
+                        } else if (inner == Ascii.LBrace) {
+                            depth = depth + 1
+                        } else if (inner == Ascii.RBrace) {
+                            depth = depth - 1
+                        }
+                        j = j + 1
+                    }
+                }
+                if (depth != 0) {
+                    throw compilerError(
+                        "Unterminated expression inside string template",
+                        stringLineAt(line, raw, idx),
+                        stringColAt(col, raw, idx, 0)
+                    )
+                }
+                val exprRaw = raw.substring(idx + 2, j - 1)
+                val exprLine = stringLineAt(line, raw, idx)
+                val exprCol = stringColAt(col, raw, idx, 2)
+                val sub = Parser(lexAt(exprRaw, exprLine, exprCol))
+                parts.add(parseExpression(sub))
+                idx = j
+                start = j
+            } else {
+                var j = idx + 1
+                while (j < raw.length && isIdentByte(stringByteAt(raw, j))) {
+                    j = j + 1
+                }
+                val identName = raw.substring(idx + 1, j)
+                parts.add(
+                    identExpr(
+                        name = identName,
+                        line = stringLineAt(line, raw, idx),
+                        col = stringColAt(col, raw, idx, 1)
+                    )
+                )
+                idx = j
+                start = j
+            }
+        } else {
+            idx = idx + 1
+        }
+    }
+    if (start < raw.length) {
+        parts.add(stringExpr(raw.substring(start), line, col))
+    }
+    return stringTemplateExpr(parts.freeze(), line, col)
+}
 
 fun parsePrimary(p: Parser): Expr {
     if (p.check(TokenKind.IntLiteral)) {
@@ -32,7 +174,8 @@ fun parsePrimary(p: Parser): Expr {
     }
     if (p.check(TokenKind.StringLiteral)) {
         val token = p.advance()
-        return stringExpr(token.lexeme, token.line, token.col)
+        val raw = token.lexeme.substring(1, token.lexeme.length - 1)
+        return parseStringTemplate(raw, token.line, token.col)
     }
     if (p.check(TokenKind.BoolLiteral)) {
         val token = p.advance()

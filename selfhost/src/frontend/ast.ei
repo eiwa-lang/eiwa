@@ -5,6 +5,7 @@ enum ExprKind {
     IntLiteral,
     DoubleLiteral,
     StringLiteral,
+    StringTemplate,
     BoolLiteral,
     Identifier,
     ArrayLiteral,
@@ -34,6 +35,7 @@ type Expr(
     val right: Expr? = null,
     val args: List<Expr> = [],
     val elements: List<Expr> = [],
+    val parts: List<Expr> = [],
     val receiver: Expr? = null,
     val index: Expr? = null,
     val indexName: String = "",
@@ -64,6 +66,13 @@ fun doubleExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(
 fun stringExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(
     kind = ExprKind.StringLiteral,
     text = text,
+    line = line,
+    col = col
+)
+
+fun stringTemplateExpr(parts: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.StringTemplate,
+    parts = parts,
     line = line,
     col = col
 )

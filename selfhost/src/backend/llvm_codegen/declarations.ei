@@ -24,7 +24,7 @@ fun fatPointerType(ctx: Pointer): Pointer {
 fun llvmTypeFor(ctx: Pointer, i64: Pointer, ty: IrType): Pointer {
     return when (ty.kind) {
         IrTypeKind.IntType -> i64
-        IrTypeKind.EnumType, IrTypeKind.NamedType -> Llvm.pointerType(ctx)
+        IrTypeKind.StringType, IrTypeKind.EnumType, IrTypeKind.NamedType -> Llvm.pointerType(ctx)
         IrTypeKind.ContractType, IrTypeKind.UnionType -> fatPointerType(ctx)
         else -> {
             throw compilerICE("IR codegen: unsupported type")

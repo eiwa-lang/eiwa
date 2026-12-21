@@ -155,3 +155,9 @@ test "selfhost checker: union types, is patterns and as casts" {
     expectTypeError("type A(val x: Int)\ntype B(val y: Int)\ntype C(val z: Int)\nfun f(v: A | B): Int = (v as C).z", "cannot cast A_or_B to 'C'")
     expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = (v as A).x + (v as B).y\nfun g(): Int = 1\ntype X(val a: Missing | Int)\nfun h(): Int = 1", "unknown union member type 'Missing'")
 }
+
+test "selfhost checker: string templates and length" {
+    checkSource("fun greet(name: String): String {\nval prefix = \"hi \"\nreturn \"\$prefix-\${name}!\"\n}\nfun size(s: String): Int = s.length\nfun size2(s: String): Int = s.len")
+    expectTypeError("fun bad(): String = \"\$missing\"", "undeclared identifier 'missing'")
+    expectTypeError("fun bad(s: String): Int = s.unknown", "member access is not supported")
+}

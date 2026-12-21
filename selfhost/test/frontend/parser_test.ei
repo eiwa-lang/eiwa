@@ -177,7 +177,7 @@ test "selfhost parser: calls and literals" {
 
     val label = exprBodyOf(program.functions.get(3))
     assert(label.kind == ExprKind.StringLiteral)
-    assert(label.text == "\"hi\"")
+    assert(label.text == "hi")
 }
 
 test "selfhost parser: block body with variables, loops and control flow" {
@@ -234,7 +234,7 @@ test "selfhost parser: typed val, else-if chain and invalid statements" {
     val labelValue = statements.get(0).value
     if (labelValue != null) {
         assert(labelValue.kind == ExprKind.StringLiteral)
-        assert(labelValue.text == "\"x\"")
+        assert(labelValue.text == "x")
     } else {
         assert(false)
     }
@@ -1039,4 +1039,60 @@ test "selfhost parser: union types, as casts and is patterns" {
     } else {
         assert(false)
     }
+}
+
+test "selfhost parser: string literal and template interpolation" {
+    val program = parse("fun greet(name: String): String {\nval plain = \"hi\\n\"\nreturn \"\$plain-\${name}!\"\n}")
+    val fn = program.functions.get(0)
+    val statements = fn.body.statements
+    val plainValue = statements.get(0).value
+    if (plainValue != null) {
+        assert(plainValue.kind == ExprKind.StringLiteral)
+        assert(plainValue.text == "hi\\n")
+    } else {
+        assert(false)
+    }
+    val ret = statements.get(1).value
+    if (ret != null) {
+        assert(ret.kind == ExprKind.StringTemplate)
+        assert(ret.parts.size() == 4)
+        assert(ret.parts.get(0).kind == ExprKind.Identifier)
+        assert(ret.parts.get(0).name == "plain")
+        assert(ret.parts.get(1).kind == ExprKind.StringLiteral)
+        assert(ret.parts.get(1).text == "-")
+        assert(ret.parts.get(2).kind == ExprKind.Identifier)
+        assert(ret.parts.get(2).name == "name")
+        assert(ret.parts.get(3).kind == ExprKind.StringLiteral)
+        assert(ret.parts.get(3).text == "!")
+    } else {
+        assert(false)
+    }
+    val plainProgram = parse("fun literal(): String = \"cost $5\"")
+    val literal = exprBodyOf(plainProgram.functions.get(0))
+    assert(literal.kind == ExprKind.StringLiteral)
+    assert(literal.text == "cost $5")
+    val multiline = parse("fun multi(): String = \"a\n\$x\"")
+    val multiExpr = exprBodyOf(multiline.functions.get(0))
+    assert(multiExpr.kind == ExprKind.StringTemplate)
+    assert(multiExpr.parts.size() == 2)
+    assert(multiExpr.parts.get(0).kind == ExprKind.StringLiteral)
+    assert(multiExpr.parts.get(0).text == "a\n")
+    assert(multiExpr.parts.get(1).kind == ExprKind.Identifier)
+    assert(multiExpr.parts.get(1).name == "x")
+    assert(multiExpr.parts.get(1).line == 2)
+    assert(multiExpr.parts.get(1).col == 2)
+    val exprProgram = parse("fun plus(): String = \"\${x + 1}\"")
+    val exprPart = exprBodyOf(exprProgram.functions.get(0)).parts.get(0)
+    assert(exprPart.kind == ExprKind.Binary)
+    assert(exprPart.op == TokenKind.Plus)
+    val escapedProgram = parse("fun esc(): String = \"a \\\$name\"")
+    val escapedLiteral = exprBodyOf(escapedProgram.functions.get(0))
+    assert(escapedLiteral.kind == ExprKind.StringLiteral)
+    assert(escapedLiteral.text == "a \\\$name")
+    val braceProgram = parse("fun brace(): String = \"\${\"}\"}\"")
+    val braceExpr = exprBodyOf(braceProgram.functions.get(0))
+    assert(braceExpr.kind == ExprKind.StringTemplate)
+    assert(braceExpr.parts.size() == 1)
+    assert(braceExpr.parts.get(0).kind == ExprKind.StringLiteral)
+    assert(braceExpr.parts.get(0).text == "}")
 }

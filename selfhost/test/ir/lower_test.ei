@@ -6,7 +6,8 @@ import {
     IrExprKind,
     IrOperator,
     IrStmtKind,
-    intIrType
+    intIrType,
+    stringIrType
 } from ".src.ir.module"
 
 fun expectLowerError(source: String, expectedFragment: String): Void {
@@ -743,4 +744,43 @@ test "selfhost ir: lowers union types, descriptors and is/as patterns" {
     } else {
         assert(false)
     }
+}
+
+test "selfhost ir: lowers String literals, templates and length" {
+    val module = lowerProgram(parse("fun greet(name: String): String {\nval prefix = \"hi \"\nreturn \"\$prefix-\${name}!\"\n}\nfun size(s: String): Int = s.length"))
+    assert(module.functions.size() == 2)
+    val greet = module.functions.get(0)
+    assert(greet.paramTypes.get(0) == stringIrType())
+    assert(greet.returnType == stringIrType())
+    val retStmt = greet.body.get(1)
+    assert(retStmt.kind == IrStmtKind.Return)
+    val retValue = retStmt.value
+    if (retValue != null) {
+        assert(retValue.kind == IrExprKind.StringTemplate)
+        assert(retValue.args.size() == 4)
+        assert(retValue.args.get(0).kind == IrExprKind.Local)
+        assert(retValue.args.get(1).kind == IrExprKind.StringLiteral)
+        assert(retValue.args.get(1).text == "-")
+        assert(retValue.args.get(2).kind == IrExprKind.Param)
+        assert(retValue.args.get(3).kind == IrExprKind.StringLiteral)
+    } else {
+        assert(false)
+    }
+    val sizeFn = module.functions.get(1)
+    val sizeRet = sizeFn.body.get(0).value
+    if (sizeRet != null) {
+        assert(sizeRet.kind == IrExprKind.StringLength)
+        val operand = sizeRet.operand
+        if (operand != null) {
+            assert(operand.kind == IrExprKind.Param)
+            assert(operand.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    expectLowerError("fun bad(a: String, b: String): String = a + b", "String concatenation is not supported yet")
+    expectLowerError("fun bad(a: String, b: String): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
+    expectLowerError("fun bad(n: Int): String = \"\$n\"", "supports only String values yet")
 }

@@ -3,6 +3,7 @@ import { unionTypeLabel } from ".support.type_names"
 
 enum IrTypeKind: String {
     IntType = "Int",
+    StringType = "String",
     EnumType = "Enum",
     NamedType = "Named",
     ContractType = "Contract",
@@ -23,6 +24,8 @@ type IrType(val kind: IrTypeKind, val name: String = "") {
 
 fun intIrType(): IrType = IrType(IrTypeKind.IntType)
 
+fun stringIrType(): IrType = IrType(IrTypeKind.StringType)
+
 fun enumIrType(name: String): IrType = IrType(IrTypeKind.EnumType, name)
 
 fun namedIrType(name: String): IrType = IrType(IrTypeKind.NamedType, name)
@@ -33,6 +36,9 @@ fun unionIrType(name: String): IrType = IrType(IrTypeKind.UnionType, name)
 
 enum IrExprKind {
     IntLiteral,
+    StringLiteral,
+    StringTemplate,
+    StringLength,
     Param,
     Local,
     Unary,
@@ -67,6 +73,7 @@ enum IrOperator {
 type IrExpr(
     val kind: IrExprKind,
     val intValue: Int = 0,
+    val text: String = "",
     val paramIndex: Int = 0,
     val localIndex: Int = 0,
     val op: IrOperator = IrOperator.Add,
@@ -93,6 +100,12 @@ type IrExpr(
 )
 
 fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
+
+fun irStringLiteral(text: String): IrExpr = IrExpr(kind = IrExprKind.StringLiteral, text = text)
+
+fun irStringTemplate(parts: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.StringTemplate, args = parts)
+
+fun irStringLength(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.StringLength, operand = operand)
 
 fun irParam(index: Int): IrExpr = IrExpr(kind = IrExprKind.Param, paramIndex = index)
 

@@ -19,6 +19,7 @@ import {
     irLocal,
     irParam,
     namedIrType,
+    stringIrType,
     unionIrType
 } from ".ir.module"
 import { isUnionTypeName, unionMembers } from ".support.type_names"
@@ -176,6 +177,9 @@ fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>
     if (typeName == "Int") {
         return intIrType()
     }
+    if (typeName == "String") {
+        return stringIrType()
+    }
     if (isDeclaredEnum(typeName, enums)) {
         return enumIrType(typeName)
     }
@@ -196,7 +200,7 @@ fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>
     if (typeNames.contains(typeName)) {
         return namedIrType(typeName)
     }
-    throw compilerError("IR lowering only supports Int, enum, type or contract yet: unknown type '${typeName}'", line, col)
+    throw compilerError("IR lowering only supports Int, String, enum, type, contract or union yet: unknown type '${typeName}'", line, col)
 }
 
 fun findContract(name: String, contracts: List<IrContract>): IrContract? {
@@ -246,6 +250,7 @@ fun findParam(name: String, params: List<Param>): Int {
 
 fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
     return when (expr.kind) {
+        ExprKind.StringLiteral, ExprKind.StringTemplate -> "String"
         ExprKind.Identifier -> {
             val localType = ctx.findLocalType(expr.name)
             if (localType != "") {
@@ -275,13 +280,13 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 val receiverType = exprTypeName(receiver, ctx)
                 if (receiverType != "") {
                     val sig = ctx.functions.get("${receiverType}_${expr.name}")
-                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType)) {
+                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType)) {
                         return sig.returnType.label()
                     }
                     val contractDecl = findContract(receiverType, ctx.contracts)
                     if (contractDecl != null) {
                         val method = findContractMethod(contractDecl, expr.name)
-                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType)) {
+                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType || method.returnType.kind == IrTypeKind.StringType)) {
                             return method.returnType.label()
                         }
                     }
@@ -289,7 +294,7 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 ""
             } else {
                 val sig = ctx.functions.get(expr.name)
-                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType)) {
+                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType)) {
                     sig.returnType.label()
                 } else {
                     ""
@@ -311,6 +316,12 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 val receiverType = exprTypeName(receiver, ctx)
                 if (receiverType == "") {
                     ""
+                } else if (receiverType == "String") {
+                    if (expr.name == "length" || expr.name == "len") {
+                        "Int"
+                    } else {
+                        ""
+                    }
                 } else {
                     val structDecl = findStruct(receiverType, ctx.structs)
                     if (structDecl == null) {

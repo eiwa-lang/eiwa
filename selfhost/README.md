@@ -8,8 +8,9 @@ que já lexam, parseiam, checam tipos, baixam para IR e emitem IR LLVM.
 
 > Estado atual: `lexer`, `parser`, `checker` primitivo, `ir` starter, codegen
 > LLVM com paridade nos goldens `arith`, `control_flow`, `when_enum`,
-> `type_methods`, `contract_dispatch` (contratos/vtables/fat pointers) e
-> `union_anon` (uniões anônimas/descritores/`is`/`as`),
+> `type_methods`, `contract_dispatch` (contratos/vtables/fat pointers),
+> `union_anon` (uniões anônimas/descritores/`is`/`as`) e `string_ops`
+> (String literals/templates/`.length`),
 > wrappers de backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
 
 ## O que é self-hosting?
@@ -46,7 +47,7 @@ fonte .ei
    │
    ▼
 [5] codegen      selfhost/src/backend/llvm_codegen.ei  IrModule -> LLVM IR
-   │             + llvm_codegen/{binary,declarations,emitter}.ei
+   │             + llvm_codegen/{binary,calls,context,declarations,emitter,strings}.ei
    │             (verifica módulo, roda mem2reg)
    ▼
 IR textual (.ll)  ──►  futuro: objeto/binário (link.ei + target machine)
@@ -71,7 +72,7 @@ Erros do selfhost carregam `line`/`col`/`hint`/`severity` no `CompilerError`
 - **Sema (`src/sema/`)**: também chamado de **typechecker**. Percorre o AST e
   valida regras que o parser não consegue verificar (tipos de operandos,
   escopos, `val` imutável, `return` compatível, retorno garantido, braços de
-  `when`, aridade/tipos de chamadas). Erros lançam `Exception` com posição.
+  `when`, aridade/tipos de chamadas). Erros lançam `CompilerError` com posição.
   Módulos: `types.ei` (tipos/escopos/assinaturas), `context.ei` (`Checker` e
   tabela de símbolos), `flow.ei` (retorno garantido), `infer.ei` (inferência
   recursiva de expressões/statements) e `checker.ei` (entrada `check` e
@@ -85,7 +86,7 @@ Erros do selfhost carregam `line`/`col`/`hint`/`severity` no `CompilerError`
   - `llvm_native.ei` é a única FFI crua (`@Header`/`@Alias` + `lib`).
   - `llvm.ei` + `llvm/{support,attrs,output,target}.ei` embrulham a API C com o facade `Llvm` e ciclo de vida explícito
     (`create`/`dispose`).
-  - `llvm_codegen.ei` (entrada + `llvm_codegen/{binary,declarations,emitter}.ei`) consome a IR, emite funções/basic blocks/instruções,
+  - `llvm_codegen.ei` (entrada + `llvm_codegen/{binary,calls,context,declarations,emitter,strings}.ei`) consome a IR, emite funções/basic blocks/instruções,
     roda `mem2reg`, verifica e imprime o IR LLVM.
   - `link.ei` é o único módulo que inicia processos (driver de link).
 - **Driver/CLI (`src/driver/`, `src/main.ei`)**: leitura de arquivo, checagem
@@ -237,7 +238,7 @@ imports/`init`/`test` e não seleciona passes/target.
 
 - **Frontend:** faltam declarações (`skill`, `object`, `union`, `lib`,
   anotações), generics/nullable/tipos compostos,
-  lambdas/trailing blocks, interpolação no AST, `!is`, `try`/`throw`
+  lambdas/trailing blocks, `!is`, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
 - **Sema:** tipos primitivos + tipos `enum`, `type` nomeados, `contract` e
   uniões anônimas `A | B` (declarações, campos, construtores, métodos,
@@ -245,15 +246,17 @@ imports/`init`/`test` e não seleciona passes/target.
   exaustividade de união, `is`/`as`; enums tipados `: T` ainda são rejeitados
   porque o parser não lê `= valor` nas variantes); rejeita
   arrays/map/for/try/index/imports; falta fluxo de exceções, generics e módulos.
-- **IR/backend:** funções com retorno/parâmetros `Int`/enum/tipo nomeado/
-  contrato/união, subset de operadores (inclui `*` e `/`), declarações
+- **IR/backend:** funções com retorno/parâmetros `Int`/String/enum/tipo
+  nomeado/contrato/união, subset de operadores (inclui `*` e `/`), literais e
+  templates de String com partes String, `.length`, declarações
   `enum`/`type`/`contract`, construtores, campos/métodos, variantes em `when`,
   vtables constantes e despacho virtual com fat pointer `{ ptr, ptr }`, uniões
   anônimas `A | B` com descritores Wyhash e `is`/`as` (inicialização de runtime
   das variantes ainda não é emitida); faltam `for`/`leave`, `try`/`throw`, std
-  calls, globais/strings, declarações `union` nomeadas, switch e mais goldens
-  além de `arith`/`control_flow`/`when_enum`/`type_methods`/
-  `contract_dispatch`/`union_anon`.
+  calls, concatenação de strings, interpolação de partes não-String, globais,
+  declarações `union` nomeadas, switch e mais goldens além de
+  `arith`/`control_flow`/`when_enum`/`type_methods`/`contract_dispatch`/
+  `union_anon`/`string_ops`.
 - **Driver/readiness:** CLI completa, saída objeto, passes, validação Linux
   do Slice 0, determinismo debug/cross e corpus golden de CLI/LSP.
 

@@ -1,5 +1,6 @@
 object Ascii {
     val Nul: Int = 0
+    val Backspace: Int = 8
     val Tab: Int = 9
     val LineFeed: Int = 10
     val CarriageReturn: Int = 13
@@ -26,6 +27,7 @@ object Ascii {
     val Question: Int = 63
     val At: Int = 64
     val UpperA: Int = 65
+    val UpperF: Int = 70
     val UpperZ: Int = 90
     val LBracket: Int = 91
     val Backslash: Int = 92
@@ -33,8 +35,14 @@ object Ascii {
     val Caret: Int = 94
     val Underscore: Int = 95
     val LowerA: Int = 97
+    val LowerB: Int = 98
+    val LowerF: Int = 102
     val LowerI: Int = 105
+    val LowerN: Int = 110
+    val LowerR: Int = 114
     val LowerS: Int = 115
+    val LowerT: Int = 116
+    val LowerX: Int = 120
     val LowerZ: Int = 122
     val LBrace: Int = 123
     val Pipe: Int = 124

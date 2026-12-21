@@ -310,3 +310,16 @@ fun lex(source: String): List<Token> {
     val lexer = Lexer(source)
     return lexer.lexAll()
 }
+
+fun lexAt(source: String, line: Int, col: Int): List<Token> {
+    val lexer = Lexer(
+        source = source,
+        pos = 0,
+        line = line,
+        col = col,
+        start = 0,
+        startLine = line,
+        startCol = col
+    )
+    return lexer.lexAll()
+}

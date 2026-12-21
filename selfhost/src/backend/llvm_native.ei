@@ -19,6 +19,9 @@ lib NativeLLVM {
     @Alias("LLVMInt1TypeInContext")
     fun int1Type(ctx: Pointer): Pointer
 
+    @Alias("LLVMInt8TypeInContext")
+    fun int8Type(ctx: Pointer): Pointer
+
     @Alias("LLVMVoidTypeInContext")
     fun voidTypeInContext(ctx: Pointer): Pointer
 
@@ -123,6 +126,12 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildStore")
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer
+
+    @Alias("LLVMBuildIsNull")
+    fun buildIsNull(builder: Pointer, value: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildSelect")
+    fun buildSelect(builder: Pointer, cond: Pointer, thenVal: Pointer, elseVal: Pointer, name: String): Pointer
 
     @Alias("LLVMBuildStructGEP2")
     fun buildStructGEP2(builder: Pointer, ty: Pointer, ptr: Pointer, @Int32 index: Int, name: String): Pointer

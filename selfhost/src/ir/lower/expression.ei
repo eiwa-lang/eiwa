@@ -27,6 +27,9 @@ import {
     irIsType,
     irMangledFunctionName,
     irParam,
+    irStringLength,
+    irStringLiteral,
+    irStringTemplate,
     irUnary,
     irVirtualCall,
     irWhenArm,
@@ -152,6 +155,17 @@ fun lowerMethodCall(
 fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
     return when (expr.kind) {
         ExprKind.IntLiteral -> irInt(expr.intValue)
+        ExprKind.StringLiteral -> irStringLiteral(expr.text)
+        ExprKind.StringTemplate -> {
+            val parts = MutableList<IrExpr>()
+            for (expr.parts) { part ->
+                if (exprTypeName(part, ctx) != "String") {
+                    throw compilerError("IR lowering: string template interpolation supports only String values yet", part.line, part.col)
+                }
+                parts.add(lowerExpr(part, ctx))
+            }
+            irStringTemplate(parts.freeze())
+        }
         ExprKind.Identifier -> ctx.resolve(expr.name, expr.line, expr.col)
         ExprKind.Unary -> {
             if (expr.op != TokenKind.Tilde) {
@@ -161,9 +175,15 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
             irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
         }
         ExprKind.Binary -> {
-            val op = lowerBinaryOp(expr.op, expr.line, expr.col)
             val left = requireLowerExpr(expr.left, "IR lowering: missing left operand", expr.line, expr.col)
             val right = requireLowerExpr(expr.right, "IR lowering: missing right operand", expr.line, expr.col)
+            if (exprTypeName(left, ctx) == "String" || exprTypeName(right, ctx) == "String") {
+                if (expr.op == TokenKind.Plus) {
+                    throw compilerError("IR lowering: String concatenation is not supported yet", expr.line, expr.col)
+                }
+                throw compilerError("IR lowering: String operator is not supported yet", expr.line, expr.col)
+            }
+            val op = lowerBinaryOp(expr.op, expr.line, expr.col)
             irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
         }
         ExprKind.Member -> {
@@ -181,6 +201,12 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
             }
             val receiverExpr = requireLowerExpr(receiver, "IR lowering: missing receiver", expr.line, expr.col)
             val receiverType = exprTypeName(receiverExpr, ctx)
+            if (receiverType == "String") {
+                if (expr.name == "length" || expr.name == "len") {
+                    return irStringLength(lowerExpr(receiverExpr, ctx))
+                }
+                throw compilerError("IR lowering: unknown String member '${expr.name}'", expr.line, expr.col)
+            }
             if (receiverType != "") {
                 val structDecl = findStruct(receiverType, ctx.structs)
                 if (structDecl != null) {

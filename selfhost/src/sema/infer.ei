@@ -260,6 +260,15 @@ fun inferExpr(checker: Checker, expr: Expr): ValueType {
         ExprKind.IntLiteral -> intType()
         ExprKind.DoubleLiteral -> doubleType()
         ExprKind.StringLiteral -> stringType()
+        ExprKind.StringTemplate -> {
+            for (expr.parts) { part ->
+                val partType = inferExpr(checker, part)
+                if (partType == voidType()) {
+                    checker.fail(part.line, part.col, "string template part cannot be Void")
+                }
+            }
+            stringType()
+        }
         ExprKind.BoolLiteral -> boolType()
         ExprKind.Identifier -> {
             val variable = checker.lookupVariable(expr.name)
@@ -338,6 +347,9 @@ fun inferExpr(checker: Checker, expr: Expr): ValueType {
                     checker.fail(expr.line, expr.col, "unknown field '${expr.name}' on '${receiverType.name}'")
                     return voidType()
                 }
+            }
+            if (receiverType.kind == ValueKind.StringType && (expr.name == "length" || expr.name == "len")) {
+                return intType()
             }
             checker.fail(expr.line, expr.col, "member access is not supported by the selfhost checker yet")
             voidType()
