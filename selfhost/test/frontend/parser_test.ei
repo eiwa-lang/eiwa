@@ -1,4 +1,4 @@
-import { Exception } from "std.exceptions"
+import { CompilerError } from ".src.support.diagnostics"
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { Expr, ExprKind, FunDecl, FunBodyKind, StmtKind } from ".src.frontend.ast"
@@ -9,7 +9,7 @@ fun exprBodyOf(fn: FunDecl): Expr {
     if (body != null) {
         return body
     }
-    throw Exception("expected expression body")
+    throw CompilerError("expected expression body")
 }
 
 test "selfhost parser: simple function declaration and body" {
@@ -264,14 +264,20 @@ test "selfhost parser: typed val, else-if chain and invalid statements" {
 
     var invalidAssign = false
     var invalidMessage = ""
+    var invalidLine = 0
+    var invalidCol = 0
     try {
         parse("fun bad(): Int { 1 = 2 }")
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         invalidAssign = true
         invalidMessage = e.message()
+        invalidLine = e.line
+        invalidCol = e.col
     }
     assert(invalidAssign)
-    assert(invalidMessage == "Invalid assignment target at 1:18")
+    assert(invalidMessage == "Invalid assignment target")
+    assert(invalidLine == 1)
+    assert(invalidCol == 18)
 
     var missingBrace = false
     try {
@@ -937,7 +943,7 @@ test "selfhost parser: enum declarations" {
     var variantValue = false
     try {
         parse("enum E { A = 1 }")
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         variantValue = e.message().indexOf("variant values are not supported") >= 0
     }
     assert(variantValue)
@@ -976,7 +982,7 @@ test "selfhost parser: contract declarations, type contracts and implement metho
     var contractBody = false
     try {
         parse("contract Bad {\nfun f(): Int = 1\n}")
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         contractBody = e.message().indexOf("cannot have a body") >= 0
     }
     assert(contractBody)

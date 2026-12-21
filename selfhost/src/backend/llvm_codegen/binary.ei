@@ -1,6 +1,6 @@
-import { Exception } from "std.exceptions"
 import { IntPredicate, Llvm } from ".backend.llvm"
 import { IrOperator } from ".ir.module"
+import { compilerICE } from ".support.diagnostics"
 
 fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
     val shiftMask: Int = 63
@@ -24,7 +24,7 @@ fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op:
         IrOperator.Eq -> Llvm.buildICmp(builder, IntPredicate.EQ, lhs, rhs, "eqtmp")
         IrOperator.Lt -> Llvm.buildICmp(builder, IntPredicate.SLT, lhs, rhs, "lttmp")
         else -> {
-            throw Exception("IR codegen: unsupported binary operator")
+            throw compilerICE("IR codegen: unsupported binary operator")
         }
     }
 }

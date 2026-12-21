@@ -1,0 +1,42 @@
+import { Diagnostic, ListReporter, Severity, Span, renderDiagnostic, renderICE } from "std.diagnostics"
+
+test "diagnostics: span, diagnostic rendering and reporters" {
+    val src = "fun f(): Int = 1\nval y = 2\n"
+    val span = Span("a.ei", 2, 3, 2)
+    assert(span.endCol() == 4)
+    val merged = span.merge(Span("a.ei", 2, 6, 2))
+    assert(merged.col == 3)
+    assert(merged.length == 5)
+
+    val rendered = renderDiagnostic(span, Severity.ERROR, "bad value", src, "try fixing", false)
+    assert(rendered.indexOf("\nerror: bad value\n") >= 0)
+    assert(rendered.indexOf("  --> a.ei:2:3\n") >= 0)
+    assert(rendered.indexOf(" 2 | val y = 2\n") >= 0)
+    assert(rendered.indexOf("   |   ^\n") >= 0)
+    assert(rendered.indexOf("  = help: try fixing\n") >= 0)
+
+    val noSource = renderDiagnostic(null, Severity.WARNING, "plain warning", null, "", false)
+    assert(noSource.indexOf("\nwarning: plain warning\n") >= 0)
+    assert(noSource.indexOf("a.ei") < 0)
+
+    val colored = renderDiagnostic(span, Severity.ERROR, "bad value", src, "try fixing", true)
+    assert(colored.indexOf("[1;31m") >= 0)
+    assert(colored.indexOf("[36m") >= 0)
+    assert(colored.indexOf("[0m") >= 0)
+    assert(colored.length > rendered.length)
+
+    val ice = renderICE("boom", "detail line", false)
+    assert(ice.indexOf("\nerror: internal compiler error: boom\n") >= 0)
+    assert(ice.indexOf("https://github.com/eiwa-lang/eiwa/issues") >= 0)
+    assert(ice.indexOf("  detail line") >= 0)
+    val iceColored = renderICE("boom", null, true)
+    assert(iceColored.indexOf("[1;35m") >= 0)
+
+    val reporter = ListReporter()
+    reporter.report(Diagnostic(span, "warn", Severity.WARNING))
+    assert(reporter.count() == 1)
+    assert(reporter.hasErrors() == false)
+    reporter.report(Diagnostic(span, "err", Severity.ERROR))
+    assert(reporter.count() == 2)
+    assert(reporter.hasErrors() == true)
+}

@@ -1,7 +1,8 @@
-import { Exception } from "std.exceptions"
 import { assert } from "std.core"
 import { File } from "std.fs"
 import { Driver } from ".src.driver.driver"
+import { parse } from ".src.frontend.parser"
+import { CompilerError, formatCompilerError, formatCompilerErrorForFile } from ".src.support.diagnostics"
 
 test "selfhost driver: compiles supported source to LLVM IR" {
     val ir = Driver.compileSource("fun add(a: Int, b: Int): Int = a + b\nfun inc(x: Int): Int = add(x, 1)")
@@ -34,7 +35,7 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     var rejected = false
     try {
         Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         rejected = e.message().indexOf("init blocks") >= 0
     }
     assert(rejected)
@@ -42,7 +43,7 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     var duplicateRejected = false
     try {
         Driver.compileSource("fun f(): Int {\nval a = 1\nval a = 2\nreturn a\n}")
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         duplicateRejected = e.message().indexOf("duplicate variable") >= 0
     }
     assert(duplicateRejected)
@@ -56,7 +57,7 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     var extraRejected = false
     try {
         Driver.resolveCliArgs(["selfhost", "in.ei", "out.ll", "extra"])
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         extraRejected = e.message().indexOf("usage") >= 0
     }
     assert(extraRejected)
@@ -76,7 +77,7 @@ test "selfhost driver: reads input and writes output files" {
     var missing = false
     try {
         Driver.compileFile("eiwa_selfhost_driver_missing.ei")
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         missing = e.message().indexOf("not found") >= 0
     }
     assert(missing)
@@ -86,11 +87,46 @@ test "selfhost driver: reads input and writes output files" {
     var overwritten = false
     try {
         Driver.emitToFile(sameInput, "./" + sameInput)
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         overwritten = e.message().indexOf("must differ") >= 0
     }
     assert(overwritten)
     val preserved = File.read(sameInput)
     assert(preserved.indexOf("fun same") >= 0)
     assert(File.delete(sameInput))
+}
+
+
+test "selfhost diagnostics: formats structured compiler errors" {
+    val source = "fun bad(): Int {\n    val x = 1\n    1 = 2\n    return x\n}"
+    var caught = false
+    var message = ""
+    var line = 0
+    var col = 0
+    try {
+        parse(source)
+    } catch (e: CompilerError) {
+        caught = true
+        message = e.message()
+        line = e.line
+        col = e.col
+    }
+    assert(caught)
+    val error = CompilerError(message, line, col)
+    val rendered = formatCompilerError(error, "bad.ei", source, false)
+    assert(rendered.indexOf("error: Invalid assignment target") >= 0)
+    assert(rendered.indexOf("--> bad.ei:3:5") >= 0)
+    assert(rendered.indexOf(" 3 |     1 = 2") >= 0)
+    assert(rendered.indexOf("   |     ^") >= 0)
+    assert(File.write("eiwa_selfhost_diag_input.ei", source))
+    val fromFile = formatCompilerErrorForFile(error, "eiwa_selfhost_diag_input.ei", false)
+    assert(fromFile.indexOf("--> eiwa_selfhost_diag_input.ei:3:5") >= 0)
+    assert(fromFile.indexOf(" 3 |     1 = 2") >= 0)
+    assert(fromFile.indexOf("   |     ^") >= 0)
+    assert(File.delete("eiwa_selfhost_diag_input.ei"))
+    val missing = formatCompilerErrorForFile(error, "missing.ei", false)
+    assert(missing.indexOf("--> missing.ei:3:5") >= 0)
+    assert(missing.indexOf("   1 = 2") < 0)
+    val ice = formatCompilerError(CompilerError("LLVM verification failed: boom", 0, 0, "", "ice"), "bad.ei", source, false)
+    assert(ice.indexOf("internal compiler error: LLVM verification failed: boom") >= 0)
 }

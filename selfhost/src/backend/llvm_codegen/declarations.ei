@@ -1,5 +1,4 @@
 import { Standard } from "std.core"
-import { Exception } from "std.exceptions"
 import { Llvm } from ".backend.llvm"
 import {
     IrContract,
@@ -12,6 +11,7 @@ import {
     IrVtable,
     irMangledFunctionName
 } from ".ir.module"
+import { compilerICE } from ".support.diagnostics"
 
 fun fatPointerType(ctx: Pointer): Pointer {
     val ptrTy = Llvm.pointerType(ctx)
@@ -27,7 +27,7 @@ fun llvmTypeFor(ctx: Pointer, i64: Pointer, ty: IrType): Pointer {
         IrTypeKind.EnumType, IrTypeKind.NamedType -> Llvm.pointerType(ctx)
         IrTypeKind.ContractType, IrTypeKind.UnionType -> fatPointerType(ctx)
         else -> {
-            throw Exception("IR codegen: unsupported type")
+            throw compilerICE("IR codegen: unsupported type")
         }
     }
 }
@@ -64,7 +64,7 @@ fun emitIrVtable(ctx: Pointer, mod: Pointer, vtable: IrVtable): Void {
         val methodSymbol = "${vtable.typeName}_${methodName}"
         val fn = Llvm.getNamedFunction(mod, methodSymbol)
         if (fn == null) {
-            throw Exception("IR codegen: unknown vtable method '${methodSymbol}'")
+            throw compilerICE("IR codegen: unknown vtable method '${methodSymbol}'")
         }
         Standard.storeInt64(elements + i * 8, ptrTy as Int)
         Standard.storeInt64(values + i * 8, fn as Int)

@@ -1,4 +1,4 @@
-import { Exception } from "std.exceptions"
+import { CompilerError } from ".src.support.diagnostics"
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { lowerProgram } from ".src.ir.lower"
@@ -14,7 +14,7 @@ fun expectLowerError(source: String, expectedFragment: String): Void {
     var message = ""
     try {
         lowerProgram(parse(source))
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         caught = true
         message = e.message()
     }

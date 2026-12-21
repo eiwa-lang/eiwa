@@ -1675,21 +1675,23 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 - Shift lógico à direita (`>>>`) e operador `~`/bitwise sobrecarregável para tipos customizados (hoje só `Int`, como os demais operadores primitivos).
 - `@UInt32`/unsigned no FFI continua independente (ver ADR 81).
 
-## ADR 83: API mínima de diagnósticos em Eiwa (`std.diagnostics`) — adiada
+## ADR 83: API mínima de diagnósticos em Eiwa (`std.diagnostics`) — implementada
 
-**Status:** Adiado (2026-12-17) — só implementar junto com o primeiro consumidor self-hosted
+**Status:** Implementado (2026-12-21) — `src/std/diagnostics.ei` + integração no selfhost
 **Data:** Dezembro 2026
 
 **Contexto:**
 1. O motor de diagnósticos do compilador Stage 0 vive em Zig (`src/core/diagnostics.zig`, ADR 49). Um frontend escrito em Eiwa precisa emitir erros/avisos com posição de origem sem depender de tipos internos do Zig.
 2. A readiness (G5) pedia decidir a superfície mínima antes do lexer self-hosted; nada em `src/std/` expunha spans ou reporter.
 
-**Proposta (não implementada enquanto adiada):**
-1. Pacote `src/std/diagnostics.ei` (import explícito `std.diagnostics`, registrado em `std_modules`): `enum Severity { ERROR, WARNING, NOTE }`, `type Span(file, line, col, length = 1)` com `endCol()` e `merge(other)` na mesma linha, `type Diagnostic(span, message, severity = ERROR)`, `contract Reporter { fun report(d: Diagnostic) }`.
-2. Implementações: `TextReporter` (uma linha `file:line:col: severity: message` via `renderDiagnostic`) e `ListReporter` (acumula múltiplos diagnósticos para checagem/testes, com `count`, `get`, `hasErrors`).
-3. Fora do escopo: renderização de trecho de código com gutter/caret e integração com o driver da CLI.
+**API implementada:**
+1. Pacote `src/std/diagnostics.ei` (import explícito `std.diagnostics`, registrado em `std_modules`): `enum Severity { ERROR, WARNING, NOTE, HELP, ICE }`, `type Span(file, line, col, length = 1)` com `endCol()` e `merge(other)` na mesma linha, `type Diagnostic(span, message, severity = ERROR, hint = "")`, `contract Reporter { fun report(d: Diagnostic) }`.
+2. Implementações: `TextReporter` (renderiza via `printDiagnostic` em stderr quando há span) e `ListReporter` (acumula múltiplos diagnósticos para checagem/testes, com `count`, `get`, `hasErrors`).
+3. Inclui renderização de trecho de código com gutter/caret, cores/`NO_COLOR`/TTY, `renderICE`/`printICE`, e integração com o driver/CLI do selfhost (que usa seu próprio `CompilerError`, sem alterar `std.exceptions.Exception`).
 
 **Revisão (2026-12-17):** uma primeira implementação de `src/std/diagnostics.ei` foi criada e removida antes do commit: não tinha consumidor real (só o próprio teste), congelava a API antes do lexer self-hosted e estava longe da paridade com o motor Zig (ADR 49): sem trecho de código/gutter/caret, sem cores/`NO_COLOR`/TTY, sem `printICE`, e `TextReporter` escrevendo em stdout. Quando o frontend self-hosted começar a reportar, implementar em `std.diagnostics` com paridade (stderr, snippet com caret, `NO_COLOR`) e sem campos especulativos.
+
+**Implementação (2026-12-21):** `src/std/diagnostics.ei` agora expõe `Severity` (`ERROR/WARNING/NOTE/HELP/ICE`), `Color`, `Span(file, line, col, length)` com `endCol`/`merge`, `Diagnostic`, `Reporter`/`TextReporter`/`ListReporter`, `useColors` (helper C `src/runtime/third_party/eiwa_diag` com `NO_COLOR`, `TERM=dumb` e `isatty(2)`), `renderDiagnostic`/`printDiagnostic` (stderr, header, `--> file:line:col`, snippet com gutter/caret e hint) e `renderICE`/`printICE`. O selfhost define seu próprio `CompilerError` (`selfhost/src/support/diagnostics.ei`) com `line`/`col`/`hint`/`severity`, emitido pelas fases de frontend/sema/IR/driver; falhas internas de LLVM/codegen viram ICE e tudo é renderizado pelo `support/diagnostics.ei` + `std.diagnostics`, com `selfhost/src/main.ei` escrevendo em stderr. `std.exceptions.Exception` permanece inalterado (`Exception(text)`).
 
 ## ADR 84: Corpus inicial de IR golden (`samples/golden_ir`)
 

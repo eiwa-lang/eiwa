@@ -19,6 +19,7 @@ pub const std_modules = std.StaticStringMap([]const u8).initComptime(.{
     .{ "io.ei", @embedFile("../../std/io.ei") },
     .{ "system.ei", @embedFile("../../std/system.ei") },
     .{ "exceptions.ei", @embedFile("../../std/exceptions.ei") },
+    .{ "diagnostics.ei", @embedFile("../../std/diagnostics.ei") },
     .{ "time.ei", @embedFile("../../std/time.ei") },
     .{ "math.ei", @embedFile("../../std/math.ei") },
     .{ "fs.ei", @embedFile("../../std/fs.ei") },

@@ -1,4 +1,4 @@
-import { Exception } from "std.exceptions"
+import { CompilerError } from ".src.support.diagnostics"
 import { assert } from "std.core"
 import { parse } from ".src.frontend.parser"
 import { check } from ".src.sema.checker"
@@ -12,7 +12,7 @@ fun expectTypeError(source: String, expectedFragment: String): Void {
     var message = ""
     try {
         checkSource(source)
-    } catch (e: Exception) {
+    } catch (e: CompilerError) {
         caught = true
         message = e.message()
     }

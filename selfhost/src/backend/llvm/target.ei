@@ -1,5 +1,5 @@
 import { NativeLLVM } from ".backend.llvm_native"
-import { Exception } from "std.exceptions"
+import { compilerICE } from ".support.diagnostics"
 import { copyAndDisposeErrorMessage, copyAndDisposeMessage } from ".backend.llvm.support"
 
 object LlvmTarget {
@@ -39,9 +39,9 @@ object LlvmTarget {
         if (rc != 0) {
             val msg = errSlot.get()
             if (msg != 0) {
-                throw Exception("LLVM target error: ${copyAndDisposeMessage(msg as Pointer)}")
+                throw compilerICE("LLVM target error: ${copyAndDisposeMessage(msg as Pointer)}")
             }
-            throw Exception("LLVM target error for triple")
+            throw compilerICE("LLVM target error for triple")
         }
         return targetSlot.get() as Pointer
     }
@@ -57,7 +57,7 @@ object LlvmTarget {
             codeModel = codeModel
         )
         if (tm == null) {
-            throw Exception("Failed to create LLVM target machine")
+            throw compilerICE("Failed to create LLVM target machine")
         }
         return tm
     }
@@ -116,9 +116,9 @@ object LlvmTarget {
         if (rc != 0) {
             val msg = errSlot.get()
             if (msg != 0) {
-                throw Exception("LLVM JIT error: ${copyAndDisposeMessage(msg as Pointer)}")
+                throw compilerICE("LLVM JIT error: ${copyAndDisposeMessage(msg as Pointer)}")
             }
-            throw Exception("LLVM JIT creation failed")
+            throw compilerICE("LLVM JIT creation failed")
         }
         return eeSlot.get() as Pointer
     }

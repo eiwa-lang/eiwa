@@ -4213,3 +4213,34 @@ fun yamls(dir: String): List<String> {
     return out.freeze()
 }
 ```
+
+## 35. Compiler Diagnostics (`std.diagnostics`)
+
+`std.diagnostics` centralizes compiler-style diagnostic rendering in Eiwa with
+parity to Stage 0 (ADR 49/83): colored severity headers, `--> file:line:col`,
+source snippets with gutter and `^` caret, optional `help:` hints, stderr output,
+and `NO_COLOR`/`TERM=dumb`/TTY detection.
+
+```kotlin
+import { Diagnostic, ListReporter, Severity, Span, renderDiagnostic } from "std.diagnostics"
+
+init {
+    val span = Span("app.ei", 2, 3, 2)
+    val rendered = renderDiagnostic(span, Severity.ERROR, "bad value", "val y = 2\n", "check y", false)
+    assert(rendered.indexOf("  --> app.ei:2:3") >= 0)
+    assert(rendered.indexOf("   |   ^") >= 0)
+
+    val reporter = ListReporter()
+    reporter.report(Diagnostic(span, "deprecated", Severity.WARNING))
+    assert(reporter.hasErrors() == false)
+}
+```
+
+API: `Severity` (`ERROR`, `WARNING`, `NOTE`, `HELP`, `ICE`),
+`Span(file, line, col, length)` with `endCol()`/`merge(other)`,
+`Diagnostic(span, message, severity, hint)`, `Reporter` with
+`TextReporter` (writes to stderr via `printDiagnostic`) and `ListReporter`
+(`count/get/hasErrors`), plus `useColors`, `renderDiagnostic`,
+`printDiagnostic`, `renderICE`, and `printICE`. Compiler-specific positioned
+errors use the compiler's own error type; `std.exceptions.Exception` remains a
+plain single-message user exception.

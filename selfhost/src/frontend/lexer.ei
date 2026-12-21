@@ -1,5 +1,5 @@
 import { List, MutableList } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { NativeMemory } from "std.core"
 import { Ascii } from ".support.ascii"
 import { Token, TokenKind } from ".frontend.token"
@@ -200,7 +200,7 @@ type Lexer(
             }
         }
         if (isAtEnd()) {
-            throw Exception("Unterminated string literal")
+            throw compilerError("Unterminated string literal", startLine, startCol)
         }
         advance()
         return makeToken(TokenKind.StringLiteral)
@@ -290,7 +290,7 @@ type Lexer(
         }
         if (c == Ascii.Caret) return makeToken(TokenKind.Caret)
         if (c == Ascii.Tilde) return makeToken(TokenKind.Tilde)
-        throw Exception("Unexpected character at ${startLine}:${startCol}")
+        throw compilerError("Unexpected character", startLine, startCol)
     }
 
     fun lexAll(): List<Token> {

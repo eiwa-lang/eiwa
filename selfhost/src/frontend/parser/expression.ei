@@ -1,5 +1,5 @@
 import { List, MutableList } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { TokenKind } from ".frontend.token"
 import {
     Expr,
@@ -68,7 +68,7 @@ fun parsePrimary(p: Parser): Expr {
         return inner
     }
     val token = p.peek()
-    throw Exception("Expected expression at ${token.line}:${token.col}")
+    throw compilerError("Expected expression", token.line, token.col)
 }
 
 fun parseArgumentList(p: Parser): List<Expr> {
@@ -95,11 +95,11 @@ fun parsePostfix(p: Parser): Expr {
             } else if (expr.kind == ExprKind.Member) {
                 val receiver = expr.receiver
                 if (receiver == null) {
-                    throw Exception("Invalid method call target at ${expr.line}:${expr.col}")
+                    throw compilerError("Invalid method call target", expr.line, expr.col)
                 }
                 expr = methodCallExpr(receiver, expr.name, args, expr.line, expr.col)
             } else {
-                throw Exception("Invalid call target at ${expr.line}:${expr.col}")
+                throw compilerError("Invalid call target", expr.line, expr.col)
             }
         } else if (p.match(TokenKind.Dot)) {
             val member = p.expect(TokenKind.Identifier, "member name after '.'")

@@ -1,5 +1,5 @@
 import { List, MutableList, MutableMap } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { Expr, ExprKind, Param, Stmt } from ".frontend.ast"
 import {
     IrContract,
@@ -129,10 +129,10 @@ type IrLowerer(
                         )
                     }
                 }
-                throw Exception("IR lowering: unknown local, parameter or field '${name}' at ${line}:${col}")
+                throw compilerError("IR lowering: unknown local, parameter or field '${name}'", line, col)
             }
         }
-        throw Exception("IR lowering: unknown local or parameter '${name}' at ${line}:${col}")
+        throw compilerError("IR lowering: unknown local or parameter '${name}'", line, col)
     }
 }
 
@@ -183,9 +183,9 @@ fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>
         for (unionMembers(typeName)) { member ->
             if (!isDeclaredEnum(member, enums) && !typeNames.contains(member)) {
                 if (findContract(member, contracts) != null) {
-                    throw Exception("IR lowering: contract '${member}' cannot be a union member in '${typeName}' at ${line}:${col}")
+                    throw compilerError("IR lowering: contract '${member}' cannot be a union member in '${typeName}'", line, col)
                 }
-                throw Exception("IR lowering: unknown union member type '${member}' in '${typeName}' at ${line}:${col}")
+                throw compilerError("IR lowering: unknown union member type '${member}' in '${typeName}'", line, col)
             }
         }
         return unionIrType(typeName)
@@ -196,7 +196,7 @@ fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>
     if (typeNames.contains(typeName)) {
         return namedIrType(typeName)
     }
-    throw Exception("IR lowering only supports Int, enum, type or contract yet: unknown type '${typeName}' at ${line}:${col}")
+    throw compilerError("IR lowering only supports Int, enum, type or contract yet: unknown type '${typeName}'", line, col)
 }
 
 fun findContract(name: String, contracts: List<IrContract>): IrContract? {

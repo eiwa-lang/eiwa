@@ -1,5 +1,5 @@
 import { MutableList } from "std.collections"
-import { Exception } from "std.exceptions"
+import { CompilerError, compilerICE } from ".support.diagnostics"
 import { Llvm } from ".backend.llvm"
 import { IrModule } from ".ir.module"
 import {
@@ -40,14 +40,14 @@ object LlvmCodegen {
             }
             val err = Llvm.verify(mod)
             if (err != null) {
-                throw Exception("LLVM verification failed: ${err}")
+                throw compilerICE("LLVM verification failed: ${err}")
             }
             val passErr = Llvm.runPasses(mod, "mem2reg", null)
             if (passErr != null) {
-                throw Exception("LLVM pass failed: ${passErr}")
+                throw compilerICE("LLVM pass failed: ${passErr}")
             }
             ir = Llvm.printToString(mod)
-        } catch (e: Exception) {
+        } catch (e: CompilerError) {
             Llvm.disposeBuilder(builder)
             Llvm.disposeModule(mod)
             Llvm.contextDispose(ctx)

@@ -1,12 +1,12 @@
 import { NativeLLVM } from ".backend.llvm_native"
-import { Exception } from "std.exceptions"
+import { compilerICE } from ".support.diagnostics"
 
 object LlvmAttrs {
     fun enumAttributeKind(name: String): Int = NativeLLVM.getEnumAttributeKindForName(name, name.length)
 
     fun enumAttribute(ctx: Pointer, kindId: Int, value: Int = 0): Pointer {
         if (kindId == 0) {
-            throw Exception("Unknown LLVM enum attribute kind")
+            throw compilerICE("Unknown LLVM enum attribute kind")
         }
         return NativeLLVM.createEnumAttribute(ctx, kindId, value)
     }

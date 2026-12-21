@@ -1,6 +1,5 @@
 import { List } from "std.collections"
 import { Standard } from "std.core"
-import { Exception } from "std.exceptions"
 import { IntPredicate, Llvm } from ".backend.llvm"
 import {
     IrContract,
@@ -13,6 +12,7 @@ import {
     llvmTypeFor
 } from ".backend.llvm_codegen.declarations"
 import { EmitCtx } from ".backend.llvm_codegen.context"
+import { compilerICE } from ".support.diagnostics"
 
 fun findIrContract(contracts: List<IrContract>, name: String): IrContract? {
     for (contracts) { contractDecl ->
@@ -26,7 +26,7 @@ fun findIrContract(contracts: List<IrContract>, name: String): IrContract? {
 fun emitIrCoerceToContract(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
     val operandExpr = expr.operand
     if (operandExpr == null) {
-        throw Exception("IR codegen: missing contract coercion operand")
+        throw compilerICE("IR codegen: missing contract coercion operand")
     }
     val data = emitExpr(emit, operandExpr)
     val fatTy = llvmTypeFor(emit.ctx, emit.i64, contractIrType(expr.contractName))
@@ -34,7 +34,7 @@ fun emitIrCoerceToContract(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrEx
     val vtableName = "${expr.concreteTypeName}_${expr.contractName}_vtable"
     val vtableGlobal = Llvm.getNamedGlobal(emit.mod, vtableName)
     if (vtableGlobal == null) {
-        throw Exception("IR codegen: unknown vtable '${vtableName}'")
+        throw compilerICE("IR codegen: unknown vtable '${vtableName}'")
     }
     return Llvm.buildInsert(emit.builder, withData, vtableGlobal, 1, "fat_vtable")
 }
@@ -42,11 +42,11 @@ fun emitIrCoerceToContract(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrEx
 fun emitIrVirtualCall(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
     val receiverExpr = expr.receiver
     if (receiverExpr == null) {
-        throw Exception("IR codegen: missing virtual call receiver")
+        throw compilerICE("IR codegen: missing virtual call receiver")
     }
     val contractDecl = findIrContract(emit.contracts, expr.contractName)
     if (contractDecl == null) {
-        throw Exception("IR codegen: unknown contract '${expr.contractName}'")
+        throw compilerICE("IR codegen: unknown contract '${expr.contractName}'")
     }
     val ptrTy = Llvm.pointerType(emit.ctx)
     val fatVal = emitExpr(emit, receiverExpr)
@@ -106,7 +106,7 @@ fun emitIrVirtualCall(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -
 fun emitIrCoerceToUnion(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
     val operandExpr = expr.operand
     if (operandExpr == null) {
-        throw Exception("IR codegen: missing union coercion operand")
+        throw compilerICE("IR codegen: missing union coercion operand")
     }
     val data = emitExpr(emit, operandExpr)
     val fatTy = llvmTypeFor(emit.ctx, emit.i64, unionIrType(expr.typeName))
@@ -114,7 +114,7 @@ fun emitIrCoerceToUnion(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr)
     val descriptorName = "${expr.concreteTypeName}_descriptor"
     val descriptor = Llvm.getNamedGlobal(emit.mod, descriptorName)
     if (descriptor == null) {
-        throw Exception("IR codegen: unknown descriptor '${descriptorName}'")
+        throw compilerICE("IR codegen: unknown descriptor '${descriptorName}'")
     }
     return Llvm.buildInsert(emit.builder, withData, descriptor, 1, "fat_identity")
 }
@@ -122,7 +122,7 @@ fun emitIrCoerceToUnion(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr)
 fun emitIrCastUnion(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
     val operandExpr = expr.operand
     if (operandExpr == null) {
-        throw Exception("IR codegen: missing union cast operand")
+        throw compilerICE("IR codegen: missing union cast operand")
     }
     val value = emitExpr(emit, operandExpr)
     return Llvm.buildExtract(emit.builder, value, 0, "fat_data")

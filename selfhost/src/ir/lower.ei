@@ -1,5 +1,5 @@
 import { List, MutableList, MutableMap } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { FunBodyKind, FunDecl, Param, Program, Stmt, StmtKind } from ".frontend.ast"
 import {
     IrContract,
@@ -181,15 +181,15 @@ fun lowerMethod(
 fun rejectUnsupportedProgramSections(program: Program): Void {
     if (program.imports.size() > 0) {
         val importDecl = program.imports.get(0)
-        throw Exception("IR lowering does not support imports yet at ${importDecl.line}:${importDecl.col}")
+        throw compilerError("IR lowering does not support imports yet", importDecl.line, importDecl.col)
     }
     val initBlock = program.init
     if (initBlock != null) {
-        throw Exception("IR lowering does not support init blocks yet at ${initBlock.line}:${initBlock.col}")
+        throw compilerError("IR lowering does not support init blocks yet", initBlock.line, initBlock.col)
     }
     if (program.tests.size() > 0) {
         val testDecl = program.tests.get(0)
-        throw Exception("IR lowering does not support test blocks yet at ${testDecl.line}:${testDecl.col}")
+        throw compilerError("IR lowering does not support test blocks yet", testDecl.line, testDecl.col)
     }
 }
 
@@ -309,7 +309,7 @@ fun lowerProgram(program: Program): IrModule {
         for (typeDecl.contracts) { contractName ->
             val contractDecl = findContract(contractName, frozenContracts)
             if (contractDecl == null) {
-                throw Exception("IR lowering: unknown contract '${contractName}' at ${typeDecl.line}:${typeDecl.col}")
+                throw compilerError("IR lowering: unknown contract '${contractName}'", typeDecl.line, typeDecl.col)
             }
             val methodNames = MutableList<String>()
             for (contractDecl.methods) { contractMethod ->
@@ -320,7 +320,7 @@ fun lowerProgram(program: Program): IrModule {
                     }
                 }
                 if (!found) {
-                    throw Exception("IR lowering: type '${typeDecl.name}' must implement contract method '${contractName}.${contractMethod.name}' at ${typeDecl.line}:${typeDecl.col}")
+                    throw compilerError("IR lowering: type '${typeDecl.name}' must implement contract method '${contractName}.${contractMethod.name}'", typeDecl.line, typeDecl.col)
                 }
                 methodNames.add(contractMethod.name)
             }

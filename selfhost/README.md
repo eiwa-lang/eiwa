@@ -54,6 +54,9 @@ IR textual (.ll)  ──►  futuro: objeto/binário (link.ei + target machine)
 
 O **driver** (`selfhost/src/driver/driver.ei`) apenas orquestra essas fases; a
 CLI fina (`selfhost/src/main.ei`) faz parsing de argumentos e delega ao driver.
+Erros do selfhost carregam `line`/`col`/`hint`/`severity` no `CompilerError`
+(`selfhost/src/support/diagnostics.ei`) e são renderizados em stderr pelo
+`std.diagnostics` (cores/`NO_COLOR`/TTY, trecho com gutter/caret, `help:` e ICE).
 
 ### O que cada parte faz
 

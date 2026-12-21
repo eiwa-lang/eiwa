@@ -1,5 +1,5 @@
 import { List, MutableList } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { TokenKind } from ".frontend.token"
 import {
     CatchClause,
@@ -173,7 +173,7 @@ fun parseValueFor(p: Parser): Expr {
     val loop = parseFor(p)
     val iterable = loop.expr
     if (iterable == null) {
-        throw Exception("Malformed 'for' loop at ${loop.line}:${loop.col}")
+        throw compilerError("Malformed 'for' loop", loop.line, loop.col)
     }
     return forExpr(iterable, loop.indexName, loop.itemName, loop.statements, loop.line, loop.col)
 }
@@ -321,7 +321,7 @@ fun parseStatement(p: Parser): Stmt {
     val target = parseExpression(p)
     if (p.match(TokenKind.Eq)) {
         if (target.kind != ExprKind.Identifier) {
-            throw Exception("Invalid assignment target at ${start.line}:${start.col}")
+            throw compilerError("Invalid assignment target", start.line, start.col)
         }
         val value = parseValueExpression(p)
         return assignStmt(target.name, value, start.line, start.col)

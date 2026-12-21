@@ -1,13 +1,18 @@
-import { Exception } from "std.exceptions"
 import { Process } from "std.process"
 import { Driver } from ".driver.driver"
+import { CompilerError, reportCompilerErrorForFile } from ".support.diagnostics"
 
 init {
     try {
         val paths = Driver.resolveCliArgs(Process.args())
-        Driver.emitToFile(paths.get(0), paths.get(1))
-    } catch (e: Exception) {
-        println("selfhost: ${e.message()}")
+        try {
+            Driver.emitToFile(paths.get(0), paths.get(1))
+        } catch (e: CompilerError) {
+            reportCompilerErrorForFile(e, paths.get(0))
+            exit(1)
+        }
+    } catch (e: CompilerError) {
+        reportCompilerErrorForFile(e, "")
         exit(1)
     }
 }

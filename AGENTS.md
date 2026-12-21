@@ -62,7 +62,7 @@ zig build test
 * [src/core/diagnostics.zig](src/core/diagnostics.zig): Centralized diagnostics and ICE rendering (ADR 49).
 * [src/backend/llvm_emitter/](src/backend/llvm_emitter/): The LLVM IR backend (core.zig, expression.zig, statement.zig, types.zig, c_bindings.zig) — the **only** backend, LLVM 21 through the C API.
 * [src/runtime/third_party/](src/runtime/third_party/): Vendored C libraries and Eiwa C wrappers. Each library's `lib` block points `@Header` directly at its own wrapper.
-* [src/std/](src/std/): The Eiwa Standard Library package (written in Eiwa). Includes `std/core.ei`, `std/coroutines.ei` (Scheduler + StackTask), `std/time.ei`.
+* [src/std/](src/std/): The Eiwa Standard Library package (written in Eiwa). Includes `std/core.ei`, `std/diagnostics.ei` (diagnostics/ICE), `std/coroutines.ei` (Scheduler + StackTask), `std/time.ei`.
 * [samples/](samples/): Example scripts and syntax tests.
 * [samples/tests/](samples/tests/): Automated toolchain test cases (`*_test.ei`, run by `./bin/eiwac test`).
 * [cli/src/](cli/src/) and [lsp/src/](lsp/src/): The developer CLI and the language server — both written in Eiwa.

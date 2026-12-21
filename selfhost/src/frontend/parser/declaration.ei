@@ -1,5 +1,5 @@
 import { MutableList } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { TokenKind } from ".frontend.token"
 import {
     ContractDecl,
@@ -69,7 +69,7 @@ fun parseFun(p: Parser, implemented: Bool = false): FunDecl {
         )
     } else {
         val token = p.peek()
-        throw Exception("Expected '=' or '{' after return type at ${token.line}:${token.col}")
+        throw compilerError("Expected '=' or '{' after return type", token.line, token.col)
     }
     return FunDecl(
         name = name,
@@ -105,7 +105,7 @@ fun parseContract(p: Parser): ContractDecl {
         val returnType = parseTypeName(p)
         if (p.check(TokenKind.Eq) || p.check(TokenKind.LBrace)) {
             val bad = p.peek()
-            throw Exception("Contract method '${name}.${methodName}' cannot have a body at ${bad.line}:${bad.col}")
+            throw compilerError("Contract method '${name}.${methodName}' cannot have a body", bad.line, bad.col)
         }
         methods.add(
             ContractMethod(
@@ -139,7 +139,7 @@ fun parseEnum(p: Parser): EnumDecl {
         loop {
             val variant = p.expect(TokenKind.Identifier, "enum variant name")
             if (p.check(TokenKind.Eq)) {
-                throw Exception("Enum variant values are not supported by the selfhost parser yet at ${variant.line}:${variant.col}")
+                throw compilerError("Enum variant values are not supported by the selfhost parser yet", variant.line, variant.col)
             }
             variants.add(variant.lexeme)
             if (!p.match(TokenKind.Comma)) {
@@ -168,7 +168,7 @@ fun parseField(p: Parser): FieldDecl {
     } else if (p.match(TokenKind.Var)) {
         mutable = true
     } else {
-        throw Exception("Expected 'val' or 'var' before field name at ${token.line}:${token.col}")
+        throw compilerError("Expected 'val' or 'var' before field name", token.line, token.col)
     }
     val name = p.expect(TokenKind.Identifier, "field name").lexeme
     p.expect(TokenKind.Colon, "':' after field name")
@@ -215,7 +215,7 @@ fun parseType(p: Parser): TypeDecl {
             }
             if (!p.check(TokenKind.Fun)) {
                 val bad = p.peek()
-                throw Exception("Expected method declaration at ${bad.line}:${bad.col}")
+                throw compilerError("Expected method declaration", bad.line, bad.col)
             }
             methods.add(parseFun(p, implemented))
         }
@@ -300,12 +300,12 @@ fun parseProgram(p: Parser): Program {
         } else if (isInitStart(p)) {
             if (initDecl != null) {
                 val token = p.peek()
-                throw Exception("Duplicate init block at ${token.line}:${token.col}")
+                throw compilerError("Duplicate init block", token.line, token.col)
             }
             initDecl = parseInit(p)
         } else {
             val token = p.peek()
-            throw Exception("Expected top-level declaration at ${token.line}:${token.col}")
+            throw compilerError("Expected top-level declaration", token.line, token.col)
         }
     }
     return Program(

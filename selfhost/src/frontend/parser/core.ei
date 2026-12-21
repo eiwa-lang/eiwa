@@ -1,5 +1,5 @@
 import { List } from "std.collections"
-import { Exception } from "std.exceptions"
+import { compilerError } from ".support.diagnostics"
 import { NativeMemory } from "std.core"
 import { Ascii } from ".support.ascii"
 import { Token, TokenKind } from ".frontend.token"
@@ -41,7 +41,7 @@ type Parser(var tokens: List<Token>, var pos: Int = 0) {
             return advance()
         }
         val token = peek()
-        throw Exception("Expected $what at ${token.line}:${token.col}, got '${token.lexeme}'")
+        throw compilerError("Expected $what, got '${token.lexeme}'", token.line, token.col)
     }
 
     fun parseIntLexeme(text: String): Int {
