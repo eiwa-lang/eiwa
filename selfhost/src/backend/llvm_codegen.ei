@@ -5,7 +5,8 @@ import { IrModule } from ".ir.module"
 import {
     declareIrFunction,
     emitIrEnum,
-    emitIrStruct
+    emitIrStruct,
+    emitIrVtable
 } from ".backend.llvm_codegen.declarations"
 import { emitIrFunctionBody } from ".backend.llvm_codegen.emitter"
 
@@ -27,8 +28,11 @@ object LlvmCodegen {
             for (module.functions) { fn ->
                 fnValues.add(declareIrFunction(ctx, mod, i64, fn))
             }
+            for (module.vtables) { vtable ->
+                emitIrVtable(ctx, mod, vtable)
+            }
             for (module.functions) { i, fn ->
-                emitIrFunctionBody(ctx, mod, builder, i64, fnValues.get(i), fn)
+                emitIrFunctionBody(ctx, mod, builder, i64, fnValues.get(i), fn, module.contracts)
             }
             val err = Llvm.verify(mod)
             if (err != null) {

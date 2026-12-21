@@ -218,7 +218,7 @@ fun checkCallArguments(checker: Checker, label: String, paramTypes: List<ValueTy
     for (args) { i, arg ->
         val argType = inferExpr(checker, arg)
         val expected = paramTypes.get(i)
-        if (argType != expected) {
+        if (!checker.isAssignable(argType, expected)) {
             checker.fail(arg.line, arg.col, "argument ${i + 1} of '${label}' expects ${expected.label()}, got ${argType.label()}")
         }
     }
@@ -234,8 +234,22 @@ fun inferCall(checker: Checker, expr: Expr): ValueType {
         }
         val typeSig = checker.findType(receiverType.name)
         if (typeSig == null) {
-            checker.fail(expr.line, expr.col, "unknown type '${receiverType.name}'")
-            return voidType()
+            val contractSig = checker.findContract(receiverType.name)
+            if (contractSig == null) {
+                checker.fail(expr.line, expr.col, "unknown type '${receiverType.name}'")
+                return voidType()
+            }
+            val methodSig = contractSig.findMethod(expr.name)
+            if (methodSig == null) {
+                checker.fail(expr.line, expr.col, "unknown method '${expr.name}' on '${receiverType.name}'")
+                return voidType()
+            }
+            if (expr.args.size() != methodSig.paramTypes.size()) {
+                checker.fail(expr.line, expr.col, "method '${receiverType.name}.${expr.name}' expects ${methodSig.paramTypes.size()} argument(s), got ${expr.args.size()}")
+                return voidType()
+            }
+            checkCallArguments(checker, "${receiverType.name}.${expr.name}", methodSig.paramTypes, expr.args)
+            return methodSig.returnType
         }
         val sig = typeSig.methods.get(expr.name)
         if (sig == null) {
@@ -387,11 +401,17 @@ fun checkStatement(checker: Checker, stmt: Stmt): Void {
             var declaredType = valueType
             if (stmt.typeName != "") {
                 declaredType = checker.resolveType(stmt.typeName, stmt.line, stmt.col)
-                if (declaredType != valueType) {
+                if (!checker.isAssignable(valueType, declaredType)) {
                     checker.fail(stmt.line, stmt.col, "type mismatch for '${stmt.name}': expected ${declaredType.label()}, got ${valueType.label()}")
                 }
             }
-            checker.declareVariable(stmt.name, declaredType, stmt.kind == StmtKind.VarDecl, stmt.line, stmt.col)
+            checker.declareVariable(
+                name = stmt.name,
+                valueType = declaredType,
+                mutable = stmt.kind == StmtKind.VarDecl,
+                line = stmt.line,
+                col = stmt.col
+            )
         }
         StmtKind.Assign -> {
             val variable = checker.lookupVariable(stmt.name)
@@ -402,7 +422,7 @@ fun checkStatement(checker: Checker, stmt: Stmt): Void {
             } else {
                 val valueExpr = checker.requireExpr(stmt.value, stmt.line, stmt.col)
                 val valueType = inferExpr(checker, valueExpr)
-                if (valueType != variable.valueType) {
+                if (!checker.isAssignable(valueType, variable.valueType)) {
                     checker.fail(stmt.line, stmt.col, "cannot assign ${valueType.label()} to '${stmt.name}' of type ${variable.valueType.label()}")
                 }
             }
@@ -417,7 +437,7 @@ fun checkStatement(checker: Checker, stmt: Stmt): Void {
                 checker.fail(stmt.line, stmt.col, "return value of type ${checker.currentReturn.label()} required")
             } else {
                 val actual = inferExpr(checker, valueExpr)
-                if (actual != checker.currentReturn) {
+                if (!checker.isAssignable(actual, checker.currentReturn)) {
                     checker.fail(stmt.line, stmt.col, "return type mismatch: expected ${checker.currentReturn.label()}, got ${actual.label()}")
                 }
             }

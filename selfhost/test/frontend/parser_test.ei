@@ -942,3 +942,50 @@ test "selfhost parser: enum declarations" {
     }
     assert(variantValue)
 }
+
+test "selfhost parser: contract declarations, type contracts and implement methods" {
+    val program = parse("contract GoldenShape {\nfun goldenArea(): Int\nfun scaled(k: Int): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\nfun own(): Int = 1\n}\ntype Plain(val x: Int) : GoldenShape, Other")
+    assert(program.contracts.size() == 1)
+    val contractDecl = program.contracts.get(0)
+    assert(contractDecl.name == "GoldenShape")
+    assert(contractDecl.line == 1)
+    assert(contractDecl.methods.size() == 2)
+    assert(contractDecl.methods.get(0).name == "goldenArea")
+    assert(contractDecl.methods.get(0).returnType == "Int")
+    assert(contractDecl.methods.get(0).params.size() == 0)
+    assert(contractDecl.methods.get(1).name == "scaled")
+    assert(contractDecl.methods.get(1).params.size() == 1)
+    assert(contractDecl.methods.get(1).params.get(0).name == "k")
+
+    assert(program.types.size() == 2)
+    val rect = program.types.get(0)
+    assert(rect.contracts.size() == 1)
+    assert(rect.contracts.get(0) == "GoldenShape")
+    assert(rect.methods.size() == 2)
+    assert(rect.methods.get(0).name == "goldenArea")
+    assert(rect.methods.get(0).implemented == true)
+    assert(rect.methods.get(1).name == "own")
+    assert(rect.methods.get(1).implemented == false)
+
+    val plain = program.types.get(1)
+    assert(plain.contracts.size() == 2)
+    assert(plain.contracts.get(0) == "GoldenShape")
+    assert(plain.contracts.get(1) == "Other")
+    assert(plain.methods.size() == 0)
+
+    var contractBody = false
+    try {
+        parse("contract Bad {\nfun f(): Int = 1\n}")
+    } catch (e: Exception) {
+        contractBody = e.message().indexOf("cannot have a body") >= 0
+    }
+    assert(contractBody)
+
+    var missingMethod = false
+    try {
+        parse("contract Bad {\nfun f(): Int\nfun g(): Int\n}")
+    } catch {
+        missingMethod = true
+    }
+    assert(!missingMethod)
+}

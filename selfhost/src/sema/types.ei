@@ -60,4 +60,20 @@ type FunctionSig(val name: String, val paramTypes: List<ValueType>, val returnTy
 
 type FieldSig(val name: String, val valueType: ValueType, val mutable: Bool = false)
 
-type TypeSig(val name: String, val fields: List<FieldSig>, val methods: MutableMap<String, FunctionSig>)
+type ContractSig(val name: String, val methods: List<FunctionSig>) {
+    fun findMethod(name: String): FunctionSig? {
+        for (methods) { method ->
+            if (method.name == name) {
+                return method
+            }
+        }
+        return null
+    }
+}
+
+type TypeSig(
+    val name: String,
+    val fields: List<FieldSig>,
+    val methods: MutableMap<String, FunctionSig>,
+    val contracts: List<String> = []
+)

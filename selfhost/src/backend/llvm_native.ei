@@ -46,6 +46,9 @@ lib NativeLLVM {
     @Alias("LLVMConstNull")
     fun constNull(ty: Pointer): Pointer
 
+    @Alias("LLVMGetUndef")
+    fun getUndef(ty: Pointer): Pointer
+
     @Alias("LLVMConstStructInContext")
     fun constStructInContext(ctx: Pointer, values: Pointer, @Int32 count: Int, @Int32 packed: Int): Pointer
 
@@ -106,6 +109,9 @@ lib NativeLLVM {
     @Alias("LLVMSetInitializer")
     fun setInitializer(global: Pointer, value: Pointer): Void
 
+    @Alias("LLVMSetGlobalConstant")
+    fun setGlobalConstant(global: Pointer, @Int32 isConstant: Int): Void
+
     @Alias("LLVMBuildAlloca")
     fun buildAlloca(builder: Pointer, ty: Pointer, name: String): Pointer
 
@@ -117,6 +123,9 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildStructGEP2")
     fun buildStructGEP2(builder: Pointer, ty: Pointer, ptr: Pointer, @Int32 index: Int, name: String): Pointer
+
+    @Alias("LLVMBuildGEP2")
+    fun buildGEP2(builder: Pointer, ty: Pointer, ptr: Pointer, indices: Pointer, @Int32 count: Int, name: String): Pointer
 
     @Alias("LLVMBuildExtractValue")
     fun buildExtractValue(builder: Pointer, agg: Pointer, @Int32 index: Int, name: String): Pointer
@@ -135,6 +144,9 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildSRem")
     fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildSDiv")
+    fun buildSDiv(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
 
     @Alias("LLVMGetInsertBlock")
     fun getInsertBlock(builder: Pointer): Pointer?

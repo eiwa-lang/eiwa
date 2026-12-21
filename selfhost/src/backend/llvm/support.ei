@@ -1,0 +1,29 @@
+import { NativeLLVM } from ".backend.llvm_native"
+import { NativeMemory, NativeString, Standard } from "std.core"
+
+fun copyCString(raw: Pointer?): String {
+    if (raw == null) {
+        return ""
+    }
+    val len = NativeString.strlen(raw)
+    val copy = Standard.gcMalloc(len + 1)
+    Standard.memcpy(copy, raw, len)
+    NativeMemory.writeByte(copy, len, 0)
+    return String(copy, len)
+}
+
+fun copyAndDisposeMessage(raw: Pointer?): String {
+    val s = copyCString(raw)
+    if (raw != null) {
+        NativeLLVM.disposeMessage(raw)
+    }
+    return s
+}
+
+fun copyAndDisposeErrorMessage(raw: Pointer?): String {
+    val s = copyCString(raw)
+    if (raw != null) {
+        NativeLLVM.disposeErrorMessage(raw)
+    }
+    return s
+}

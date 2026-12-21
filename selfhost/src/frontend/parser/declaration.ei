@@ -2,6 +2,8 @@ import { MutableList } from "std.collections"
 import { Exception } from "std.exceptions"
 import { TokenKind } from ".frontend.token"
 import {
+    ContractDecl,
+    ContractMethod,
     FunBody,
     FunBodyKind,
     EnumDecl,
@@ -25,7 +27,7 @@ fun parseParam(p: Parser): Param {
     return Param(name, typeName)
 }
 
-fun parseFun(p: Parser): FunDecl {
+fun parseFun(p: Parser, implemented: Bool = false): FunDecl {
     val funToken = p.expect(TokenKind.Fun, "'fun'")
     val name = p.expect(TokenKind.Identifier, "function name").lexeme
     p.expect(TokenKind.LParen, "'('")
@@ -50,16 +52,78 @@ fun parseFun(p: Parser): FunDecl {
         } else {
             expr = parseExpression(p)
         }
-        body = FunBody(kind = FunBodyKind.Expression, expr = expr, line = eqToken.line, col = eqToken.col)
+        body = FunBody(
+            kind = FunBodyKind.Expression,
+            expr = expr,
+            line = eqToken.line,
+            col = eqToken.col
+        )
     } else if (p.check(TokenKind.LBrace)) {
         val brace = p.peek()
         val statements = parseBlock(p)
-        body = FunBody(kind = FunBodyKind.Block, statements = statements, line = brace.line, col = brace.col)
+        body = FunBody(
+            kind = FunBodyKind.Block,
+            statements = statements,
+            line = brace.line,
+            col = brace.col
+        )
     } else {
         val token = p.peek()
         throw Exception("Expected '=' or '{' after return type at ${token.line}:${token.col}")
     }
-    return FunDecl(name = name, params = params.freeze(), returnType = returnType, body = body, line = funToken.line, col = funToken.col)
+    return FunDecl(
+        name = name,
+        params = params.freeze(),
+        returnType = returnType,
+        body = body,
+        line = funToken.line,
+        col = funToken.col,
+        implemented = implemented
+    )
+}
+
+fun parseContract(p: Parser): ContractDecl {
+    val token = p.expect(TokenKind.Contract, "'contract'")
+    val name = p.expect(TokenKind.Identifier, "contract name").lexeme
+    p.expect(TokenKind.LBrace, "'{' after contract name")
+    val methods = MutableList<ContractMethod>()
+    while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+        val funToken = p.expect(TokenKind.Fun, "contract method")
+        val methodName = p.expect(TokenKind.Identifier, "contract method name").lexeme
+        p.expect(TokenKind.LParen, "'('")
+        val params = MutableList<Param>()
+        if (!p.check(TokenKind.RParen)) {
+            loop {
+                params.add(parseParam(p))
+                if (!p.match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        p.expect(TokenKind.RParen, "')'")
+        p.expect(TokenKind.Colon, "':' before return type")
+        val returnType = p.expect(TokenKind.Identifier, "return type").lexeme
+        if (p.check(TokenKind.Eq) || p.check(TokenKind.LBrace)) {
+            val bad = p.peek()
+            throw Exception("Contract method '${name}.${methodName}' cannot have a body at ${bad.line}:${bad.col}")
+        }
+        methods.add(
+            ContractMethod(
+                name = methodName,
+                params = params.freeze(),
+                returnType = returnType,
+                line = funToken.line,
+                col = funToken.col
+            )
+        )
+    }
+    p.expect(TokenKind.RBrace, "'}' after contract methods")
+    return ContractDecl(
+        name = name,
+        methods = methods.freeze(),
+        line = token.line,
+        col = token.col
+    )
 }
 
 fun parseEnum(p: Parser): EnumDecl {
@@ -87,7 +151,13 @@ fun parseEnum(p: Parser): EnumDecl {
         }
     }
     p.expect(TokenKind.RBrace, "'}' after enum variants")
-    return EnumDecl(name = name, variants = variants.freeze(), valueType = valueType, line = token.line, col = token.col)
+    return EnumDecl(
+        name = name,
+        variants = variants.freeze(),
+        valueType = valueType,
+        line = token.line,
+        col = token.col
+    )
 }
 
 fun parseField(p: Parser): FieldDecl {
@@ -103,7 +173,13 @@ fun parseField(p: Parser): FieldDecl {
     val name = p.expect(TokenKind.Identifier, "field name").lexeme
     p.expect(TokenKind.Colon, "':' after field name")
     val typeName = p.expect(TokenKind.Identifier, "field type").lexeme
-    return FieldDecl(name = name, typeName = typeName, mutable = mutable, line = token.line, col = token.col)
+    return FieldDecl(
+        name = name,
+        typeName = typeName,
+        mutable = mutable,
+        line = token.line,
+        col = token.col
+    )
 }
 
 fun parseType(p: Parser): TypeDecl {
@@ -121,18 +197,38 @@ fun parseType(p: Parser): TypeDecl {
         }
         p.expect(TokenKind.RParen, "')' after type fields")
     }
+    val contracts = MutableList<String>()
+    if (p.match(TokenKind.Colon)) {
+        loop {
+            contracts.add(p.expect(TokenKind.Identifier, "contract name").lexeme)
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+        }
+    }
     val methods = MutableList<FunDecl>()
     if (p.match(TokenKind.LBrace)) {
         while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+            var implemented = false
+            if (p.match(TokenKind.Implement)) {
+                implemented = true
+            }
             if (!p.check(TokenKind.Fun)) {
                 val bad = p.peek()
                 throw Exception("Expected method declaration at ${bad.line}:${bad.col}")
             }
-            methods.add(parseFun(p))
+            methods.add(parseFun(p, implemented))
         }
         p.expect(TokenKind.RBrace, "'}' after type body")
     }
-    return TypeDecl(name = name, fields = fields.freeze(), methods = methods.freeze(), line = token.line, col = token.col)
+    return TypeDecl(
+        name = name,
+        fields = fields.freeze(),
+        methods = methods.freeze(),
+        contracts = contracts.freeze(),
+        line = token.line,
+        col = token.col
+    )
 }
 
 fun parseImport(p: Parser): ImportDecl {
@@ -151,7 +247,12 @@ fun parseImport(p: Parser): ImportDecl {
     p.expect(TokenKind.From, "'from' after import symbols")
     val pathToken = p.expect(TokenKind.StringLiteral, "module path string")
     val modulePath = pathToken.lexeme.substring(1, pathToken.lexeme.length - 1)
-    return ImportDecl(symbols = symbols.freeze(), modulePath = modulePath, line = token.line, col = token.col)
+    return ImportDecl(
+        symbols = symbols.freeze(),
+        modulePath = modulePath,
+        line = token.line,
+        col = token.col
+    )
 }
 
 fun parseTest(p: Parser): TestDecl {
@@ -159,7 +260,12 @@ fun parseTest(p: Parser): TestDecl {
     val nameToken = p.expect(TokenKind.StringLiteral, "test description string")
     val name = nameToken.lexeme.substring(1, nameToken.lexeme.length - 1)
     val statements = parseBlock(p)
-    return TestDecl(name = name, statements = statements, line = token.line, col = token.col)
+    return TestDecl(
+        name = name,
+        statements = statements,
+        line = token.line,
+        col = token.col
+    )
 }
 
 fun parseInit(p: Parser): InitDecl {
@@ -176,6 +282,7 @@ fun parseProgram(p: Parser): Program {
     val tests = MutableList<TestDecl>()
     val enums = MutableList<EnumDecl>()
     val types = MutableList<TypeDecl>()
+    val contracts = MutableList<ContractDecl>()
     var initDecl: InitDecl? = null
     while (!p.atEnd()) {
         if (p.check(TokenKind.Fun)) {
@@ -184,6 +291,8 @@ fun parseProgram(p: Parser): Program {
             enums.add(parseEnum(p))
         } else if (p.check(TokenKind.Type)) {
             types.add(parseType(p))
+        } else if (p.check(TokenKind.Contract)) {
+            contracts.add(parseContract(p))
         } else if (p.check(TokenKind.Import)) {
             imports.add(parseImport(p))
         } else if (p.check(TokenKind.Test)) {
@@ -199,5 +308,13 @@ fun parseProgram(p: Parser): Program {
             throw Exception("Expected top-level declaration at ${token.line}:${token.col}")
         }
     }
-    return Program(functions = functions.freeze(), imports = imports.freeze(), tests = tests.freeze(), init = initDecl, enums = enums.freeze(), types = types.freeze())
+    return Program(
+        functions = functions.freeze(),
+        imports = imports.freeze(),
+        tests = tests.freeze(),
+        init = initDecl,
+        enums = enums.freeze(),
+        types = types.freeze(),
+        contracts = contracts.freeze()
+    )
 }

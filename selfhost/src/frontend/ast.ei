@@ -45,39 +45,144 @@ type Expr(
     val col: Int = 0
 )
 
-fun intExpr(value: Int, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.IntLiteral, intValue = value, line = line, col = col)
+fun intExpr(value: Int, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.IntLiteral,
+    intValue = value,
+    line = line,
+    col = col
+)
 
-fun doubleExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.DoubleLiteral, text = text, line = line, col = col)
+fun doubleExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.DoubleLiteral,
+    text = text,
+    line = line,
+    col = col
+)
 
-fun stringExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.StringLiteral, text = text, line = line, col = col)
+fun stringExpr(text: String, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.StringLiteral,
+    text = text,
+    line = line,
+    col = col
+)
 
-fun boolExpr(value: Bool, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.BoolLiteral, boolValue = value, line = line, col = col)
+fun boolExpr(value: Bool, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.BoolLiteral,
+    boolValue = value,
+    line = line,
+    col = col
+)
 
-fun identExpr(name: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Identifier, name = name, line = line, col = col)
+fun identExpr(name: String, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Identifier,
+    name = name,
+    line = line,
+    col = col
+)
 
-fun unaryExpr(op: TokenKind, operand: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Unary, op = op, operand = operand, line = line, col = col)
+fun unaryExpr(op: TokenKind, operand: Expr, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Unary,
+    op = op,
+    operand = operand,
+    line = line,
+    col = col
+)
 
-fun binaryExpr(op: TokenKind, left: Expr, right: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Binary, op = op, left = left, right = right, line = line, col = col)
+fun binaryExpr(op: TokenKind, left: Expr, right: Expr, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Binary,
+    op = op,
+    left = left,
+    right = right,
+    line = line,
+    col = col
+)
 
-fun callExpr(name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, line = line, col = col)
+fun callExpr(name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Call,
+    name = name,
+    args = args,
+    line = line,
+    col = col
+)
 
-fun methodCallExpr(receiver: Expr, name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Call, name = name, args = args, receiver = receiver, line = line, col = col)
+fun methodCallExpr(receiver: Expr, name: String, args: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Call,
+    name = name,
+    args = args,
+    receiver = receiver,
+    line = line,
+    col = col
+)
 
-fun arrayExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.ArrayLiteral, elements = elements, line = line, col = col)
+fun arrayExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.ArrayLiteral,
+    elements = elements,
+    line = line,
+    col = col
+)
 
-fun mapExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.MapLiteral, elements = elements, line = line, col = col)
+fun mapExpr(elements: List<Expr>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.MapLiteral,
+    elements = elements,
+    line = line,
+    col = col
+)
 
-fun memberExpr(receiver: Expr, name: String, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Member, name = name, receiver = receiver, line = line, col = col)
+fun memberExpr(receiver: Expr, name: String, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Member,
+    name = name,
+    receiver = receiver,
+    line = line,
+    col = col
+)
 
-fun indexExpr(receiver: Expr, index: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Index, receiver = receiver, index = index, line = line, col = col)
+fun indexExpr(receiver: Expr, index: Expr, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Index,
+    receiver = receiver,
+    index = index,
+    line = line,
+    col = col
+)
 
-fun forExpr(iterable: Expr, indexName: String, itemName: String, statements: List<Stmt>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.For, indexName = indexName, itemName = itemName, iterable = iterable, statements = statements, line = line, col = col)
+fun forExpr(
+    iterable: Expr,
+    indexName: String,
+    itemName: String,
+    statements: List<Stmt>,
+    line: Int = 0,
+    col: Int = 0
+): Expr = Expr(
+    kind = ExprKind.For,
+    indexName = indexName,
+    itemName = itemName,
+    iterable = iterable,
+    statements = statements,
+    line = line,
+    col = col
+)
 
-fun tryExpr(statements: List<Stmt>, catches: List<CatchClause>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Try, statements = statements, catches = catches, line = line, col = col)
+fun tryExpr(statements: List<Stmt>, catches: List<CatchClause>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Try,
+    statements = statements,
+    catches = catches,
+    line = line,
+    col = col
+)
 
-fun throwExpr(value: Expr, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.Throw, operand = value, line = line, col = col)
+fun throwExpr(value: Expr, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.Throw,
+    operand = value,
+    line = line,
+    col = col
+)
 
-fun whenExpr(subject: Expr?, arms: List<WhenArm>, line: Int = 0, col: Int = 0): Expr = Expr(kind = ExprKind.When, subject = subject, arms = arms, line = line, col = col)
+fun whenExpr(subject: Expr?, arms: List<WhenArm>, line: Int = 0, col: Int = 0): Expr = Expr(
+    kind = ExprKind.When,
+    subject = subject,
+    arms = arms,
+    line = line,
+    col = col
+)
 
 enum StmtKind {
     Expression,
@@ -124,31 +229,116 @@ type WhenArm(
     val statements: List<Stmt> = []
 )
 
-fun exprStmt(expr: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Expression, expr = expr, line = line, col = col)
+fun exprStmt(expr: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Expression,
+    expr = expr,
+    line = line,
+    col = col
+)
 
-fun valDeclStmt(name: String, typeName: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.ValDecl, name = name, typeName = typeName, value = value, line = line, col = col)
+fun valDeclStmt(name: String, typeName: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.ValDecl,
+    name = name,
+    typeName = typeName,
+    value = value,
+    line = line,
+    col = col
+)
 
-fun varDeclStmt(name: String, typeName: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.VarDecl, name = name, typeName = typeName, value = value, line = line, col = col)
+fun varDeclStmt(name: String, typeName: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.VarDecl,
+    name = name,
+    typeName = typeName,
+    value = value,
+    line = line,
+    col = col
+)
 
-fun assignStmt(name: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Assign, name = name, value = value, line = line, col = col)
+fun assignStmt(name: String, value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Assign,
+    name = name,
+    value = value,
+    line = line,
+    col = col
+)
 
-fun returnStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Return, value = value, line = line, col = col)
+fun returnStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Return,
+    value = value,
+    line = line,
+    col = col
+)
 
-fun ifStmt(condition: Expr, statements: List<Stmt>, elseBranch: Stmt?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.If, expr = condition, statements = statements, elseBranch = elseBranch, line = line, col = col)
+fun ifStmt(condition: Expr, statements: List<Stmt>, elseBranch: Stmt?, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.If,
+    expr = condition,
+    statements = statements,
+    elseBranch = elseBranch,
+    line = line,
+    col = col
+)
 
-fun whileStmt(condition: Expr, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.While, expr = condition, statements = statements, line = line, col = col)
+fun whileStmt(condition: Expr, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.While,
+    expr = condition,
+    statements = statements,
+    line = line,
+    col = col
+)
 
-fun forStmt(iterable: Expr, indexName: String, itemName: String, statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.For, indexName = indexName, itemName = itemName, expr = iterable, statements = statements, line = line, col = col)
+fun forStmt(
+    iterable: Expr,
+    indexName: String,
+    itemName: String,
+    statements: List<Stmt>,
+    line: Int = 0,
+    col: Int = 0
+): Stmt = Stmt(
+    kind = StmtKind.For,
+    indexName = indexName,
+    itemName = itemName,
+    expr = iterable,
+    statements = statements,
+    line = line,
+    col = col
+)
 
-fun leaveStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Leave, value = value, line = line, col = col)
+fun leaveStmt(value: Expr?, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Leave,
+    value = value,
+    line = line,
+    col = col
+)
 
-fun tryStmt(statements: List<Stmt>, catches: List<CatchClause>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Try, statements = statements, catches = catches, line = line, col = col)
+fun tryStmt(statements: List<Stmt>, catches: List<CatchClause>, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Try,
+    statements = statements,
+    catches = catches,
+    line = line,
+    col = col
+)
 
-fun throwStmt(value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Throw, value = value, line = line, col = col)
+fun throwStmt(value: Expr, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Throw,
+    value = value,
+    line = line,
+    col = col
+)
 
-fun whenStmt(subject: Expr?, arms: List<WhenArm>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.When, expr = subject, arms = arms, line = line, col = col)
+fun whenStmt(subject: Expr?, arms: List<WhenArm>, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.When,
+    expr = subject,
+    arms = arms,
+    line = line,
+    col = col
+)
 
-fun blockStmt(statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(kind = StmtKind.Block, statements = statements, line = line, col = col)
+fun blockStmt(statements: List<Stmt>, line: Int = 0, col: Int = 0): Stmt = Stmt(
+    kind = StmtKind.Block,
+    statements = statements,
+    line = line,
+    col = col
+)
 
 type ImportDecl(
     val symbols: List<String>,
@@ -199,7 +389,8 @@ type FunDecl(
     val returnType: String,
     val body: FunBody,
     val line: Int = 0,
-    val col: Int = 0
+    val col: Int = 0,
+    val implemented: Bool = false
 )
 
 type FieldDecl(
@@ -210,10 +401,26 @@ type FieldDecl(
     val col: Int = 0
 )
 
+type ContractMethod(
+    val name: String,
+    val params: List<Param>,
+    val returnType: String,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
+type ContractDecl(
+    val name: String,
+    val methods: List<ContractMethod>,
+    val line: Int = 0,
+    val col: Int = 0
+)
+
 type TypeDecl(
     val name: String,
     val fields: List<FieldDecl>,
     val methods: List<FunDecl>,
+    val contracts: List<String> = [],
     val line: Int = 0,
     val col: Int = 0
 )
@@ -224,5 +431,6 @@ type Program(
     val tests: List<TestDecl> = [],
     val init: InitDecl? = null,
     val enums: List<EnumDecl> = [],
-    val types: List<TypeDecl> = []
+    val types: List<TypeDecl> = [],
+    val contracts: List<ContractDecl> = []
 )

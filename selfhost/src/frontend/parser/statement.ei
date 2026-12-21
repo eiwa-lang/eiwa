@@ -255,7 +255,14 @@ fun parseWhen(p: Parser): Stmt {
         } else {
             armExpr = parseExpression(p)
         }
-        arms.add(WhenArm(conditions = conditions.freeze(), isElse = isElse, expr = armExpr, statements = armStatements.freeze()))
+        arms.add(
+            WhenArm(
+                conditions = conditions.freeze(),
+                isElse = isElse,
+                expr = armExpr,
+                statements = armStatements.freeze()
+            )
+        )
     }
     p.expect(TokenKind.RBrace, "'}' after when arms")
     return whenStmt(subject, arms.freeze(), token.line, token.col)

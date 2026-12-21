@@ -1,12 +1,13 @@
 import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
-import { EnumDecl, Expr, FunDecl, TypeDecl } from ".frontend.ast"
-import { FieldSig, FunctionSig, Scope, TypeSig, ValueKind, ValueType, Variable, builtinType, enumType, namedType, voidType } from ".sema.types"
+import { ContractDecl, EnumDecl, Expr, FunDecl, TypeDecl } from ".frontend.ast"
+import { ContractSig, FieldSig, FunctionSig, Scope, TypeSig, ValueKind, ValueType, Variable, builtinType, enumType, namedType, voidType } from ".sema.types"
 
 type Checker(
     var scopes: MutableList<Scope>,
     var functions: MutableMap<String, FunctionSig>,
     var enums: MutableMap<String, List<String>>,
+    var contracts: MutableMap<String, ContractSig>,
     var types: MutableMap<String, TypeSig>,
     var currentReturn: ValueType,
     var loopDepth: Int,
@@ -50,7 +51,7 @@ type Checker(
         if (enums.contains(name)) {
             return enumType(name)
         }
-        if (types.contains(name)) {
+        if (contracts.contains(name) || types.contains(name)) {
             return namedType(name)
         }
         fail(line, col, "unknown type '${name}'")
@@ -86,11 +87,79 @@ type Checker(
         enums.put(enumDecl.name, enumDecl.variants)
     }
 
+    fun declareContractName(contractDecl: ContractDecl): Void {
+        if (contracts.contains(contractDecl.name) || types.contains(contractDecl.name) || enums.contains(contractDecl.name)) {
+            fail(contractDecl.line, contractDecl.col, "duplicate contract '${contractDecl.name}'")
+        }
+        contracts.put(contractDecl.name, ContractSig(contractDecl.name, []))
+    }
+
+    fun declareContract(contractDecl: ContractDecl): Void {
+        val methods = MutableList<FunctionSig>()
+        for (contractDecl.methods) { method ->
+            if (findContractMethod(methods, method.name) != null) {
+                fail(method.line, method.col, "duplicate method '${method.name}'")
+            }
+            val paramTypes = MutableList<ValueType>()
+            for (method.params) { param ->
+                paramTypes.add(resolveType(param.typeName, method.line, method.col))
+            }
+            val returnType = resolveType(method.returnType, method.line, method.col)
+            methods.add(FunctionSig(method.name, paramTypes.freeze(), returnType))
+        }
+        contracts.put(contractDecl.name, ContractSig(contractDecl.name, methods.freeze()))
+    }
+
+    fun findContract(name: String): ContractSig? = contracts.get(name)
+
+    fun findContractMethod(methods: List<FunctionSig>, name: String): FunctionSig? {
+        for (methods) { method ->
+            if (method.name == name) {
+                return method
+            }
+        }
+        return null
+    }
+
+    fun sameSignature(a: FunctionSig, b: FunctionSig): Bool {
+        if (a.paramTypes.size() != b.paramTypes.size() || a.returnType != b.returnType) {
+            return false
+        }
+        for (a.paramTypes) { i, paramType ->
+            if (paramType != b.paramTypes.get(i)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    fun isAssignable(actual: ValueType, expected: ValueType): Bool {
+        if (actual == expected) {
+            return true
+        }
+        if (expected.kind == ValueKind.NamedType && contracts.contains(expected.name)) {
+            if (actual.kind == ValueKind.NamedType) {
+                val typeSig = types.get(actual.name)
+                if (typeSig != null && typeSig.contracts.contains(expected.name)) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     fun declareTypeName(typeDecl: TypeDecl): Void {
-        if (types.contains(typeDecl.name) || enums.contains(typeDecl.name)) {
+        if (types.contains(typeDecl.name) || enums.contains(typeDecl.name) || contracts.contains(typeDecl.name)) {
             fail(typeDecl.line, typeDecl.col, "duplicate type '${typeDecl.name}'")
         }
-        types.put(typeDecl.name, TypeSig(typeDecl.name, [], MutableMap<String, FunctionSig>()))
+        types.put(
+            typeDecl.name,
+            TypeSig(
+                name = typeDecl.name,
+                fields = [],
+                methods = MutableMap<String, FunctionSig>()
+            )
+        )
     }
 
     fun declareType(typeDecl: TypeDecl): Void {
@@ -115,7 +184,69 @@ type Checker(
             val returnType = resolveType(method.returnType, method.line, method.col)
             methods.put(method.name, FunctionSig(method.name, paramTypes.freeze(), returnType))
         }
-        types.put(typeDecl.name, TypeSig(typeDecl.name, fields.freeze(), methods))
+        val implementedContracts = MutableList<String>()
+        for (typeDecl.contracts) { contractName ->
+            val contractSig = contracts.get(contractName)
+            if (contractSig == null) {
+                fail(typeDecl.line, typeDecl.col, "unknown contract '${contractName}'")
+                return
+            }
+            if (implementedContracts.contains(contractName)) {
+                fail(typeDecl.line, typeDecl.col, "duplicate contract '${contractName}'")
+                return
+            }
+            implementedContracts.add(contractName)
+            for (contractSig.methods) { contractMethod ->
+                var declared: FunDecl? = null
+                for (typeDecl.methods) { method ->
+                    if (method.name == contractMethod.name) {
+                        declared = method
+                    }
+                }
+                val methodDecl = declared
+                if (methodDecl == null) {
+                    fail(typeDecl.line, typeDecl.col, "type '${typeDecl.name}' must implement contract method '${contractName}.${contractMethod.name}'")
+                    return
+                }
+                if (!methodDecl.implemented) {
+                    fail(methodDecl.line, methodDecl.col, "method '${typeDecl.name}.${methodDecl.name}' must be marked 'implement' for contract '${contractName}'")
+                    return
+                }
+                val methodSig = methods.get(contractMethod.name)
+                if (methodSig == null || !sameSignature(methodSig, contractMethod)) {
+                    fail(methodDecl.line, methodDecl.col, "method '${typeDecl.name}.${methodDecl.name}' does not match contract method '${contractName}.${contractMethod.name}'")
+                    return
+                }
+            }
+        }
+        for (typeDecl.methods) { method ->
+            if (method.implemented) {
+                var matched = false
+                for (implementedContracts) { contractName ->
+                    val contractSig = contracts.get(contractName)
+                    if (contractSig != null) {
+                        for (contractSig.methods) { contractMethod ->
+                            if (contractMethod.name == method.name) {
+                                matched = true
+                            }
+                        }
+                    }
+                }
+                if (!matched) {
+                    fail(method.line, method.col, "Method '${method.name}' in type '${typeDecl.name}' is marked with 'implement', but is not declared in any contract implemented by '${typeDecl.name}'.")
+                    return
+                }
+            }
+        }
+        types.put(
+            typeDecl.name,
+            TypeSig(
+                name = typeDecl.name,
+                fields = fields.freeze(),
+                methods = methods,
+                contracts = implementedContracts.freeze()
+            )
+        )
     }
 
     fun findType(name: String): TypeSig? = types.get(name)
@@ -142,4 +273,13 @@ type Checker(
     }
 }
 
-fun createChecker(): Checker = Checker(MutableList<Scope>(), MutableMap<String, FunctionSig>(), MutableMap<String, List<String>>(), MutableMap<String, TypeSig>(), voidType(), 0, "")
+fun createChecker(): Checker = Checker(
+    scopes = MutableList<Scope>(),
+    functions = MutableMap<String, FunctionSig>(),
+    enums = MutableMap<String, List<String>>(),
+    contracts = MutableMap<String, ContractSig>(),
+    types = MutableMap<String, TypeSig>(),
+    currentReturn = voidType(),
+    loopDepth = 0,
+    currentType = ""
+)

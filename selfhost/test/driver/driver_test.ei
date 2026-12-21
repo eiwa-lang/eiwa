@@ -21,6 +21,11 @@ test "selfhost driver: compiles supported source to LLVM IR" {
     assert(typeIr.indexOf("define i64 @Point_get(ptr %0)") >= 0)
     assert(typeIr.indexOf("define i64 @read_Point(ptr %0)") >= 0)
 
+    val contractIr = Driver.compileSource("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int, val h: Int) : Shape {\nimplement fun area(): Int = w * h\n}\nfun total(s: Shape): Int = s.area()")
+    assert(contractIr.indexOf("@Rect_Shape_vtable = constant { ptr } { ptr @Rect_area }") >= 0)
+    assert(contractIr.indexOf("define i64 @total_Shape({ ptr, ptr } %0)") >= 0)
+    assert(contractIr.indexOf("vtable_slot_gep") >= 0)
+
     var rejected = false
     try {
         Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")

@@ -15,13 +15,19 @@ fun checkFunction(checker: Checker, funDecl: FunDecl): Void {
     checker.currentType = ""
     checker.pushScope()
     for (funDecl.params) { i, param ->
-        checker.declareVariable(param.name, sig.paramTypes.get(i), false, funDecl.line, funDecl.col)
+        checker.declareVariable(
+            name = param.name,
+            valueType = sig.paramTypes.get(i),
+            mutable = false,
+            line = funDecl.line,
+            col = funDecl.col
+        )
     }
     val body = funDecl.body
     if (body.kind == FunBodyKind.Expression) {
         val expr = checker.requireExpr(body.expr, funDecl.line, funDecl.col)
         val actual = inferExpr(checker, expr)
-        if (actual != sig.returnType) {
+        if (!checker.isAssignable(actual, sig.returnType)) {
             checker.fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.label()}, got ${actual.label()}")
         }
     } else {
@@ -50,18 +56,36 @@ fun checkMethod(checker: Checker, typeDecl: TypeDecl, method: FunDecl): Void {
     checker.currentType = typeDecl.name
     checker.pushScope()
     for (typeSig.fields) { field ->
-        checker.declareVariable(field.name, field.valueType, field.mutable, typeDecl.line, typeDecl.col)
+        checker.declareVariable(
+            name = field.name,
+            valueType = field.valueType,
+            mutable = field.mutable,
+            line = typeDecl.line,
+            col = typeDecl.col
+        )
     }
     checker.pushScope()
-    checker.declareVariable("this", namedType(typeDecl.name), false, typeDecl.line, typeDecl.col)
+    checker.declareVariable(
+        name = "this",
+        valueType = namedType(typeDecl.name),
+        mutable = false,
+        line = typeDecl.line,
+        col = typeDecl.col
+    )
     for (method.params) { i, param ->
-        checker.declareVariable(param.name, sig.paramTypes.get(i), false, method.line, method.col)
+        checker.declareVariable(
+            name = param.name,
+            valueType = sig.paramTypes.get(i),
+            mutable = false,
+            line = method.line,
+            col = method.col
+        )
     }
     val body = method.body
     if (body.kind == FunBodyKind.Expression) {
         val expr = checker.requireExpr(body.expr, method.line, method.col)
         val actual = inferExpr(checker, expr)
-        if (actual != sig.returnType) {
+        if (!checker.isAssignable(actual, sig.returnType)) {
             checker.fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.label()}, got ${actual.label()}")
         }
     } else {
@@ -84,8 +108,14 @@ fun checkProgram(checker: Checker, program: Program): Void {
     for (program.enums) { enumDecl ->
         checker.declareEnum(enumDecl)
     }
+    for (program.contracts) { contractDecl ->
+        checker.declareContractName(contractDecl)
+    }
     for (program.types) { typeDecl ->
         checker.declareTypeName(typeDecl)
+    }
+    for (program.contracts) { contractDecl ->
+        checker.declareContract(contractDecl)
     }
     for (program.types) { typeDecl ->
         checker.declareType(typeDecl)

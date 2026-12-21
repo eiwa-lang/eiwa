@@ -7,8 +7,9 @@ selfhost está em fase de **readiness do Stage 0**, com slices experimentais
 que já lexam, parseiam, checam tipos, baixam para IR e emitem IR LLVM.
 
 > Estado atual: `lexer`, `parser`, `checker` primitivo, `ir` starter, codegen
-> LLVM com paridade nos goldens `arith`, `control_flow`, `when_enum` e `type_methods`, wrappers
-> de backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
+> LLVM com paridade nos goldens `arith`, `control_flow`, `when_enum`,
+> `type_methods` e `contract_dispatch` (contratos/vtables/fat pointers),
+> wrappers de backend/link/JIT e driver mínimo (`selfhost <entrada.ei> [saída.ll]`).
 
 ## O que é self-hosting?
 
@@ -44,6 +45,7 @@ fonte .ei
    │
    ▼
 [5] codegen      selfhost/src/backend/llvm_codegen.ei  IrModule -> LLVM IR
+   │             + llvm_codegen/{binary,declarations,emitter}.ei
    │             (verifica módulo, roda mem2reg)
    ▼
 IR textual (.ll)  ──►  futuro: objeto/binário (link.ei + target machine)
@@ -77,9 +79,9 @@ CLI fina (`selfhost/src/main.ei`) faz parsing de argumentos e delega ao driver.
   tipos/aridade.
 - **Backend (`src/backend/`)**: traduz a IR para a API C do LLVM.
   - `llvm_native.ei` é a única FFI crua (`@Header`/`@Alias` + `lib`).
-  - `llvm.ei` embrulha a API C com objetos `Llvm` e ciclo de vida explícito
+  - `llvm.ei` + `llvm/{support,attrs,target}.ei` embrulham a API C com o facade `Llvm` e ciclo de vida explícito
     (`create`/`dispose`).
-  - `llvm_codegen.ei` (entrada + `llvm_codegen/{declarations,emitter}.ei`) consome a IR, emite funções/basic blocks/instruções,
+  - `llvm_codegen.ei` (entrada + `llvm_codegen/{binary,declarations,emitter}.ei`) consome a IR, emite funções/basic blocks/instruções,
     roda `mem2reg`, verifica e imprime o IR LLVM.
   - `link.ei` é o único módulo que inicia processos (driver de link).
 - **Driver/CLI (`src/driver/`, `src/main.ei`)**: leitura de arquivo, checagem
@@ -222,27 +224,30 @@ LLVM 21 instalado via Homebrew):
 ```
 
 Limitações atuais do driver: só emite `.ll` textual para o subconjunto que
-passa no checker/lowering atuais (`Int`/funções do mesmo módulo, `if`, `while`,
-`when`, chamadas diretas); ainda não gera objeto/executável, não carrega
+passa no checker/lowering atuais (`Int`/enum/`type`/`contract`, funções do
+mesmo módulo, `if`, `while`, `when`, chamadas diretas e virtuais); ainda não
+gera objeto/executável, não carrega
 imports/`init`/`test` e não seleciona passes/target.
 
 ## Limitações e próximos passos (resumo)
 
-- **Frontend:** faltam declarações (`type`, `contract`, `skill`, `object`,
-  `union`, `lib`, anotações), generics/nullable/tipos compostos,
+- **Frontend:** faltam declarações (`skill`, `object`, `union`, `lib`,
+  anotações), generics/nullable/tipos compostos,
   lambdas/trailing blocks, interpolação no AST, `is`/`!is`, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
-- **Sema:** tipos primitivos + tipos `enum` e `type` nomeados (declarações,
-  campos, construtores, métodos, `Enum.Variant` e `when` sobre enum; enums
-  tipados `: T` ainda são rejeitados porque o parser não lê `= valor` nas
-  variantes); rejeita arrays/map/for/try/index/métodos fora de `type`/imports;
-  falta fluxo de exceções, generics e módulos.
-- **IR/backend:** funções com retorno/parâmetros `Int`/enum/tipo nomeado, subset
-  de operadores (inclui `*`), declarações `enum`/`type`, construtores,
-  campos/métodos e variantes em `when` (inicialização de runtime das variantes
-  ainda não é emitida); faltam `for`/`leave`, `try`/`throw`, std calls,
-  globais/strings, unions/vtables/contratos, switch e mais goldens além de
-  `arith`/`control_flow`/`when_enum`/`type_methods`.
+- **Sema:** tipos primitivos + tipos `enum`, `type` nomeados e `contract`
+  (declarações, campos, construtores, métodos, implementação/conformidade de
+  contratos, `Enum.Variant` e `when` sobre enum; enums tipados `: T` ainda são
+  rejeitados porque o parser não lê `= valor` nas variantes); rejeita
+  arrays/map/for/try/index/imports; falta fluxo de exceções, generics e módulos.
+- **IR/backend:** funções com retorno/parâmetros `Int`/enum/tipo nomeado/
+  contrato, subset de operadores (inclui `*` e `/`), declarações
+  `enum`/`type`/`contract`, construtores, campos/métodos, variantes em `when`,
+  vtables constantes e despacho virtual com fat pointer `{ ptr, ptr }`
+  (inicialização de runtime das variantes ainda não é emitida); faltam
+  `for`/`leave`, `try`/`throw`, std calls, globais/strings, unions, switch e
+  mais goldens além de `arith`/`control_flow`/`when_enum`/`type_methods`/
+  `contract_dispatch`.
 - **Driver/readiness:** CLI completa, saída objeto, passes, validação Linux
   do Slice 0, determinismo debug/cross e corpus golden de CLI/LSP.
 

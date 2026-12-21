@@ -3,6 +3,7 @@ import { Standard } from "std.core"
 import { Exception } from "std.exceptions"
 import { IntPredicate, Llvm } from ".backend.llvm"
 import {
+    IrContract,
     IrExpr,
     IrExprKind,
     IrFunction,
@@ -10,9 +11,14 @@ import {
     IrStmt,
     IrStmtKind,
     IrTypeKind,
-    IrWhenArm
+    IrWhenArm,
+    contractIrType
 } from ".ir.module"
-import { llvmTypeFor } from ".backend.llvm_codegen.declarations"
+import {
+    contractVtableType,
+    llvmTypeFor
+} from ".backend.llvm_codegen.declarations"
+import { emitIrBinary } from ".backend.llvm_codegen.binary"
 
 type EmitParams(val slots: MutableList<Pointer>, val names: List<String>)
 
@@ -24,34 +30,9 @@ type EmitCtx(
     val fn: Pointer,
     val locals: MutableList<Pointer>,
     val localNames: MutableList<String>,
-    val params: EmitParams
+    val params: EmitParams,
+    val contracts: List<IrContract>
 )
-
-fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
-    val shiftMask: Int = 63
-    return when (op) {
-        IrOperator.Add -> Llvm.buildAdd(builder, lhs, rhs, "addtmp")
-        IrOperator.Sub -> Llvm.buildSub(builder, lhs, rhs, "subtmp")
-        IrOperator.Mul -> Llvm.buildMul(builder, lhs, rhs, "multmp")
-        IrOperator.SRem -> Llvm.buildSRem(builder, lhs, rhs, "remtmp")
-        IrOperator.BitAnd -> Llvm.buildAnd(builder, lhs, rhs, "bitandtmp")
-        IrOperator.BitOr -> Llvm.buildOr(builder, lhs, rhs, "bitortmp")
-        IrOperator.BitXor -> Llvm.buildXor(builder, lhs, rhs, "bitxortmp")
-        IrOperator.ShiftLeft -> {
-            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "shlmask")
-            Llvm.buildShl(builder, lhs, count, "shltmp")
-        }
-        IrOperator.ShiftRight -> {
-            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "ashrmask")
-            Llvm.buildAShr(builder, lhs, count, "ashrtmp")
-        }
-        IrOperator.Eq -> Llvm.buildICmp(builder, IntPredicate.EQ, lhs, rhs, "eqtmp")
-        IrOperator.Lt -> Llvm.buildICmp(builder, IntPredicate.SLT, lhs, rhs, "lttmp")
-        else -> {
-            throw Exception("IR codegen: unsupported binary operator")
-        }
-    }
-}
 
 fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
     val operand = expr.operand
@@ -179,9 +160,10 @@ fun emitIrWhen(emit: EmitCtx, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resul
 }
 
 fun emitIrWhenExpr(emit: EmitCtx, expr: IrExpr): Pointer {
-    val resultSlot = Llvm.allocInEntryBlock(emit.ctx, emit.builder, emit.i64, "when_res")
+    val resultTy = llvmTypeFor(emit.ctx, emit.i64, expr.returnType)
+    val resultSlot = Llvm.allocInEntryBlock(emit.ctx, emit.builder, resultTy, "when_res")
     emitIrWhen(emit, expr.subject, expr.arms, resultSlot, true)
-    return Llvm.buildLoad(emit.builder, emit.i64, resultSlot, "when_res_val")
+    return Llvm.buildLoad(emit.builder, resultTy, resultSlot, "when_res_val")
 }
 
 fun emitIrFieldAccess(emit: EmitCtx, expr: IrExpr): Pointer {
@@ -205,6 +187,95 @@ fun emitIrEnumVariant(ctx: Pointer, builder: Pointer, mod: Pointer, expr: IrExpr
         throw Exception("IR codegen: unknown enum variant '${globalName}'")
     }
     return Llvm.buildLoad(builder, Llvm.pointerType(ctx), global, "obj_var_load")
+}
+
+fun findIrContract(contracts: List<IrContract>, name: String): IrContract? {
+    for (contracts) { contractDecl ->
+        if (contractDecl.name == name) {
+            return contractDecl
+        }
+    }
+    return null
+}
+
+fun emitIrCoerceToContract(emit: EmitCtx, expr: IrExpr): Pointer {
+    val operandExpr = expr.operand
+    if (operandExpr == null) {
+        throw Exception("IR codegen: missing contract coercion operand")
+    }
+    val data = emitIrExpr(emit, operandExpr)
+    val fatTy = llvmTypeFor(emit.ctx, emit.i64, contractIrType(expr.contractName))
+    val withData = Llvm.buildInsert(emit.builder, Llvm.getUndef(fatTy), data, 0, "fat_data")
+    val vtableName = "${expr.concreteTypeName}_${expr.contractName}_vtable"
+    val vtableGlobal = Llvm.getNamedGlobal(emit.mod, vtableName)
+    if (vtableGlobal == null) {
+        throw Exception("IR codegen: unknown vtable '${vtableName}'")
+    }
+    return Llvm.buildInsert(emit.builder, withData, vtableGlobal, 1, "fat_vtable")
+}
+
+fun emitIrVirtualCall(emit: EmitCtx, expr: IrExpr): Pointer {
+    val receiverExpr = expr.receiver
+    if (receiverExpr == null) {
+        throw Exception("IR codegen: missing virtual call receiver")
+    }
+    val contractDecl = findIrContract(emit.contracts, expr.contractName)
+    if (contractDecl == null) {
+        throw Exception("IR codegen: unknown contract '${expr.contractName}'")
+    }
+    val ptrTy = Llvm.pointerType(emit.ctx)
+    val fatVal = emitIrExpr(emit, receiverExpr)
+    Llvm.buildExtract(emit.builder, fatVal, 0, "fat_data")
+    val vtablePtr = Llvm.buildExtract(emit.builder, fatVal, 1, "fat_vtable")
+    val realDataPtr = Llvm.buildExtract(emit.builder, fatVal, 0, "fat_data")
+    val vtOkBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_ok")
+    val vtCallBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_call")
+    val vtNullBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_null")
+    val vtMergeBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_merge")
+    val isVtNull = Llvm.buildICmp(emit.builder, IntPredicate.EQ, vtablePtr, Llvm.constNull(ptrTy), "is_vt_null")
+    Llvm.buildCondBr(emit.builder, isVtNull, vtNullBB, vtOkBB)
+    Llvm.positionAtEnd(emit.builder, vtOkBB)
+    val vtableTy = contractVtableType(emit.ctx, contractDecl)
+    val indices = Standard.gcMalloc(16)
+    Standard.storeInt64(indices, Llvm.constInt(Llvm.int32Type(emit.ctx), 0) as Int)
+    Standard.storeInt64(indices + 8, Llvm.constInt(Llvm.int32Type(emit.ctx), expr.methodIndex) as Int)
+    val fnSlot = Llvm.buildGEP(emit.builder, vtableTy, vtablePtr, indices, 2, "vtable_slot_gep")
+    val fnPtr = Llvm.buildLoad(emit.builder, ptrTy, fnSlot, "vtable_fn_ptr")
+    val isFnNull = Llvm.buildICmp(emit.builder, IntPredicate.EQ, fnPtr, Llvm.constNull(ptrTy), "is_fn_null")
+    Llvm.buildCondBr(emit.builder, isFnNull, vtNullBB, vtCallBB)
+    Llvm.positionAtEnd(emit.builder, vtCallBB)
+    val totalArgs = 1 + expr.args.size()
+    val argValues = Standard.gcMalloc(totalArgs * 8)
+    val paramTypes = Standard.gcMalloc(totalArgs * 8)
+    Standard.storeInt64(argValues, realDataPtr as Int)
+    Standard.storeInt64(paramTypes, ptrTy as Int)
+    for (expr.args) { i, argExpr ->
+        val argVal = emitIrExpr(emit, argExpr)
+        Standard.storeInt64(argValues + (i + 1) * 8, argVal as Int)
+        Standard.storeInt64(paramTypes + (i + 1) * 8, Llvm.typeOf(argVal) as Int)
+    }
+    val retTy = llvmTypeFor(emit.ctx, emit.i64, expr.returnType)
+    val fnTy = Llvm.functionType(retTy, paramTypes, totalArgs)
+    val callResult = Llvm.buildCall(emit.builder, fnTy, fnPtr, argValues, totalArgs, "vcall_tmp")
+    var okEndBB = vtCallBB
+    val inserted = Llvm.getInsertBlock(emit.builder)
+    if (inserted != null) {
+        okEndBB = inserted
+    }
+    Llvm.buildBr(emit.builder, vtMergeBB)
+    Llvm.positionAtEnd(emit.builder, vtNullBB)
+    val nullVal = Llvm.constNull(retTy)
+    Llvm.buildBr(emit.builder, vtMergeBB)
+    Llvm.positionAtEnd(emit.builder, vtMergeBB)
+    val phi = Llvm.buildPhi(emit.builder, retTy, "vcall_res")
+    val phiValues = Standard.gcMalloc(16)
+    val phiBlocks = Standard.gcMalloc(16)
+    Standard.storeInt64(phiValues, callResult as Int)
+    Standard.storeInt64(phiValues + 8, nullVal as Int)
+    Standard.storeInt64(phiBlocks, okEndBB as Int)
+    Standard.storeInt64(phiBlocks + 8, vtNullBB as Int)
+    Llvm.addIncoming(phi, phiValues, phiBlocks, 2)
+    return phi
 }
 
 fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
@@ -233,6 +304,8 @@ fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
         IrExprKind.EnumVariant -> emitIrEnumVariant(emit.ctx, emit.builder, emit.mod, expr)
         IrExprKind.FieldAccess -> emitIrFieldAccess(emit, expr)
         IrExprKind.When -> emitIrWhenExpr(emit, expr)
+        IrExprKind.VirtualCall -> emitIrVirtualCall(emit, expr)
+        IrExprKind.CoerceToContract -> emitIrCoerceToContract(emit, expr)
         else -> {
             throw Exception("IR codegen: unsupported expression")
         }
@@ -378,7 +451,7 @@ fun emitIrStmt(emit: EmitCtx, stmt: IrStmt): Void {
     }
 }
 
-fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fnValue: Pointer, fn: IrFunction): Void {
+fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointer, fnValue: Pointer, fn: IrFunction, contracts: List<IrContract>): Void {
     val entry = Llvm.appendBlock(ctx, fnValue, "entry")
     Llvm.positionAtEnd(builder, entry)
     val locals = MutableList<Pointer>()
@@ -392,7 +465,17 @@ fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointe
             paramSlots.add(slot)
         }
     }
-    val emit = EmitCtx(ctx, builder, i64, mod, fnValue, locals, localNames, EmitParams(paramSlots, fn.paramNames))
+    val emit = EmitCtx(
+        ctx = ctx,
+        builder = builder,
+        i64 = i64,
+        mod = mod,
+        fn = fnValue,
+        locals = locals,
+        localNames = localNames,
+        params = EmitParams(paramSlots, fn.paramNames),
+        contracts = contracts
+    )
     emitIrStatements(emit, fn.body)
     if (!Llvm.hasTerminator(builder)) {
         val fallback = when (fn.returnType.kind) {

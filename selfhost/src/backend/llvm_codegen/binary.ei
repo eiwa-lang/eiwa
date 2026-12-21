@@ -1,0 +1,30 @@
+import { Exception } from "std.exceptions"
+import { IntPredicate, Llvm } from ".backend.llvm"
+import { IrOperator } from ".ir.module"
+
+fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
+    val shiftMask: Int = 63
+    return when (op) {
+        IrOperator.Add -> Llvm.buildAdd(builder, lhs, rhs, "addtmp")
+        IrOperator.Sub -> Llvm.buildSub(builder, lhs, rhs, "subtmp")
+        IrOperator.Mul -> Llvm.buildMul(builder, lhs, rhs, "multmp")
+        IrOperator.SDiv -> Llvm.buildSDiv(builder, lhs, rhs, "divtmp")
+        IrOperator.SRem -> Llvm.buildSRem(builder, lhs, rhs, "remtmp")
+        IrOperator.BitAnd -> Llvm.buildAnd(builder, lhs, rhs, "bitandtmp")
+        IrOperator.BitOr -> Llvm.buildOr(builder, lhs, rhs, "bitortmp")
+        IrOperator.BitXor -> Llvm.buildXor(builder, lhs, rhs, "bitxortmp")
+        IrOperator.ShiftLeft -> {
+            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "shlmask")
+            Llvm.buildShl(builder, lhs, count, "shltmp")
+        }
+        IrOperator.ShiftRight -> {
+            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "ashrmask")
+            Llvm.buildAShr(builder, lhs, count, "ashrtmp")
+        }
+        IrOperator.Eq -> Llvm.buildICmp(builder, IntPredicate.EQ, lhs, rhs, "eqtmp")
+        IrOperator.Lt -> Llvm.buildICmp(builder, IntPredicate.SLT, lhs, rhs, "lttmp")
+        else -> {
+            throw Exception("IR codegen: unsupported binary operator")
+        }
+    }
+}

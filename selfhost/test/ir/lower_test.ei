@@ -487,7 +487,7 @@ test "selfhost ir: lowers method scope, sibling calls and field assignment" {
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
     expectLowerError("fun f(): Int = true", "unsupported expression")
-    expectLowerError("fun f(a: Int): Int = a / 2", "unsupported binary operator")
+    expectLowerError("fun f(a: Int): Int = a > 2", "unsupported binary operator")
     expectLowerError("fun f(a: Int): Int {\nfor (a) { it }\nreturn a\n}", "unsupported statement")
     expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
     expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
@@ -506,4 +506,154 @@ test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("enum Mode { A }\nfun f(m: Mode): Int = when (m) {\nMode.B -> 1\nelse -> 2\n}", "unknown enum variant 'Mode.B'")
     expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
     expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")
+}
+
+test "selfhost ir: lowers contracts, vtables and virtual dispatch" {
+    val module = lowerProgram(parse("contract GoldenShape {\nfun goldenArea(): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\n}\ntype GoldenTri(val b: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = (b * h) / 2\n}\nfun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()\nfun call(): Int = GoldenTotal(GoldenRect(2, 3), GoldenTri(4, 5))\nfun upcast(): GoldenShape = GoldenRect(1, 2)\nfun localUpcast(): Int {\nval s: GoldenShape = GoldenRect(3, 4)\nreturn s.goldenArea()\n}"))
+    assert(module.contracts.size() == 1)
+    val contractDecl = module.contracts.get(0)
+    assert(contractDecl.name == "GoldenShape")
+    assert(contractDecl.methods.size() == 1)
+    assert(contractDecl.methods.get(0).name == "goldenArea")
+    assert(contractDecl.methods.get(0).paramTypes.size() == 0)
+    assert(contractDecl.methods.get(0).returnType.label() == "Int")
+
+    assert(module.vtables.size() == 2)
+    val rectVtable = module.vtables.get(0)
+    assert(rectVtable.typeName == "GoldenRect")
+    assert(rectVtable.contractName == "GoldenShape")
+    assert(rectVtable.methodNames.size() == 1)
+    assert(rectVtable.methodNames.get(0) == "goldenArea")
+    assert(module.vtables.get(1).typeName == "GoldenTri")
+
+    assert(module.functions.size() == 6)
+    val total = module.functions.get(2)
+    assert(total.name == "GoldenTotal")
+    assert(total.paramTypes.size() == 2)
+    assert(total.paramTypes.get(0).label() == "GoldenShape")
+    assert(total.paramTypes.get(1).label() == "GoldenShape")
+    val totalRet = total.body.get(0)
+    val totalValue = totalRet.value
+    if (totalValue != null) {
+        assert(totalValue.kind == IrExprKind.Binary)
+        val left = totalValue.left
+        val right = totalValue.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.VirtualCall)
+            assert(left.contractName == "GoldenShape")
+            assert(left.methodName == "goldenArea")
+            assert(left.methodIndex == 0)
+            assert(left.returnType.label() == "Int")
+            val leftReceiver = left.receiver
+            if (leftReceiver != null) {
+                assert(leftReceiver.kind == IrExprKind.Param)
+                assert(leftReceiver.paramIndex == 0)
+            } else {
+                assert(false)
+            }
+            assert(right.kind == IrExprKind.VirtualCall)
+            val rightReceiver = right.receiver
+            if (rightReceiver != null) {
+                assert(rightReceiver.paramIndex == 1)
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val call = module.functions.get(3)
+    val callRet = call.body.get(0)
+    val callValue = callRet.value
+    if (callValue != null) {
+        assert(callValue.kind == IrExprKind.Call)
+        assert(callValue.callName == "GoldenTotal_GoldenShape_GoldenShape")
+        assert(callValue.args.size() == 2)
+        val firstArg = callValue.args.get(0)
+        assert(firstArg.kind == IrExprKind.CoerceToContract)
+        assert(firstArg.concreteTypeName == "GoldenRect")
+        assert(firstArg.contractName == "GoldenShape")
+        val firstOperand = firstArg.operand
+        if (firstOperand != null) {
+            assert(firstOperand.kind == IrExprKind.Call)
+            assert(firstOperand.callName == "GoldenRect")
+        } else {
+            assert(false)
+        }
+        val secondArg = callValue.args.get(1)
+        assert(secondArg.kind == IrExprKind.CoerceToContract)
+        assert(secondArg.concreteTypeName == "GoldenTri")
+    } else {
+        assert(false)
+    }
+
+    val upcast = module.functions.get(4)
+    val upcastRet = upcast.body.get(0)
+    val upcastValue = upcastRet.value
+    if (upcastValue != null) {
+        assert(upcastValue.kind == IrExprKind.CoerceToContract)
+        assert(upcastValue.concreteTypeName == "GoldenRect")
+        assert(upcastValue.contractName == "GoldenShape")
+    } else {
+        assert(false)
+    }
+
+    val localUpcast = module.functions.get(5)
+    val decl = localUpcast.body.get(0)
+    assert(decl.kind == IrStmtKind.VarDecl)
+    val declValue = decl.value
+    if (declValue != null) {
+        assert(declValue.kind == IrExprKind.CoerceToContract)
+    } else {
+        assert(false)
+    }
+
+    expectLowerError("type P(val x: Int) : Missing {\nimplement fun f(): Int = x\n}\nfun g(): Int = 1", "unknown contract 'Missing'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun other(): Int = x\n}\nfun g(): Int = 1", "must implement contract method 'Shape.area'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.missing()", "unknown method 'missing' on 'Shape'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\ntype Other(val x: Int)\nfun f(s: Shape): Int = s.area()\nfun g(o: Other): Int = f(o)", "does not implement contract 'Shape'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.area(1)", "expects 0 argument(s), got 1")
+}
+
+
+test "selfhost ir: lowers when expressions with contract and named types" {
+    val contractModule = lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\n}\nfun make(x: Int): Shape = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}"))
+    assert(contractModule.functions.size() == 2)
+    val makeFn = contractModule.functions.get(1)
+    assert(makeFn.name == "make")
+    assert(makeFn.returnType.label() == "Shape")
+    val makeRet = makeFn.body.get(0)
+    val whenExpr = makeRet.value
+    if (whenExpr != null) {
+        assert(whenExpr.kind == IrExprKind.When)
+        assert(whenExpr.returnType.label() == "Shape")
+        assert(whenExpr.arms.size() == 2)
+        val firstResult = whenExpr.arms.get(0).result
+        if (firstResult != null) {
+            assert(firstResult.kind == IrExprKind.CoerceToContract)
+            assert(firstResult.concreteTypeName == "Rect")
+            assert(firstResult.contractName == "Shape")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val namedModule = lowerProgram(parse("type Rect(val w: Int)\nfun make(x: Int): Rect = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}"))
+    assert(namedModule.functions.size() == 1)
+    val namedFn = namedModule.functions.get(0)
+    assert(namedFn.name == "make")
+    assert(namedFn.returnType.label() == "Rect")
+    val namedRet = namedFn.body.get(0)
+    val namedWhen = namedRet.value
+    if (namedWhen != null) {
+        assert(namedWhen.kind == IrExprKind.When)
+        assert(namedWhen.returnType.label() == "Rect")
+    } else {
+        assert(false)
+    }
 }

@@ -2,22 +2,64 @@ import { Standard } from "std.core"
 import { Exception } from "std.exceptions"
 import { Llvm } from ".backend.llvm"
 import {
+    IrContract,
     IrEnum,
     IrFunction,
     IrStruct,
     IrType,
     IrTypeKind,
+    IrVtable,
     irMangledFunctionName
 } from ".ir.module"
+
+fun fatPointerType(ctx: Pointer): Pointer {
+    val ptrTy = Llvm.pointerType(ctx)
+    val elements = Standard.gcMalloc(16)
+    Standard.storeInt64(elements, ptrTy as Int)
+    Standard.storeInt64(elements + 8, ptrTy as Int)
+    return Llvm.structType(ctx, elements, 2)
+}
 
 fun llvmTypeFor(ctx: Pointer, i64: Pointer, ty: IrType): Pointer {
     return when (ty.kind) {
         IrTypeKind.IntType -> i64
         IrTypeKind.EnumType, IrTypeKind.NamedType -> Llvm.pointerType(ctx)
+        IrTypeKind.ContractType -> fatPointerType(ctx)
         else -> {
             throw Exception("IR codegen: unsupported type")
         }
     }
+}
+
+fun contractVtableType(ctx: Pointer, contractDecl: IrContract): Pointer {
+    val count = contractDecl.methods.size()
+    val ptrTy = Llvm.pointerType(ctx)
+    val elements = Standard.gcMalloc(count * 8 + 8)
+    repeat(count) { i ->
+        Standard.storeInt64(elements + i * 8, ptrTy as Int)
+    }
+    return Llvm.structType(ctx, elements, count)
+}
+
+fun emitIrVtable(ctx: Pointer, mod: Pointer, vtable: IrVtable): Void {
+    val count = vtable.methodNames.size()
+    val ptrTy = Llvm.pointerType(ctx)
+    val elements = Standard.gcMalloc(count * 8 + 8)
+    val values = Standard.gcMalloc(count * 8 + 8)
+    for (vtable.methodNames) { i, methodName ->
+        val methodSymbol = "${vtable.typeName}_${methodName}"
+        val fn = Llvm.getNamedFunction(mod, methodSymbol)
+        if (fn == null) {
+            throw Exception("IR codegen: unknown vtable method '${methodSymbol}'")
+        }
+        Standard.storeInt64(elements + i * 8, ptrTy as Int)
+        Standard.storeInt64(values + i * 8, fn as Int)
+    }
+    val vtableTy = Llvm.structType(ctx, elements, count)
+    val initializer = Llvm.constStruct(ctx, values, count)
+    val global = Llvm.addGlobal(mod, vtableTy, "${vtable.typeName}_${vtable.contractName}_vtable")
+    Llvm.setInitializer(global, initializer)
+    Llvm.setGlobalConstant(global, 1)
 }
 
 fun ensureGcMalloc(ctx: Pointer, mod: Pointer, i64: Pointer): Pointer {

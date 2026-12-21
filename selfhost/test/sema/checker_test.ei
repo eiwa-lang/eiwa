@@ -120,3 +120,19 @@ test "selfhost checker: enum declarations and variants" {
     expectTypeError("enum Bad: Void { }\nfun f(): Int = 1", "Unsupported value type for enum 'Bad'")
     checkSource("enum Empty: Int { }\nfun f(): Int = 1")
 }
+
+test "selfhost checker: contracts, conformance and virtual dispatch" {
+    checkSource("contract GoldenShape {\nfun goldenArea(): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\n}\ntype GoldenTri(val b: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = (b * h) / 2\n}\nfun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()\nfun call(): Int = GoldenTotal(GoldenRect(2, 3), GoldenTri(4, 5))\nfun direct(r: GoldenRect): Int = r.goldenArea()")
+
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Missing {\nimplement fun area(): Int = x\n}\nfun f(): Int = 1", "unknown contract 'Missing'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun other(): Int = x\n}\nfun f(): Int = 1", "must implement contract method 'Shape.area'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nfun area(): Int = x\n}\nfun f(): Int = 1", "must be marked 'implement'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun area(k: Int): Int = x + k\n}\nfun f(): Int = 1", "does not match contract method 'Shape.area'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun area(): String = \"x\"\n}\nfun f(): Int = 1", "does not match contract method 'Shape.area'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Other(val x: Int)\nfun f(s: Shape): Int = s.area()\nfun g(o: Other): Int = f(o)", "argument 1 of 'f' expects Shape, got Other")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.missing()", "unknown method 'missing' on 'Shape'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.area(1)", "method 'Shape.area' expects 0 argument(s), got 1")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\nfun f(): Shape = Shape()", "unknown function 'Shape'")
+    checkSource("contract Shape {\nfun area(): Int\n}\ntype P(val x: Int) : Shape {\nimplement fun area(): Int = x\n}\nfun f(p: P): Shape = p\nfun g(s: Shape): Int = s.area()")
+    expectTypeError("type T(val x: Int) {\nimplement fun foo(): Int = x\n}\nfun f(): Int = 1", "not declared in any contract")
+}

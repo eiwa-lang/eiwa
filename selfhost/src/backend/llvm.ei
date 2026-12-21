@@ -1,33 +1,8 @@
 import { NativeLLVM } from ".backend.llvm_native"
 import { Exception } from "std.exceptions"
-import { NativeMemory, NativeString, Standard } from "std.core"
-
-fun copyCString(raw: Pointer?): String {
-    if (raw == null) {
-        return ""
-    }
-    val len = NativeString.strlen(raw)
-    val copy = Standard.gcMalloc(len + 1)
-    Standard.memcpy(copy, raw, len)
-    NativeMemory.writeByte(copy, len, 0)
-    return String(copy, len)
-}
-
-fun copyAndDisposeMessage(raw: Pointer?): String {
-    val s = copyCString(raw)
-    if (raw != null) {
-        NativeLLVM.disposeMessage(raw)
-    }
-    return s
-}
-
-fun copyAndDisposeErrorMessage(raw: Pointer?): String {
-    val s = copyCString(raw)
-    if (raw != null) {
-        NativeLLVM.disposeErrorMessage(raw)
-    }
-    return s
-}
+import { LlvmAttrs } from ".backend.llvm.attrs"
+import { copyAndDisposeMessage } from ".backend.llvm.support"
+import { LlvmTarget } from ".backend.llvm.target"
 
 enum IntPredicate: Int {
     EQ = 32,
@@ -103,7 +78,6 @@ enum CodeGenFileType: Int {
 object Llvm {
     val attributeReturnIndex: Int = 0
     val attributeFunctionIndex: Int = -1
-    var targetsInitialized: Bool = false
 
     fun contextCreate(): Pointer = NativeLLVM.contextCreate()
 
@@ -125,15 +99,32 @@ object Llvm {
 
     fun pointerType(ctx: Pointer): Pointer = NativeLLVM.pointerTypeInContext(ctx, 0)
 
-    fun structType(ctx: Pointer, elements: Pointer, count: Int, packed: Int = 0): Pointer = NativeLLVM.structTypeInContext(ctx, elements, count, packed)
+    fun structType(
+        ctx: Pointer,
+        elements: Pointer,
+        count: Int,
+        packed: Int = 0
+    ): Pointer = NativeLLVM.structTypeInContext(ctx, elements, count, packed)
 
     fun structCreateNamed(ctx: Pointer, name: String): Pointer = NativeLLVM.structCreateNamed(ctx, name)
 
-    fun setStructBody(structTy: Pointer, elements: Pointer, count: Int, packed: Int = 0): Void = NativeLLVM.structSetBody(structTy, elements, count, packed)
+    fun setStructBody(
+        structTy: Pointer,
+        elements: Pointer,
+        count: Int,
+        packed: Int = 0
+    ): Void = NativeLLVM.structSetBody(structTy, elements, count, packed)
 
     fun constNull(ty: Pointer): Pointer = NativeLLVM.constNull(ty)
 
-    fun constStruct(ctx: Pointer, values: Pointer, count: Int, packed: Int = 0): Pointer = NativeLLVM.constStructInContext(ctx, values, count, packed)
+    fun getUndef(ty: Pointer): Pointer = NativeLLVM.getUndef(ty)
+
+    fun constStruct(
+        ctx: Pointer,
+        values: Pointer,
+        count: Int,
+        packed: Int = 0
+    ): Pointer = NativeLLVM.constStructInContext(ctx, values, count, packed)
 
     fun arrayType(elementType: Pointer, count: Int): Pointer = NativeLLVM.arrayType2(elementType, count)
 
@@ -149,7 +140,12 @@ object Llvm {
 
     fun globalValueType(value: Pointer): Pointer = NativeLLVM.globalGetValueType(value)
 
-    fun functionType(ret: Pointer, params: Pointer?, count: Int, vararg: Int = 0): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
+    fun functionType(
+        ret: Pointer,
+        params: Pointer?,
+        count: Int,
+        vararg: Int = 0
+    ): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
 
     fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer = NativeLLVM.addFunction(mod, name, fnTy)
 
@@ -171,27 +167,100 @@ object Llvm {
 
     fun setInitializer(global: Pointer, value: Pointer): Void = NativeLLVM.setInitializer(global, value)
 
-    fun buildAlloca(builder: Pointer, ty: Pointer, name: String = ""): Pointer = NativeLLVM.buildAlloca(builder, ty, name)
+    fun setGlobalConstant(global: Pointer, isConstant: Int): Void = NativeLLVM.setGlobalConstant(global, isConstant)
 
-    fun buildLoad(builder: Pointer, ty: Pointer, ptr: Pointer, name: String = ""): Pointer = NativeLLVM.buildLoad2(builder, ty, ptr, name)
+    fun buildAlloca(
+        builder: Pointer,
+        ty: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAlloca(builder, ty, name)
+
+    fun buildLoad(
+        builder: Pointer,
+        ty: Pointer,
+        ptr: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildLoad2(builder, ty, ptr, name)
 
     fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
 
-    fun buildCall(builder: Pointer, fnTy: Pointer, fn: Pointer, args: Pointer?, count: Int, name: String = ""): Pointer = NativeLLVM.buildCall2(builder, fnTy, fn, args, count, name)
+    fun buildCall(
+        builder: Pointer,
+        fnTy: Pointer,
+        fn: Pointer,
+        args: Pointer?,
+        count: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildCall2(builder, fnTy, fn, args, count, name)
 
-    fun buildStructGEP(builder: Pointer, ty: Pointer, ptr: Pointer, index: Int, name: String = ""): Pointer = NativeLLVM.buildStructGEP2(builder, ty, ptr, index, name)
+    fun buildStructGEP(
+        builder: Pointer,
+        ty: Pointer,
+        ptr: Pointer,
+        index: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildStructGEP2(builder, ty, ptr, index, name)
 
-    fun buildExtract(builder: Pointer, agg: Pointer, index: Int, name: String = ""): Pointer = NativeLLVM.buildExtractValue(builder, agg, index, name)
+    fun buildGEP(
+        builder: Pointer,
+        ty: Pointer,
+        ptr: Pointer,
+        indices: Pointer,
+        count: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildGEP2(builder, ty, ptr, indices, count, name)
 
-    fun buildInsert(builder: Pointer, agg: Pointer, value: Pointer, index: Int, name: String = ""): Pointer = NativeLLVM.buildInsertValue(builder, agg, value, index, name)
+    fun buildExtract(
+        builder: Pointer,
+        agg: Pointer,
+        index: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildExtractValue(builder, agg, index, name)
 
-    fun buildAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
+    fun buildInsert(
+        builder: Pointer,
+        agg: Pointer,
+        value: Pointer,
+        index: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildInsertValue(builder, agg, value, index, name)
 
-    fun buildSub(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildSub(builder, lhs, rhs, name)
+    fun buildAdd(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
 
-    fun buildMul(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildMul(builder, lhs, rhs, name)
+    fun buildSub(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSub(builder, lhs, rhs, name)
 
-    fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildSRem(builder, lhs, rhs, name)
+    fun buildMul(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildMul(builder, lhs, rhs, name)
+
+    fun buildSRem(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSRem(builder, lhs, rhs, name)
+
+    fun buildSDiv(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSDiv(builder, lhs, rhs, name)
+
+    fun getInsertBlock(builder: Pointer): Pointer? = NativeLLVM.getInsertBlock(builder)
 
     fun hasTerminator(builder: Pointer): Bool {
         val block = NativeLLVM.getInsertBlock(builder)
@@ -226,31 +295,85 @@ object Llvm {
         return slot
     }
 
-    fun buildNot(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildNot(builder, value, name)
+    fun buildNot(
+        builder: Pointer,
+        value: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildNot(builder, value, name)
 
-    fun buildAnd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAnd(builder, lhs, rhs, name)
+    fun buildAnd(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAnd(builder, lhs, rhs, name)
 
-    fun buildOr(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildOr(builder, lhs, rhs, name)
+    fun buildOr(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildOr(builder, lhs, rhs, name)
 
-    fun buildXor(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildXor(builder, lhs, rhs, name)
+    fun buildXor(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildXor(builder, lhs, rhs, name)
 
-    fun buildShl(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildShl(builder, lhs, rhs, name)
+    fun buildShl(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildShl(builder, lhs, rhs, name)
 
-    fun buildAShr(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildAShr(builder, lhs, rhs, name)
+    fun buildAShr(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAShr(builder, lhs, rhs, name)
 
-    fun buildICmp(builder: Pointer, predicate: IntPredicate, lhs: Pointer, rhs: Pointer, name: String = ""): Pointer = NativeLLVM.buildICmp(builder, predicate.value, lhs, rhs, name)
+    fun buildICmp(
+        builder: Pointer,
+        predicate: IntPredicate,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildICmp(builder, predicate.value, lhs, rhs, name)
 
     fun buildBr(builder: Pointer, dest: Pointer): Pointer = NativeLLVM.buildBr(builder, dest)
 
-    fun buildCondBr(builder: Pointer, cond: Pointer, thenBlock: Pointer, elseBlock: Pointer): Pointer = NativeLLVM.buildCondBr(builder, cond, thenBlock, elseBlock)
+    fun buildCondBr(
+        builder: Pointer,
+        cond: Pointer,
+        thenBlock: Pointer,
+        elseBlock: Pointer
+    ): Pointer = NativeLLVM.buildCondBr(builder, cond, thenBlock, elseBlock)
 
     fun buildPhi(builder: Pointer, ty: Pointer, name: String = ""): Pointer = NativeLLVM.buildPhi(builder, ty, name)
 
-    fun addIncoming(phi: Pointer, values: Pointer, blocks: Pointer, count: Int): Void = NativeLLVM.addIncoming(phi, values, blocks, count)
+    fun addIncoming(
+        phi: Pointer,
+        values: Pointer,
+        blocks: Pointer,
+        count: Int
+    ): Void = NativeLLVM.addIncoming(phi, values, blocks, count)
 
-    fun buildSwitch(builder: Pointer, value: Pointer, defaultBlock: Pointer, cases: Int): Pointer = NativeLLVM.buildSwitch(builder, value, defaultBlock, cases)
+    fun buildSwitch(
+        builder: Pointer,
+        value: Pointer,
+        defaultBlock: Pointer,
+        cases: Int
+    ): Pointer = NativeLLVM.buildSwitch(builder, value, defaultBlock, cases)
 
-    fun addCase(switchInst: Pointer, onValue: Pointer, destBlock: Pointer): Void = NativeLLVM.addCase(switchInst, onValue, destBlock)
+    fun addCase(
+        switchInst: Pointer,
+        onValue: Pointer,
+        destBlock: Pointer
+    ): Void = NativeLLVM.addCase(switchInst, onValue, destBlock)
 
     fun buildRet(builder: Pointer, value: Pointer): Pointer = NativeLLVM.buildRet(builder, value)
 
@@ -286,142 +409,90 @@ object Llvm {
         return null
     }
 
-    fun enumAttributeKind(name: String): Int = NativeLLVM.getEnumAttributeKindForName(name, name.length)
+    fun enumAttributeKind(name: String): Int = LlvmAttrs.enumAttributeKind(name)
 
-    fun enumAttribute(ctx: Pointer, kindId: Int, value: Int = 0): Pointer {
-        if (kindId == 0) {
-            throw Exception("Unknown LLVM enum attribute kind")
-        }
-        return NativeLLVM.createEnumAttribute(ctx, kindId, value)
-    }
+    fun enumAttribute(ctx: Pointer, kindId: Int, value: Int = 0): Pointer = LlvmAttrs.enumAttribute(ctx, kindId, value)
 
-    fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = NativeLLVM.createStringAttribute(ctx, key, key.length, value, value.length)
+    fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = LlvmAttrs.stringAttribute(ctx, key, value)
 
-    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, index, attr)
+    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = LlvmAttrs.addAttributeAtIndex(fn, index, attr)
 
-    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, paramIndex + 1, attr)
+    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = LlvmAttrs.addParamAttribute(fn, paramIndex, attr)
 
-    fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, -1, attr)
+    fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = LlvmAttrs.addFunctionAttribute(fn, attr)
 
-    fun buildAtomicRMW(builder: Pointer, op: AtomicRMWOp, ptr: Pointer, value: Pointer, ordering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicRMW(builder, op.value, ptr, value, ordering.value, if (singleThread) 1 else 0)
+    fun buildAtomicRMW(
+        builder: Pointer,
+        op: AtomicRMWOp,
+        ptr: Pointer,
+        value: Pointer,
+        ordering: AtomicOrdering,
+        singleThread: Bool = false
+    ): Pointer = LlvmAttrs.buildAtomicRMW(builder, op.value, ptr, value, ordering.value, if (singleThread) 1 else 0)
 
-    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: AtomicOrdering, failureOrdering: AtomicOrdering, singleThread: Bool = false): Pointer = NativeLLVM.buildAtomicCmpXchg(builder, ptr, cmp, newVal, successOrdering.value, failureOrdering.value, if (singleThread) 1 else 0)
+    fun buildAtomicCmpXchg(
+        builder: Pointer,
+        ptr: Pointer,
+        cmp: Pointer,
+        newVal: Pointer,
+        successOrdering: AtomicOrdering,
+        failureOrdering: AtomicOrdering,
+        singleThread: Bool = false
+    ): Pointer = LlvmAttrs.buildAtomicCmpXchg(
+        builder,
+        ptr,
+        cmp,
+        newVal,
+        successOrdering.value,
+        failureOrdering.value,
+        if (singleThread) 1 else 0
+    )
 
-    fun initializeTargets(): Void {
-        if (Llvm.targetsInitialized) {
-            return
-        }
-        NativeLLVM.initAArch64TargetInfo()
-        NativeLLVM.initAArch64Target()
-        NativeLLVM.initAArch64TargetMC()
-        NativeLLVM.initAArch64AsmPrinter()
-        NativeLLVM.initAArch64AsmParser()
-        NativeLLVM.initX86TargetInfo()
-        NativeLLVM.initX86Target()
-        NativeLLVM.initX86TargetMC()
-        NativeLLVM.initX86AsmPrinter()
-        NativeLLVM.initX86AsmParser()
-        Llvm.targetsInitialized = true
-    }
+    fun initializeTargets(): Void = LlvmTarget.initializeTargets()
 
-    fun defaultTargetTriple(): String = copyAndDisposeMessage(NativeLLVM.getDefaultTargetTriple())
+    fun defaultTargetTriple(): String = LlvmTarget.defaultTargetTriple()
 
-    fun hostCPUName(): String = copyAndDisposeMessage(NativeLLVM.getHostCPUName())
+    fun hostCPUName(): String = LlvmTarget.hostCPUName()
 
-    fun hostCPUFeatures(): String = copyAndDisposeMessage(NativeLLVM.getHostCPUFeatures())
+    fun hostCPUFeatures(): String = LlvmTarget.hostCPUFeatures()
 
-    fun targetFromTriple(triple: String): Pointer {
-        val targetSlot = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val errSlot = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val rc = NativeLLVM.getTargetFromTriple(triple, targetSlot.ptr, errSlot.ptr)
-        if (rc != 0) {
-            val msg = errSlot.get()
-            if (msg != 0) {
-                throw Exception("LLVM target error: ${copyAndDisposeMessage(msg as Pointer)}")
-            }
-            throw Exception("LLVM target error for triple")
-        }
-        return targetSlot.get() as Pointer
-    }
+    fun targetFromTriple(triple: String): Pointer = LlvmTarget.targetFromTriple(triple)
 
-    fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, optLevel: CodeGenOptLevel = CodeGenOptLevel.NONE, relocMode: RelocMode = RelocMode.DEFAULT, codeModel: CodeModel = CodeModel.DEFAULT): Pointer {
-        val tm = NativeLLVM.createTargetMachine(target, triple, cpu, features, optLevel.value, relocMode.value, codeModel.value)
-        if (tm == null) {
-            throw Exception("Failed to create LLVM target machine")
-        }
-        return tm
-    }
+    fun createTargetMachine(
+        target: Pointer,
+        triple: String,
+        cpu: String,
+        features: String,
+        optLevel: CodeGenOptLevel = CodeGenOptLevel.NONE,
+        relocMode: RelocMode = RelocMode.DEFAULT,
+        codeModel: CodeModel = CodeModel.DEFAULT
+    ): Pointer = LlvmTarget.createTargetMachine(target, triple, cpu, features, optLevel.value, relocMode.value, codeModel.value)
 
-    fun disposeTargetMachine(tm: Pointer): Void = NativeLLVM.disposeTargetMachine(tm)
+    fun disposeTargetMachine(tm: Pointer): Void = LlvmTarget.disposeTargetMachine(tm)
 
-    fun createTargetDataLayout(tm: Pointer): Pointer = NativeLLVM.createTargetDataLayout(tm)
+    fun createTargetDataLayout(tm: Pointer): Pointer = LlvmTarget.createTargetDataLayout(tm)
 
-    fun disposeTargetData(td: Pointer): Void = NativeLLVM.disposeTargetData(td)
+    fun disposeTargetData(td: Pointer): Void = LlvmTarget.disposeTargetData(td)
 
-    fun copyStringRepOfTargetData(td: Pointer): String = copyAndDisposeMessage(NativeLLVM.copyStringRepOfTargetData(td))
+    fun copyStringRepOfTargetData(td: Pointer): String = LlvmTarget.copyStringRepOfTargetData(td)
 
-    fun setTarget(mod: Pointer, triple: String): Void = NativeLLVM.setTarget(mod, triple)
+    fun setTarget(mod: Pointer, triple: String): Void = LlvmTarget.setTarget(mod, triple)
 
-    fun setDataLayout(mod: Pointer, layout: String): Void = NativeLLVM.setDataLayout(mod, layout)
+    fun setDataLayout(mod: Pointer, layout: String): Void = LlvmTarget.setDataLayout(mod, layout)
 
-    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: CodeGenFileType): String? {
-        val err = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val rc = NativeLLVM.targetMachineEmitToFile(tm, mod, path, fileType.value, err.ptr)
-        if (rc != 0) {
-            val msg = err.get()
-            if (msg == 0) {
-                return "LLVM object emission failed"
-            }
-            return copyAndDisposeMessage(msg as Pointer)
-        }
-        return null
-    }
+    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: CodeGenFileType): String? = LlvmTarget.emitToFile(tm, mod, path, fileType.value)
 
-    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer?): String? {
-        val options = NativeLLVM.createPassBuilderOptions()
-        val err = NativeLLVM.runPasses(mod, pipeline, tm, options)
-        NativeLLVM.disposePassBuilderOptions(options)
-        if (err == null) {
-            return null
-        }
-        val raw = NativeLLVM.getErrorMessage(err)
-        if (raw == null) {
-            return "LLVM pass pipeline failed"
-        }
-        return copyAndDisposeErrorMessage(raw)
-    }
+    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer?): String? = LlvmTarget.runPasses(mod, pipeline, tm)
 
-    fun linkInMCJIT(): Void = NativeLLVM.linkInMCJIT()
+    fun linkInMCJIT(): Void = LlvmTarget.linkInMCJIT()
 
-    fun createExecutionEngine(mod: Pointer): Pointer {
-        val eeSlot = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val errSlot = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val rc = NativeLLVM.createExecutionEngineForModule(eeSlot.ptr, mod, errSlot.ptr)
-        if (rc != 0) {
-            val msg = errSlot.get()
-            if (msg != 0) {
-                throw Exception("LLVM JIT error: ${copyAndDisposeMessage(msg as Pointer)}")
-            }
-            throw Exception("LLVM JIT creation failed")
-        }
-        return eeSlot.get() as Pointer
-    }
+    fun createExecutionEngine(mod: Pointer): Pointer = LlvmTarget.createExecutionEngine(mod)
 
-    fun functionAddress(ee: Pointer, name: String): Int = NativeLLVM.getFunctionAddress(ee, name)
+    fun functionAddress(ee: Pointer, name: String): Int = LlvmTarget.functionAddress(ee, name)
 
-    fun globalValueAddress(ee: Pointer, name: String): Int = NativeLLVM.getGlobalValueAddress(ee, name)
+    fun globalValueAddress(ee: Pointer, name: String): Int = LlvmTarget.globalValueAddress(ee, name)
 
-    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = NativeLLVM.addGlobalMapping(ee, global, addr)
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = LlvmTarget.addGlobalMapping(ee, global, addr)
 
-    fun disposeExecutionEngine(ee: Pointer): Void = NativeLLVM.disposeExecutionEngine(ee)
+    fun disposeExecutionEngine(ee: Pointer): Void = LlvmTarget.disposeExecutionEngine(ee)
 }

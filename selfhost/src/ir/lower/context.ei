@@ -2,15 +2,22 @@ import { List, MutableList, MutableMap } from "std.collections"
 import { Exception } from "std.exceptions"
 import { Param, Stmt } from ".frontend.ast"
 import {
+    IrContract,
+    IrContractMethod,
     IrEnum,
     IrExpr,
     IrField,
     IrStmt,
     IrStruct,
     IrType,
+    IrVtable,
+    contractIrType,
+    enumIrType,
+    intIrType,
     irFieldAccess,
     irLocal,
-    irParam
+    irParam,
+    namedIrType
 } from ".ir.module"
 
 type IrLocal(val name: String, val index: Int, val depth: Int, val typeName: String = "")
@@ -27,7 +34,10 @@ type IrLowerer(
     var locals: MutableList<IrLocal>,
     var depth: Int,
     var nextIndex: Int,
-    val lowerBlock: (List<Stmt>, IrLowerer, MutableList<IrStmt>) -> Void
+    val lowerBlock: (List<Stmt>, IrLowerer, MutableList<IrStmt>) -> Void,
+    val contracts: List<IrContract> = [],
+    val vtables: List<IrVtable> = [],
+    val currentReturnType: String = ""
 ) {
     fun pushScope(): Void {
         depth = depth + 1
@@ -50,7 +60,14 @@ type IrLowerer(
     fun declare(name: String, typeName: String = ""): Int {
         val index = nextIndex
         nextIndex = nextIndex + 1
-        locals.add(IrLocal(name, index, depth, typeName))
+        locals.add(
+            IrLocal(
+                name = name,
+                index = index,
+                depth = depth,
+                typeName = typeName
+            )
+        )
         return index
     }
 
@@ -100,7 +117,13 @@ type IrLowerer(
             if (structDecl != null) {
                 for (structDecl.fields) { i, field ->
                     if (field.name == name) {
-                        return irFieldAccess(irParam(0), currentType, field.name, i, field.ty)
+                        return irFieldAccess(
+                            receiver = irParam(0),
+                            structName = currentType,
+                            fieldName = field.name,
+                            fieldIndex = i,
+                            fieldType = field.ty
+                        )
                     }
                 }
                 throw Exception("IR lowering: unknown local, parameter or field '${name}' at ${line}:${col}")
@@ -135,6 +158,67 @@ fun findFieldIndex(structDecl: IrStruct, name: String): Int {
         }
     }
     return -1
+}
+
+fun isDeclaredEnum(name: String, enums: List<IrEnum>): Bool {
+    for (enums) { enumDecl ->
+        if (enumDecl.name == name) {
+            return true
+        }
+    }
+    return false
+}
+
+fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>, contracts: List<IrContract>, line: Int, col: Int): IrType {
+    if (typeName == "Int") {
+        return intIrType()
+    }
+    if (isDeclaredEnum(typeName, enums)) {
+        return enumIrType(typeName)
+    }
+    if (findContract(typeName, contracts) != null) {
+        return contractIrType(typeName)
+    }
+    if (typeNames.contains(typeName)) {
+        return namedIrType(typeName)
+    }
+    throw Exception("IR lowering only supports Int, enum, type or contract yet: unknown type '${typeName}' at ${line}:${col}")
+}
+
+fun findContract(name: String, contracts: List<IrContract>): IrContract? {
+    for (contracts) { contractDecl ->
+        if (contractDecl.name == name) {
+            return contractDecl
+        }
+    }
+    return null
+}
+
+fun findContractMethodIndex(contractDecl: IrContract, name: String): Int {
+    for (contractDecl.methods) { i, method ->
+        if (method.name == name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fun findContractMethod(contractDecl: IrContract, name: String): IrContractMethod? {
+    for (contractDecl.methods) { method ->
+        if (method.name == name) {
+            return method
+        }
+    }
+    return null
+}
+
+fun findVtable(typeName: String, contractName: String, vtables: List<IrVtable>): IrVtable? {
+    for (vtables) { vtable ->
+        if (vtable.typeName == typeName && vtable.contractName == contractName) {
+            return vtable
+        }
+    }
+    return null
 }
 
 fun findParam(name: String, params: List<Param>): Int {

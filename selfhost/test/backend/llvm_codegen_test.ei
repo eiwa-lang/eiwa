@@ -157,3 +157,38 @@ test "selfhost codegen: disposes LLVM handles when emission fails" {
     val good = LlvmCodegen.emit(lowerProgram(parse("fun f(): Int = 1")))
     assert(good.indexOf("define i64 @f()") >= 0)
 }
+
+
+test "selfhost codegen: contract_dispatch golden parity" {
+    val module = lowerProgram(parse("contract GoldenShape {\nfun goldenArea(): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\n}\ntype GoldenTri(val b: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = (b * h) / 2\n}\nfun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 5)
+    assert(countOccurrences(ir, "@GoldenRect_GoldenShape_vtable = constant { ptr } { ptr @GoldenRect_goldenArea }") == 1)
+    assert(countOccurrences(ir, "@GoldenTri_GoldenShape_vtable = constant { ptr } { ptr @GoldenTri_goldenArea }") == 1)
+    val expected = "define i64 @GoldenTotal_GoldenShape_GoldenShape({ ptr, ptr } %0, { ptr, ptr } %1) {\nentry:\n  %fat_data = extractvalue { ptr, ptr } %0, 0\n  %fat_vtable = extractvalue { ptr, ptr } %0, 1\n  %fat_data1 = extractvalue { ptr, ptr } %0, 0\n  %is_vt_null = icmp eq ptr %fat_vtable, null\n  br i1 %is_vt_null, label %vt_null, label %vt_ok\n\nvt_ok:                                            ; preds = %entry\n  %vtable_slot_gep = getelementptr { ptr }, ptr %fat_vtable, i32 0, i32 0\n  %vtable_fn_ptr = load ptr, ptr %vtable_slot_gep, align 8\n  %is_fn_null = icmp eq ptr %vtable_fn_ptr, null\n  br i1 %is_fn_null, label %vt_null, label %vt_call\n\nvt_call:                                          ; preds = %vt_ok\n  %vcall_tmp = call i64 %vtable_fn_ptr(ptr %fat_data1)\n  br label %vt_merge\n\nvt_null:                                          ; preds = %vt_ok, %entry\n  br label %vt_merge\n\nvt_merge:                                         ; preds = %vt_null, %vt_call\n  %vcall_res = phi i64 [ %vcall_tmp, %vt_call ], [ 0, %vt_null ]\n  %fat_data2 = extractvalue { ptr, ptr } %1, 0\n  %fat_vtable3 = extractvalue { ptr, ptr } %1, 1\n  %fat_data4 = extractvalue { ptr, ptr } %1, 0\n  %is_vt_null9 = icmp eq ptr %fat_vtable3, null\n  br i1 %is_vt_null9, label %vt_null7, label %vt_ok5\n\nvt_ok5:                                           ; preds = %vt_merge\n  %vtable_slot_gep10 = getelementptr { ptr }, ptr %fat_vtable3, i32 0, i32 0\n  %vtable_fn_ptr11 = load ptr, ptr %vtable_slot_gep10, align 8\n  %is_fn_null12 = icmp eq ptr %vtable_fn_ptr11, null\n  br i1 %is_fn_null12, label %vt_null7, label %vt_call6\n\nvt_call6:                                         ; preds = %vt_ok5\n  %vcall_tmp13 = call i64 %vtable_fn_ptr11(ptr %fat_data4)\n  br label %vt_merge8\n\nvt_null7:                                         ; preds = %vt_ok5, %vt_merge\n  br label %vt_merge8\n\nvt_merge8:                                        ; preds = %vt_null7, %vt_call6\n  %vcall_res14 = phi i64 [ %vcall_tmp13, %vt_call6 ], [ 0, %vt_null7 ]\n  %addtmp = add i64 %vcall_res, %vcall_res14\n  ret i64 %addtmp\n}\n"
+    assert(countOccurrences(ir, expected) == 1)
+
+    val callIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int, val h: Int) : Shape {\nimplement fun area(): Int = w * h\n}\nfun total(s: Shape): Int = s.area()\nfun call(): Int = total(Rect(2, 3))")))
+    val expectedCall = "define i64 @call() {\nentry:\n  %calltmp = call ptr @Rect(i64 2, i64 3)\n  %fat_data = insertvalue { ptr, ptr } undef, ptr %calltmp, 0\n  %fat_vtable = insertvalue { ptr, ptr } %fat_data, ptr @Rect_Shape_vtable, 1\n  %calltmp1 = call i64 @total_Shape({ ptr, ptr } %fat_vtable)\n  ret i64 %calltmp1\n}"
+    assert(countOccurrences(callIr, expectedCall) == 1)
+
+    val multiIr = LlvmCodegen.emit(lowerProgram(parse("contract Pair {\nfun first(): Int\nfun second(): Int\n}\ntype Box(val a: Int, val b: Int) : Pair {\nimplement fun first(): Int = a\nimplement fun second(): Int = b\n}\nfun use(p: Pair): Int = p.second()")))
+    assert(countOccurrences(multiIr, "@Box_Pair_vtable = constant { ptr, ptr } { ptr @Box_first, ptr @Box_second }") == 1)
+    assert(multiIr.indexOf("getelementptr { ptr, ptr }, ptr %fat_vtable, i32 0, i32 1") >= 0)
+    assert(multiIr.indexOf("call i64 %vtable_fn_ptr(ptr %fat_data1)") >= 0)
+
+    val fieldIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\n}\ntype Holder(var s: Shape) {\nfun set(r: Rect): Int {\ns = r\nreturn s.area()\n}\n}")))
+    assert(fieldIr.indexOf("define i64 @Holder_set(ptr %0, ptr %1)") >= 0)
+    assert(fieldIr.indexOf("store { ptr, ptr } %fat_vtable, ptr %s, align 8") >= 0)
+
+    val nestedIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\nfun add(x: Int): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\nimplement fun add(x: Int): Int = w + x\n}\nfun total(s: Shape): Int = s.add(s.area())")))
+    assert(nestedIr.indexOf("define i64 @total_Shape({ ptr, ptr } %0)") >= 0)
+
+    val whenIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\n}\nfun make(x: Int): Shape = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}")))
+    assert(whenIr.indexOf("define { ptr, ptr } @make_Int(i64 %0)") >= 0)
+    assert(whenIr.indexOf("phi { ptr, ptr }") >= 0)
+
+    val namedWhenIr = LlvmCodegen.emit(lowerProgram(parse("type Rect(val w: Int)\nfun make(x: Int): Rect = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}")))
+    assert(namedWhenIr.indexOf("define ptr @make_Int(i64 %0)") >= 0)
+    assert(namedWhenIr.indexOf("phi ptr") >= 0)
+}
