@@ -1,0 +1,20 @@
+@Header("<stdlib.h>")
+lib NativeNullableProbe {
+    fun getenv(name: String): Pointer?
+}
+
+fun envLength(name: String): Int {
+    val raw = NativeNullableProbe.getenv(name)
+    if (raw == null) {
+        return -1
+    }
+    return NativeString.strlen(raw)
+}
+
+test "ffi nullable pointer: missing env is null" {
+    assert(envLength("EIWA_MISSING_ENV_7F3C1A9B") == -1)
+}
+
+test "ffi nullable pointer: narrows after null check" {
+    assert(envLength("PATH") > 0)
+}

@@ -53,10 +53,10 @@ lib NativeLLVM {
     fun arrayType2(elementType: Pointer, count: Int): Pointer
 
     @Alias("LLVMGetNamedFunction")
-    fun getNamedFunction(mod: Pointer, name: String): Pointer
+    fun getNamedFunction(mod: Pointer, name: String): Pointer?
 
     @Alias("LLVMGetNamedGlobal")
-    fun getNamedGlobal(mod: Pointer, name: String): Pointer
+    fun getNamedGlobal(mod: Pointer, name: String): Pointer?
 
     @Alias("LLVMGetAllocatedType")
     fun getAllocatedType(alloca: Pointer): Pointer
@@ -128,19 +128,19 @@ lib NativeLLVM {
     fun buildSRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
 
     @Alias("LLVMGetInsertBlock")
-    fun getInsertBlock(builder: Pointer): Pointer
+    fun getInsertBlock(builder: Pointer): Pointer?
 
     @Alias("LLVMGetBasicBlockTerminator")
-    fun getBasicBlockTerminator(block: Pointer): Pointer
+    fun getBasicBlockTerminator(block: Pointer): Pointer?
 
     @Alias("LLVMGetBasicBlockParent")
-    fun getBasicBlockParent(block: Pointer): Pointer
+    fun getBasicBlockParent(block: Pointer): Pointer?
 
     @Alias("LLVMGetEntryBasicBlock")
-    fun getEntryBasicBlock(fn: Pointer): Pointer
+    fun getEntryBasicBlock(fn: Pointer): Pointer?
 
     @Alias("LLVMGetFirstInstruction")
-    fun getFirstInstruction(block: Pointer): Pointer
+    fun getFirstInstruction(block: Pointer): Pointer?
 
     @Alias("LLVMPositionBuilderBefore")
     fun positionBuilderBefore(builder: Pointer, instr: Pointer): Void
@@ -264,7 +264,7 @@ lib NativeLLVM {
     fun getTargetFromTriple(triple: String, targetOut: Pointer, errOut: Pointer): Int
 
     @Alias("LLVMCreateTargetMachine")
-    fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, @Int32 optLevel: Int, @Int32 relocMode: Int, @Int32 codeModel: Int): Pointer
+    fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, @Int32 optLevel: Int, @Int32 relocMode: Int, @Int32 codeModel: Int): Pointer?
 
     @Alias("LLVMDisposeTargetMachine")
     fun disposeTargetMachine(tm: Pointer): Void
@@ -295,10 +295,10 @@ lib NativeLLVM {
     fun disposePassBuilderOptions(options: Pointer): Void
 
     @Alias("LLVMRunPasses")
-    fun runPasses(mod: Pointer, passes: String, tm: Pointer, options: Pointer): Pointer
+    fun runPasses(mod: Pointer, passes: String, tm: Pointer, options: Pointer): Pointer?
 
     @Alias("LLVMGetErrorMessage")
-    fun getErrorMessage(err: Pointer): Pointer
+    fun getErrorMessage(err: Pointer): Pointer?
 
     @Alias("LLVMDisposeErrorMessage")
     fun disposeErrorMessage(msg: Pointer): Void

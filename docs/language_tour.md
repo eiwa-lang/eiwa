@@ -610,6 +610,22 @@ leaves `id` narrowed below. Member chains never narrow — bind first
 (`val v = this.values.get(k)`). A `?.`/`!!` applied after the narrowing is
 a no-op and produces a `warning` (the build still passes).
 
+**Nullable FFI returns (`Pointer?`):**
+Declare C functions that can return `NULL` with `Pointer?`:
+
+```kotlin
+@Header("<stdio.h>")
+lib NativeFiles {
+    fun fopen(path: String, mode: String): Pointer?
+}
+```
+
+The checker rejects passing a `Pointer?` result to a `Pointer` parameter
+(or returning it where `Pointer` is expected) until it is narrowed with
+`if (p != null)`, an early `return`/`throw`, `?:`, or `!!`. Raw `Pointer`
+values still satisfy `Pointer` parameters; mark nullable C results as
+`Pointer?` at the FFI boundary so callers must check them.
+
 ---
 
 ## 6. Exception Handling (try-catch)
@@ -2085,6 +2101,7 @@ Annotated `lib` blocks instruct the compiler and linker on how to process native
 - **`@Source` (Vendored C Sources)**: Appends a C source file to the compilation, e.g. `@Source("src/runtime/third_party/mylib/mylib.c")`. Use for vendored C libraries compiled together with the program.
 - **`@Define` (Preprocessor Definitions)**: Appends a `-D<NAME>` or `-D<NAME=value>` flag when compiling vendored C sources, e.g. `@Define("MYLIB_BUFFER_SIZE=4096")`.
 - **`@Alias` (Name Mapping)**: Placed on individual functions inside `lib` blocks to map Eiwa `camelCase` function names to the corresponding C `snake_case` library functions. Also accepted on `type` primary-constructor properties to rename the serialized field (see §21.5).
+- **Nullable C returns**: Declare `lib` functions that can return `NULL` as `Pointer?`; callers must narrow (`if (p != null)`, `?:`, `!!`) before using the value as `Pointer`.
 - **`@Int32` (32-bit C `int`, per position)**: Marks a C `int` position declared as Eiwa `Int` (Eiwa `Int` is always 64-bit). On a **parameter** it marks only that parameter; on the **function** it marks only the return. Marked positions are emitted as `i32`: arguments are truncated on the way in, and a 32-bit return is sign-extended back to 64-bit on the way out. Without it, a negative C `int` return arrives zero-extended (C `-1` reads as `4294967295`). Use it per position exactly where the C header says `int`; leave `long`, `size_t`, `ssize_t` and `time_t` unannotated (already 64-bit). Mixed-width signatures stay exact:
 
 ```kotlin

@@ -410,6 +410,7 @@ pub fn isCompatible(expected: *const EiwaType, actual: *const EiwaType) bool {
     if (expected.* == .Unknown or actual.* == .Unknown) return true;
     if (isNullable(expected) and actual.* == .Null) return true;
     if (isNullable(actual) and !isNullable(expected)) return false;
+    if (expected.* == .Pointer and actual.* == .Union and isNullable(actual)) return false;
 
     const exp_base = extractBaseType(expected);
     const act_base = extractBaseType(actual);
@@ -457,6 +458,15 @@ return isCompatible(f_exp.return_type, f_act.return_type);
         }
     }
     return false;
+}
+
+test "explicitly nullable pointer requires narrowing before a plain Pointer" {
+    var void_t: EiwaType = .Void;
+    const ptr_t = EiwaType{ .Pointer = &void_t };
+    var null_t: EiwaType = .Null;
+    const nullable_ptr = EiwaType{ .Union = .{ .left = &ptr_t, .right = &null_t } };
+    try std.testing.expect(!isCompatible(&ptr_t, &nullable_ptr));
+    try std.testing.expect(isCompatible(&nullable_ptr, &ptr_t));
 }
 
 test "shortName strips snake_case module prefixes" {

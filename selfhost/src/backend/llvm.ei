@@ -2,7 +2,7 @@ import { NativeLLVM } from ".backend.llvm_native"
 import { Exception } from "std.exceptions"
 import { NativeMemory, NativeString, Standard } from "std.core"
 
-fun copyCString(raw: Pointer): String {
+fun copyCString(raw: Pointer?): String {
     if (raw == null) {
         return ""
     }
@@ -13,7 +13,7 @@ fun copyCString(raw: Pointer): String {
     return String(copy, len)
 }
 
-fun copyAndDisposeMessage(raw: Pointer): String {
+fun copyAndDisposeMessage(raw: Pointer?): String {
     val s = copyCString(raw)
     if (raw != null) {
         NativeLLVM.disposeMessage(raw)
@@ -21,7 +21,7 @@ fun copyAndDisposeMessage(raw: Pointer): String {
     return s
 }
 
-fun copyAndDisposeErrorMessage(raw: Pointer): String {
+fun copyAndDisposeErrorMessage(raw: Pointer?): String {
     val s = copyCString(raw)
     if (raw != null) {
         NativeLLVM.disposeErrorMessage(raw)
@@ -137,9 +137,9 @@ object Llvm {
 
     fun arrayType(elementType: Pointer, count: Int): Pointer = NativeLLVM.arrayType2(elementType, count)
 
-    fun getNamedFunction(mod: Pointer, name: String): Pointer = NativeLLVM.getNamedFunction(mod, name)
+    fun getNamedFunction(mod: Pointer, name: String): Pointer? = NativeLLVM.getNamedFunction(mod, name)
 
-    fun getNamedGlobal(mod: Pointer, name: String): Pointer = NativeLLVM.getNamedGlobal(mod, name)
+    fun getNamedGlobal(mod: Pointer, name: String): Pointer? = NativeLLVM.getNamedGlobal(mod, name)
 
     fun allocatedType(alloca: Pointer): Pointer = NativeLLVM.getAllocatedType(alloca)
 
@@ -205,6 +205,9 @@ object Llvm {
             return NativeLLVM.buildAlloca(builder, ty, name)
         }
         val entryBlock = NativeLLVM.getEntryBasicBlock(fn)
+        if (entryBlock == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
         val tmp = NativeLLVM.createBuilder(ctx)
         val first = NativeLLVM.getFirstInstruction(entryBlock)
         if (first != null) {
