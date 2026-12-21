@@ -11,15 +11,44 @@ object LlvmAttrs {
         return NativeLLVM.createEnumAttribute(ctx, kindId, value)
     }
 
-    fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = NativeLLVM.createStringAttribute(ctx, key, key.length, value, value.length)
+    fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = NativeLLVM.createStringAttribute(
+        ctx = ctx,
+        key = key,
+        kLen = key.length,
+        value = value,
+        vLen = value.length
+    )
 
-    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, index, attr)
+    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(
+        fn = fn,
+        index = index,
+        attr = attr
+    )
 
-    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, paramIndex + 1, attr)
+    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(
+        fn = fn,
+        index = paramIndex + 1,
+        attr = attr
+    )
 
     fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = NativeLLVM.addAttributeAtIndex(fn, -1, attr)
 
-    fun buildAtomicRMW(builder: Pointer, op: Int, ptr: Pointer, value: Pointer, ordering: Int, singleThread: Int = 0): Pointer = NativeLLVM.buildAtomicRMW(builder, op, ptr, value, ordering, singleThread)
+    fun buildAtomicRMW(builder: Pointer, op: Int, ptr: Pointer, value: Pointer, ordering: Int, singleThread: Int = 0): Pointer = NativeLLVM.buildAtomicRMW(
+        builder = builder,
+        op = op,
+        ptr = ptr,
+        value = value,
+        ordering = ordering,
+        singleThread = singleThread
+    )
 
-    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: Int, failureOrdering: Int, singleThread: Int = 0): Pointer = NativeLLVM.buildAtomicCmpXchg(builder, ptr, cmp, newVal, successOrdering, failureOrdering, singleThread)
+    fun buildAtomicCmpXchg(builder: Pointer, ptr: Pointer, cmp: Pointer, newVal: Pointer, successOrdering: Int, failureOrdering: Int, singleThread: Int = 0): Pointer = NativeLLVM.buildAtomicCmpXchg(
+        builder = builder,
+        ptr = ptr,
+        cmp = cmp,
+        newVal = newVal,
+        successOrdering = successOrdering,
+        failureOrdering = failureOrdering,
+        singleThread = singleThread
+    )
 }

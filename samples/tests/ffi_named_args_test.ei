@@ -1,0 +1,12 @@
+@Header("samples/tests/fixtures/ffi_named_args_helpers.h")
+@Source("samples/tests/fixtures/ffi_named_args_helpers.c")
+lib NativeFfiNamedArgsTest {
+    @Alias("eiwa_sub_order")
+    fun subOrder(@Int32 a: Int, @Int32 b: Int): Int
+}
+
+test "ffi named args: reorder parameters and coerce @Int32" {
+    assert(NativeFfiNamedArgsTest.subOrder(b = 2, a = 7) == 5)
+    assert(NativeFfiNamedArgsTest.subOrder(a = 7, b = 2) == 5)
+    assert(NativeFfiNamedArgsTest.subOrder(b = 3, 9) == 6)
+}

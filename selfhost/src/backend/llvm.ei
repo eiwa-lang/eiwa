@@ -1,7 +1,7 @@
 import { NativeLLVM } from ".backend.llvm_native"
 import { Exception } from "std.exceptions"
 import { LlvmAttrs } from ".backend.llvm.attrs"
-import { copyAndDisposeMessage } from ".backend.llvm.support"
+import { LlvmOutput } from ".backend.llvm.output"
 import { LlvmTarget } from ".backend.llvm.target"
 
 enum IntPredicate: Int {
@@ -377,37 +377,11 @@ object Llvm {
 
     fun buildRet(builder: Pointer, value: Pointer): Pointer = NativeLLVM.buildRet(builder, value)
 
-    fun verify(mod: Pointer): String? {
-        val err = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val rc = NativeLLVM.verifyModule(mod, 2, err.ptr)
-        if (rc != 0) {
-            val msg = err.get()
-            if (msg == 0) {
-                return "LLVM verification failed"
-            }
-            return copyAndDisposeMessage(msg as Pointer)
-        }
-        return null
-    }
+    fun verify(mod: Pointer): String? = LlvmOutput.verify(mod)
 
-    fun printToString(mod: Pointer): String = copyAndDisposeMessage(NativeLLVM.printModuleToString(mod))
+    fun printToString(mod: Pointer): String = LlvmOutput.printToString(mod)
 
-    fun printToFile(mod: Pointer, path: String): String? {
-        val err = Memory.alloc<IntVar> {
-            it.set(0)
-        }
-        val rc = NativeLLVM.printModuleToFile(mod, path, err.ptr)
-        if (rc != 0) {
-            val msg = err.get()
-            if (msg == 0) {
-                return "LLVM module print failed"
-            }
-            return copyAndDisposeMessage(msg as Pointer)
-        }
-        return null
-    }
+    fun printToFile(mod: Pointer, path: String): String? = LlvmOutput.printToFile(mod, path)
 
     fun enumAttributeKind(name: String): Int = LlvmAttrs.enumAttributeKind(name)
 
@@ -415,9 +389,17 @@ object Llvm {
 
     fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = LlvmAttrs.stringAttribute(ctx, key, value)
 
-    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = LlvmAttrs.addAttributeAtIndex(fn, index, attr)
+    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = LlvmAttrs.addAttributeAtIndex(
+        fn = fn,
+        index = index,
+        attr = attr
+    )
 
-    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = LlvmAttrs.addParamAttribute(fn, paramIndex, attr)
+    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = LlvmAttrs.addParamAttribute(
+        fn = fn,
+        paramIndex = paramIndex,
+        attr = attr
+    )
 
     fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = LlvmAttrs.addFunctionAttribute(fn, attr)
 
@@ -466,7 +448,15 @@ object Llvm {
         optLevel: CodeGenOptLevel = CodeGenOptLevel.NONE,
         relocMode: RelocMode = RelocMode.DEFAULT,
         codeModel: CodeModel = CodeModel.DEFAULT
-    ): Pointer = LlvmTarget.createTargetMachine(target, triple, cpu, features, optLevel.value, relocMode.value, codeModel.value)
+    ): Pointer = LlvmTarget.createTargetMachine(
+        target = target,
+        triple = triple,
+        cpu = cpu,
+        features = features,
+        optLevel = optLevel.value,
+        relocMode = relocMode.value,
+        codeModel = codeModel.value
+    )
 
     fun disposeTargetMachine(tm: Pointer): Void = LlvmTarget.disposeTargetMachine(tm)
 
@@ -480,7 +470,12 @@ object Llvm {
 
     fun setDataLayout(mod: Pointer, layout: String): Void = LlvmTarget.setDataLayout(mod, layout)
 
-    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: CodeGenFileType): String? = LlvmTarget.emitToFile(tm, mod, path, fileType.value)
+    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: CodeGenFileType): String? = LlvmTarget.emitToFile(
+        tm = tm,
+        mod = mod,
+        path = path,
+        fileType = fileType.value
+    )
 
     fun runPasses(mod: Pointer, pipeline: String, tm: Pointer?): String? = LlvmTarget.runPasses(mod, pipeline, tm)
 
@@ -492,7 +487,11 @@ object Llvm {
 
     fun globalValueAddress(ee: Pointer, name: String): Int = LlvmTarget.globalValueAddress(ee, name)
 
-    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = LlvmTarget.addGlobalMapping(ee, global, addr)
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = LlvmTarget.addGlobalMapping(
+        ee = ee,
+        global = global,
+        addr = addr
+    )
 
     fun disposeExecutionEngine(ee: Pointer): Void = LlvmTarget.disposeExecutionEngine(ee)
 }

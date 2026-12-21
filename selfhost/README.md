@@ -79,7 +79,7 @@ CLI fina (`selfhost/src/main.ei`) faz parsing de argumentos e delega ao driver.
   tipos/aridade.
 - **Backend (`src/backend/`)**: traduz a IR para a API C do LLVM.
   - `llvm_native.ei` é a única FFI crua (`@Header`/`@Alias` + `lib`).
-  - `llvm.ei` + `llvm/{support,attrs,target}.ei` embrulham a API C com o facade `Llvm` e ciclo de vida explícito
+  - `llvm.ei` + `llvm/{support,attrs,output,target}.ei` embrulham a API C com o facade `Llvm` e ciclo de vida explícito
     (`create`/`dispose`).
   - `llvm_codegen.ei` (entrada + `llvm_codegen/{binary,declarations,emitter}.ei`) consome a IR, emite funções/basic blocks/instruções,
     roda `mem2reg`, verifica e imprime o IR LLVM.

@@ -1,0 +1,36 @@
+import { NativeLLVM } from ".backend.llvm_native"
+import { copyAndDisposeMessage } from ".backend.llvm.support"
+
+object LlvmOutput {
+    fun verify(mod: Pointer): String? {
+        val err = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.verifyModule(mod, 2, err.ptr)
+        if (rc != 0) {
+            val msg = err.get()
+            if (msg == 0) {
+                return "LLVM verification failed"
+            }
+            return copyAndDisposeMessage(msg as Pointer)
+        }
+        return null
+    }
+
+    fun printToString(mod: Pointer): String = copyAndDisposeMessage(NativeLLVM.printModuleToString(mod))
+
+    fun printToFile(mod: Pointer, path: String): String? {
+        val err = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.printModuleToFile(mod, path, err.ptr)
+        if (rc != 0) {
+            val msg = err.get()
+            if (msg == 0) {
+                return "LLVM module print failed"
+            }
+            return copyAndDisposeMessage(msg as Pointer)
+        }
+        return null
+    }
+}

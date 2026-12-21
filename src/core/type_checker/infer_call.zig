@@ -611,6 +611,94 @@ pub fn resolveCallArguments(self: *TypeChecker, node: *ASTNode, params: []const 
     c.arguments = final_args;
 }
 
+fn findLibFunction(self: *TypeChecker, lib_name: []const u8, fun_name: []const u8) ?*ASTNode {
+    const lib_node = self.libs_ast.get(lib_name) orelse return null;
+    if (lib_node.data != .lib_decl) return null;
+    for (lib_node.data.lib_decl.functions) |func| {
+        if (func.data == .fun_decl and std.mem.eql(u8, func.data.fun_decl.name, fun_name)) return func;
+    }
+    return null;
+}
+
+/// Lib functions with a C-variadic tail keep their positional tail as raw C
+/// arguments; named arguments only reorder the fixed prefix.
+fn resolveLibVarargsCallArguments(self: *TypeChecker, node: *ASTNode, params: []const ast.Param, scope: *Scope) anyerror!void {
+    var c = &node.data.call_expr;
+    const fixed_count = params.len - 1;
+    var new_fixed = try self.allocator.alloc(?*ASTNode, fixed_count);
+    for (new_fixed) |*slot| {
+        slot.* = null;
+    }
+    var tail = ArrayList(*ASTNode).init(self.allocator);
+    var pos_i: usize = 0;
+    for (c.arguments) |arg| {
+        if (arg.data == .named_arg) {
+            const name = arg.data.named_arg.name;
+            const val = arg.data.named_arg.value;
+            var param_match: ?usize = null;
+            for (params, 0..) |p, pi| {
+                if (std.mem.eql(u8, p.name, name)) {
+                    param_match = pi;
+                    break;
+                }
+            }
+            if (param_match) |pi| {
+                if (pi >= fixed_count) {
+                    self.reportError(arg.line, arg.column, "TypeError: Cannot pass variadic parameter '{s}' by name to a lib function.", .{name});
+                    return error.TypeError;
+                }
+                if (new_fixed[pi] != null) {
+                    self.reportError(arg.line, arg.column, "TypeError: Duplicate argument provided for parameter '{s}'.", .{name});
+                    return error.TypeError;
+                }
+                new_fixed[pi] = val;
+            } else {
+                self.reportError(arg.line, arg.column, "TypeError: Unknown parameter '{s}' in function call.", .{name});
+                return error.TypeError;
+            }
+        } else {
+            while (pos_i < fixed_count and new_fixed[pos_i] != null) : (pos_i += 1) {}
+            if (pos_i < fixed_count) {
+                new_fixed[pos_i] = arg;
+                pos_i += 1;
+            } else {
+                try tail.append(arg);
+            }
+        }
+    }
+    for (params[0..fixed_count], 0..) |p, pi| {
+        if (new_fixed[pi] == null) {
+            if (p.initializer) |init_node| {
+                const cloned = try self.cloneNode(init_node);
+                for (params[0..pi], 0..) |prev_p, prev_i| {
+                    if (new_fixed[prev_i]) |prev_arg| {
+                        try self.substituteParam(cloned, prev_p.name, prev_arg);
+                    }
+                }
+                if (c.callee.data == .get_expr) {
+                    try self.substituteParam(cloned, "this", c.callee.data.get_expr.object);
+                }
+                if (p.type_ref) |tr| {
+                    cloned.expected_type = self.resolveHintTypeRef(tr);
+                }
+                _ = try self.inferNode(cloned, scope);
+                new_fixed[pi] = cloned;
+            } else {
+                self.reportError(node.line, node.column, "TypeError: Missing argument for parameter '{s}'.", .{p.name});
+                return error.TypeError;
+            }
+        }
+    }
+    var final_args = try self.allocator.alloc(*ASTNode, fixed_count + tail.items.len);
+    for (new_fixed, 0..) |opt_arg, i| {
+        final_args[i] = opt_arg.?;
+    }
+    for (tail.items, 0..) |arg, i| {
+        final_args[fixed_count + i] = arg;
+    }
+    c.arguments = final_args;
+}
+
 pub fn getArgForProp(arguments: []const *ASTNode, props: []const ast.ClassProp, prop_i: usize) ?*ASTNode {
     if (prop_i >= props.len) return null;
     const target_prop = props[prop_i];
@@ -3553,6 +3641,16 @@ pub fn inferCallExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Eiwa
                     const obj_base = extractBaseType(obj_rt);
                     if (obj_base.* == .Custom and self.lib_symbols.contains(obj_base.Custom)) {
                         is_lib_call = true;
+                        if (hasNamedArgs(c.arguments)) {
+                            if (findLibFunction(self, obj_base.Custom, g.name)) |lib_fun_node| {
+                                const lib_params = lib_fun_node.data.fun_decl.params;
+                                if (lib_params.len > 0 and lib_params[lib_params.len - 1].is_varargs) {
+                                    try resolveLibVarargsCallArguments(self, node, lib_params, scope);
+                                } else {
+                                    try resolveCallArguments(self, node, lib_params, scope);
+                                }
+                            }
+                        }
                     }
                 }
                 // Infer lambda arguments:

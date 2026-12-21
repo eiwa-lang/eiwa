@@ -47,7 +47,15 @@ object LlvmTarget {
     }
 
     fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, optLevel: Int, relocMode: Int, codeModel: Int): Pointer {
-        val tm = NativeLLVM.createTargetMachine(target, triple, cpu, features, optLevel, relocMode, codeModel)
+        val tm = NativeLLVM.createTargetMachine(
+            target = target,
+            triple = triple,
+            cpu = cpu,
+            features = features,
+            optLevel = optLevel,
+            relocMode = relocMode,
+            codeModel = codeModel
+        )
         if (tm == null) {
             throw Exception("Failed to create LLVM target machine")
         }
@@ -119,7 +127,11 @@ object LlvmTarget {
 
     fun globalValueAddress(ee: Pointer, name: String): Int = NativeLLVM.getGlobalValueAddress(ee, name)
 
-    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = NativeLLVM.addGlobalMapping(ee, global, addr)
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = NativeLLVM.addGlobalMapping(
+        ee = ee,
+        global = global,
+        addr = addr
+    )
 
     fun disposeExecutionEngine(ee: Pointer): Void = NativeLLVM.disposeExecutionEngine(ee)
 }
