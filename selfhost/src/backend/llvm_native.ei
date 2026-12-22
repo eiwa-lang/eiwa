@@ -31,6 +31,9 @@ lib NativeLLVM {
     @Alias("LLVMInt64TypeInContext")
     fun int64Type(ctx: Pointer): Pointer
 
+    @Alias("LLVMDoubleTypeInContext")
+    fun doubleType(ctx: Pointer): Pointer
+
     @Alias("LLVMTypeOf")
     fun typeOf(value: Pointer): Pointer
 
@@ -103,6 +106,9 @@ lib NativeLLVM {
     @Alias("LLVMConstInt")
     fun constInt(ty: Pointer, value: Int, @Int32 signExtend: Int): Pointer
 
+    @Alias("LLVMConstReal")
+    fun constReal(ty: Pointer, value: Double): Pointer
+
     @Alias("LLVMConstStringInContext")
     fun constStringInContext(ctx: Pointer, value: String, @Int32 length: Int, @Int32 dontNullTerminate: Int): Pointer
 
@@ -160,6 +166,24 @@ lib NativeLLVM {
     @Alias("LLVMBuildSDiv")
     fun buildSDiv(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
 
+    @Alias("LLVMBuildFAdd")
+    fun buildFAdd(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildFSub")
+    fun buildFSub(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildFMul")
+    fun buildFMul(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildFDiv")
+    fun buildFDiv(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildFRem")
+    fun buildFRem(builder: Pointer, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildFNeg")
+    fun buildFNeg(builder: Pointer, value: Pointer, name: String): Pointer
+
     @Alias("LLVMGetInsertBlock")
     fun getInsertBlock(builder: Pointer): Pointer?
 
@@ -201,6 +225,12 @@ lib NativeLLVM {
 
     @Alias("LLVMBuildICmp")
     fun buildICmp(builder: Pointer, @Int32 predicate: Int, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildFCmp")
+    fun buildFCmp(builder: Pointer, @Int32 predicate: Int, lhs: Pointer, rhs: Pointer, name: String): Pointer
+
+    @Alias("LLVMBuildSIToFP")
+    fun buildSIToFP(builder: Pointer, value: Pointer, destTy: Pointer, name: String): Pointer
 
     @Alias("LLVMBuildBr")
     fun buildBr(builder: Pointer, dest: Pointer): Pointer

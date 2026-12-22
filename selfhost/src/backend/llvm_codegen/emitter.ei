@@ -1,6 +1,6 @@
 import { MutableList } from "std.collections"
 import { Standard } from "std.core"
-import { IntPredicate, Llvm } from ".backend.llvm"
+import { IntPredicate, Llvm, RealPredicate } from ".backend.llvm"
 import {
     IrExpr,
     IrExprKind,
@@ -20,7 +20,7 @@ import {
     emitIrVirtualCall
 } from ".backend.llvm_codegen.calls"
 import { EmitCtx, EmitParams } from ".backend.llvm_codegen.context"
-import { emitIrBoolToString, emitIrIntToString, emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
+import { emitIrBoolToString, emitIrDoubleToString, emitIrIntToString, emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
 import { compilerICE } from ".support.diagnostics"
 
 fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
@@ -29,6 +29,9 @@ fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
         throw compilerICE("IR codegen: missing unary operand")
     }
     val value = emitIrExpr(emit, operand)
+    if (expr.op == IrOperator.Neg) {
+        return Llvm.buildFNeg(emit.builder, value, "fnegtmp")
+    }
     if (expr.op != IrOperator.BitNot) {
         throw compilerICE("IR codegen: unsupported unary operator")
     }
@@ -157,7 +160,11 @@ fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Point
                     throw compilerICE("IR codegen: missing when subject")
                 }
                 val subjectVal = Llvm.buildLoad(emit.builder, subjectType, slot, "when_subj_load")
-                match = Llvm.buildICmp(emit.builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
+                if (subjectType == Llvm.doubleType(emit.ctx)) {
+                    match = Llvm.buildFCmp(emit.builder, RealPredicate.OEQ, subjectVal, condValue, "when_val_eq")
+                } else {
+                    match = Llvm.buildICmp(emit.builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
+                }
             }
         }
         val prev = combined
@@ -263,6 +270,7 @@ fun emitIrEnumVariant(ctx: Pointer, builder: Pointer, mod: Pointer, expr: IrExpr
 fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
     return when (expr.kind) {
         IrExprKind.IntLiteral -> Llvm.constInt(emit.i64, expr.intValue)
+        IrExprKind.DoubleLiteral -> Llvm.constReal(Llvm.doubleType(emit.ctx), expr.text.toDouble())
         IrExprKind.BoolLiteral -> Llvm.constInt(Llvm.int1Type(emit.ctx), expr.intValue)
         IrExprKind.StringLiteral -> emitStringLiteral(emit, expr.text)
         IrExprKind.StringTemplate -> emitIrStringTemplate(emit, expr, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
@@ -286,6 +294,21 @@ fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
                 throw compilerICE("IR codegen: missing bool-to-string operand")
             }
             emitIrBoolToString(emit, operand, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
+        }
+        IrExprKind.DoubleToString -> {
+            val operand = expr.operand
+            if (operand == null) {
+                throw compilerICE("IR codegen: missing double-to-string operand")
+            }
+            emitIrDoubleToString(emit, operand, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
+        }
+        IrExprKind.IntToDouble -> {
+            val operand = expr.operand
+            if (operand == null) {
+                throw compilerICE("IR codegen: missing int-to-double operand")
+            }
+            val value = emitIrExpr(emit, operand)
+            Llvm.buildSIToFP(emit.builder, value, Llvm.doubleType(emit.ctx), "int2dbl")
         }
         IrExprKind.Param -> {
             if (emit.params.slots.size() > 0) {
@@ -486,6 +509,7 @@ fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointe
     if (!Llvm.hasTerminator(builder)) {
         val fallback = when (fn.returnType.kind) {
             IrTypeKind.IntType -> Llvm.constInt(i64, 0)
+            IrTypeKind.DoubleType -> Llvm.constReal(Llvm.doubleType(ctx), 0.0)
             IrTypeKind.BoolType -> Llvm.constInt(Llvm.int1Type(ctx), 0)
             else -> Llvm.constNull(llvmTypeFor(ctx, i64, fn.returnType))
         }

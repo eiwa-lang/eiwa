@@ -1,4 +1,4 @@
-import { IntPredicate, Llvm } from ".backend.llvm"
+import { IntPredicate, Llvm, RealPredicate } from ".backend.llvm"
 import { IrOperator } from ".ir.module"
 import { compilerICE } from ".support.diagnostics"
 
@@ -27,6 +27,17 @@ fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op:
         IrOperator.Le -> Llvm.buildICmp(builder, IntPredicate.SLE, lhs, rhs, "letmp")
         IrOperator.Gt -> Llvm.buildICmp(builder, IntPredicate.SGT, lhs, rhs, "gttmp")
         IrOperator.Ge -> Llvm.buildICmp(builder, IntPredicate.SGE, lhs, rhs, "getmp")
+        IrOperator.FAdd -> Llvm.buildFAdd(builder, lhs, rhs, "faddtmp")
+        IrOperator.FSub -> Llvm.buildFSub(builder, lhs, rhs, "fsubtmp")
+        IrOperator.FMul -> Llvm.buildFMul(builder, lhs, rhs, "fmultmp")
+        IrOperator.FDiv -> Llvm.buildFDiv(builder, lhs, rhs, "fdivtmp")
+        IrOperator.FRem -> Llvm.buildFRem(builder, lhs, rhs, "fremtmp")
+        IrOperator.FEq -> Llvm.buildFCmp(builder, RealPredicate.OEQ, lhs, rhs, "feqtmp")
+        IrOperator.FNe -> Llvm.buildFCmp(builder, RealPredicate.ONE, lhs, rhs, "fnetmp")
+        IrOperator.FLt -> Llvm.buildFCmp(builder, RealPredicate.OLT, lhs, rhs, "flttmp")
+        IrOperator.FLe -> Llvm.buildFCmp(builder, RealPredicate.OLE, lhs, rhs, "fletmp")
+        IrOperator.FGt -> Llvm.buildFCmp(builder, RealPredicate.OGT, lhs, rhs, "fgttmp")
+        IrOperator.FGe -> Llvm.buildFCmp(builder, RealPredicate.OGE, lhs, rhs, "fgetmp")
         else -> {
             throw compilerICE("IR codegen: unsupported binary operator")
         }

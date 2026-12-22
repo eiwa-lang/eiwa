@@ -17,6 +17,15 @@ enum IntPredicate: Int {
     SLE = 41
 }
 
+enum RealPredicate: Int {
+    OEQ = 1,
+    OGT = 2,
+    OGE = 3,
+    OLT = 4,
+    OLE = 5,
+    ONE = 6
+}
+
 enum AtomicOrdering: Int {
     NOT_ATOMIC = 0,
     UNORDERED = 1,
@@ -97,6 +106,8 @@ object Llvm {
 
     fun int64Type(ctx: Pointer): Pointer = NativeLLVM.int64Type(ctx)
 
+    fun doubleType(ctx: Pointer): Pointer = NativeLLVM.doubleType(ctx)
+
     fun typeOf(value: Pointer): Pointer = NativeLLVM.typeOf(value)
 
     fun pointerType(ctx: Pointer): Pointer = NativeLLVM.pointerTypeInContext(ctx, 0)
@@ -162,6 +173,8 @@ object Llvm {
     fun positionAtEnd(builder: Pointer, block: Pointer): Void = NativeLLVM.positionAtEnd(builder, block)
 
     fun constInt(ty: Pointer, value: Int, signExtend: Int = 0): Pointer = NativeLLVM.constInt(ty, value, signExtend)
+
+    fun constReal(ty: Pointer, value: Double): Pointer = NativeLLVM.constReal(ty, value)
 
     fun constString(ctx: Pointer, value: String): Pointer = NativeLLVM.constStringInContext(ctx, value, value.length, 0)
 
@@ -274,6 +287,43 @@ object Llvm {
         name: String = ""
     ): Pointer = NativeLLVM.buildSDiv(builder, lhs, rhs, name)
 
+    fun buildFAdd(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFAdd(builder, lhs, rhs, name)
+
+    fun buildFSub(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFSub(builder, lhs, rhs, name)
+
+    fun buildFMul(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFMul(builder, lhs, rhs, name)
+
+    fun buildFDiv(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFDiv(builder, lhs, rhs, name)
+
+    fun buildFRem(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFRem(builder, lhs, rhs, name)
+
+    fun buildFNeg(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildFNeg(builder, value, name)
+
     fun getInsertBlock(builder: Pointer): Pointer? = NativeLLVM.getInsertBlock(builder)
 
     fun hasTerminator(builder: Pointer): Bool = LlvmSupport.hasTerminator(builder)
@@ -340,6 +390,21 @@ object Llvm {
         rhs: Pointer,
         name: String = ""
     ): Pointer = NativeLLVM.buildICmp(builder, predicate.value, lhs, rhs, name)
+
+    fun buildFCmp(
+        builder: Pointer,
+        predicate: RealPredicate,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFCmp(builder, predicate.value, lhs, rhs, name)
+
+    fun buildSIToFP(
+        builder: Pointer,
+        value: Pointer,
+        destTy: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSIToFP(builder, value, destTy, name)
 
     fun buildBr(builder: Pointer, dest: Pointer): Pointer = NativeLLVM.buildBr(builder, dest)
 

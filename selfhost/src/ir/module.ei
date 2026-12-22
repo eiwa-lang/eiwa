@@ -3,6 +3,7 @@ import { unionTypeLabel } from ".support.type_names"
 
 enum IrTypeKind: String {
     IntType = "Int",
+    DoubleType = "Double",
     StringType = "String",
     BoolType = "Bool",
     EnumType = "Enum",
@@ -25,6 +26,8 @@ type IrType(val kind: IrTypeKind, val name: String = "") {
 
 fun intIrType(): IrType = IrType(IrTypeKind.IntType)
 
+fun doubleIrType(): IrType = IrType(IrTypeKind.DoubleType)
+
 fun stringIrType(): IrType = IrType(IrTypeKind.StringType)
 
 fun boolIrType(): IrType = IrType(IrTypeKind.BoolType)
@@ -39,10 +42,13 @@ fun unionIrType(name: String): IrType = IrType(IrTypeKind.UnionType, name)
 
 enum IrExprKind {
     IntLiteral,
+    DoubleLiteral,
     StringLiteral,
     StringTemplate,
     StringLength,
     IntToString,
+    DoubleToString,
+    IntToDouble,
     BoolLiteral,
     BoolToString,
     Param,
@@ -79,7 +85,19 @@ enum IrOperator {
     Gt,
     Ge,
     And,
-    Or
+    Or,
+    Neg,
+    FAdd,
+    FSub,
+    FMul,
+    FDiv,
+    FRem,
+    FEq,
+    FNe,
+    FLt,
+    FLe,
+    FGt,
+    FGe
 }
 
 type IrExpr(
@@ -113,6 +131,8 @@ type IrExpr(
 
 fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
 
+fun irDouble(text: String): IrExpr = IrExpr(kind = IrExprKind.DoubleLiteral, text = text)
+
 fun irStringLiteral(text: String): IrExpr = IrExpr(kind = IrExprKind.StringLiteral, text = text)
 
 fun irStringTemplate(parts: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.StringTemplate, args = parts)
@@ -120,6 +140,10 @@ fun irStringTemplate(parts: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.Str
 fun irStringLength(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.StringLength, operand = operand)
 
 fun irIntToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.IntToString, operand = operand)
+
+fun irDoubleToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.DoubleToString, operand = operand)
+
+fun irIntToDouble(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.IntToDouble, operand = operand)
 
 fun irBool(value: Bool): IrExpr = IrExpr(kind = IrExprKind.BoolLiteral, intValue = if (value) 1 else 0)
 

@@ -260,3 +260,26 @@ test "selfhost codegen: Bool literals, comparisons and logical operators" {
     assert(ir.indexOf("bool_str") >= 0)
     assert(ir.indexOf("select i1") >= 0)
 }
+
+test "selfhost codegen: Double literals, arithmetic and string conversion" {
+    val module = lowerProgram(parse("fun neg(x: Double): Double = -x\nfun mix(x: Int, y: Double): Double = x + y\nfun ops(a: Double, b: Double): Double = (a - b) * a / b % a\nfun lt(x: Double, y: Double): Bool = x < y\nfun eq(x: Double, y: Double): Bool = x == y\nfun show(d: Double): String = \"d=\$d\""))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 6)
+    assert(ir.indexOf("define double @neg_Double(double %0)") >= 0)
+    assert(ir.indexOf("fneg double") >= 0)
+    assert(ir.indexOf("define double @mix_Int_Double(i64 %0, double %1)") >= 0)
+    assert(ir.indexOf("sitofp i64") >= 0)
+    assert(ir.indexOf("fadd double") >= 0)
+    assert(ir.indexOf("define double @ops_Double_Double(double %0, double %1)") >= 0)
+    assert(ir.indexOf("fsub double") >= 0)
+    assert(ir.indexOf("fmul double") >= 0)
+    assert(ir.indexOf("fdiv double") >= 0)
+    assert(ir.indexOf("frem double") >= 0)
+    assert(ir.indexOf("define i1 @lt_Double_Double(double %0, double %1)") >= 0)
+    assert(ir.indexOf("fcmp olt double") >= 0)
+    assert(ir.indexOf("define i1 @eq_Double_Double(double %0, double %1)") >= 0)
+    assert(ir.indexOf("fcmp oeq double") >= 0)
+    assert(ir.indexOf("define ptr @show_Double(double %0)") >= 0)
+    assert(ir.indexOf("declare i32 @sprintf(ptr, ptr, ...)") >= 0)
+    assert(ir.indexOf("double_str_buf") >= 0)
+}

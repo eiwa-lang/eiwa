@@ -7,6 +7,7 @@ import {
     IrOperator,
     IrStmtKind,
     boolIrType,
+    doubleIrType,
     intIrType,
     stringIrType
 } from ".src.ir.module"
@@ -487,9 +488,9 @@ test "selfhost ir: lowers method scope, sibling calls and field assignment" {
 }
 
 test "selfhost ir: rejects unsupported functions and expressions" {
-    expectLowerError("fun f(a: Double): Double = a", "only supports Int")
+    expectLowerError("fun f(a: UnknownType): Int = 1", "only supports Int")
     expectLowerError("fun f(): Int = [1]", "unsupported expression")
-    expectLowerError("fun f(a: Int): Int = -a", "unsupported unary operator")
+    expectLowerError("fun f(a: Bool): Bool = -a", "unsupported unary operator")
     expectLowerError("fun f(a: Int): Int {\nfor (a) { it }\nreturn a\n}", "unsupported statement")
     expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
     expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
@@ -782,7 +783,7 @@ test "selfhost ir: lowers String literals, templates and length" {
         assert(false)
     }
     expectLowerError("fun bad(a: String, b: String): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
-    expectLowerError("fun bad(): String = \"x\${1.5}\"", "support only String, Int and Bool values yet")
+    expectLowerError("fun bad(): String = \"x\${missing}\"", "support only String, Int, Bool and Double values yet")
 
     val extra = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(a: String, b: String): String = a + b\nfun joinInt(a: String, b: Int): String = a + b"))
     assert(extra.functions.size() == 3)
@@ -887,6 +888,63 @@ test "selfhost ir: lowers Bool literals, comparisons and logical operators" {
         assert(showRet.kind == IrExprKind.StringTemplate)
         assert(showRet.args.size() == 2)
         assert(showRet.args.get(1).kind == IrExprKind.BoolToString)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers Double literals, arithmetic and conversions" {
+    val module = lowerProgram(parse("fun lit(): Double = 3.5\nfun neg(x: Double): Double = -x\nfun mix(x: Int, y: Double): Double = x + y\nfun show(d: Double): String = \"d=\$d\"\nfun lt(x: Int, y: Double): Bool = x < y"))
+    assert(module.functions.size() == 5)
+    val litFn = module.functions.get(0)
+    assert(litFn.returnType == doubleIrType())
+    val litRet = litFn.body.get(0).value
+    if (litRet != null) {
+        assert(litRet.kind == IrExprKind.DoubleLiteral)
+        assert(litRet.text == "3.5")
+    } else {
+        assert(false)
+    }
+    val negFn = module.functions.get(1)
+    assert(negFn.paramTypes.get(0) == doubleIrType())
+    val negRet = negFn.body.get(0).value
+    if (negRet != null) {
+        assert(negRet.kind == IrExprKind.Unary)
+        assert(negRet.op == IrOperator.Neg)
+    } else {
+        assert(false)
+    }
+    val mixRet = module.functions.get(2).body.get(0).value
+    if (mixRet != null) {
+        assert(mixRet.kind == IrExprKind.Binary)
+        assert(mixRet.op == IrOperator.FAdd)
+        val left = mixRet.left
+        if (left != null) {
+            assert(left.kind == IrExprKind.IntToDouble)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val showRet = module.functions.get(3).body.get(0).value
+    if (showRet != null) {
+        assert(showRet.kind == IrExprKind.StringTemplate)
+        assert(showRet.args.get(1).kind == IrExprKind.DoubleToString)
+    } else {
+        assert(false)
+    }
+    val ltRet = module.functions.get(4).body.get(0).value
+    if (ltRet != null) {
+        assert(ltRet.kind == IrExprKind.Binary)
+        assert(ltRet.op == IrOperator.FLt)
+    } else {
+        assert(false)
+    }
+    val promoted = lowerProgram(parse("fun conv(): Double = 2"))
+    val convRet = promoted.functions.get(0).body.get(0).value
+    if (convRet != null) {
+        assert(convRet.kind == IrExprKind.IntToDouble)
     } else {
         assert(false)
     }

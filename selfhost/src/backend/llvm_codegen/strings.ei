@@ -238,33 +238,49 @@ fun wrapStringBuffer(emit: EmitCtx, buf: Pointer, allocName: String): Pointer {
     return inst
 }
 
-fun emitIrIntToString(
+fun emitSprintfToString(
     emit: EmitCtx,
     operand: IrExpr,
+    fmtText: String,
+    bufSize: Int,
+    bufName: String,
+    allocName: String,
     emitExpr: (EmitCtx, IrExpr) -> Pointer
 ): Pointer {
-    val intVal = emitExpr(emit, operand)
+    val value = emitExpr(emit, operand)
     val gcAtomic = ensureGcMallocAtomic(emit.ctx, emit.mod, emit.i64)
     val buf = Llvm.buildCall(
         emit.builder,
         Llvm.globalValueType(gcAtomic),
         gcAtomic,
-        makeOneArg(Llvm.constInt(emit.i64, 32)),
+        makeOneArg(Llvm.constInt(emit.i64, bufSize)),
         1,
-        "int_str_buf"
+        bufName
     )
-    val fmt = emitRawCharBuffer(emit, "%lld")
+    val fmt = emitRawCharBuffer(emit, fmtText)
     val sprintfFn = ensureSprintf(emit.ctx, emit.mod)
     Llvm.buildCall(
         emit.builder,
         Llvm.globalValueType(sprintfFn),
         sprintfFn,
-        makeThreeArgs(buf, fmt, intVal),
+        makeThreeArgs(buf, fmt, value),
         3,
         "sprintf_res"
     )
-    return wrapStringBuffer(emit, buf, "int_str")
+    return wrapStringBuffer(emit, buf, allocName)
 }
+
+fun emitIrIntToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer = emitSprintfToString(emit, operand, "%lld", 32, "int_str_buf", "int_str", emitExpr)
+
+fun emitIrDoubleToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer = emitSprintfToString(emit, operand, "%g", 64, "double_str_buf", "double_str", emitExpr)
 
 fun emitIrBoolToString(
     emit: EmitCtx,

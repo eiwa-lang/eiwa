@@ -20,9 +20,12 @@ import {
     irCastUnion,
     irCoerceToContract,
     irCoerceToUnion,
+    irDouble,
+    irDoubleToString,
     irEnumVariant,
     irFieldAccess,
     irInt,
+    irIntToDouble,
     irIsType,
     irMangledFunctionName,
     irIntToString,
@@ -77,6 +80,25 @@ fun lowerBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
     }
 }
 
+fun lowerDoubleBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
+    return when (op) {
+        TokenKind.Plus -> IrOperator.FAdd
+        TokenKind.Minus -> IrOperator.FSub
+        TokenKind.Star -> IrOperator.FMul
+        TokenKind.Slash -> IrOperator.FDiv
+        TokenKind.Percent -> IrOperator.FRem
+        TokenKind.EqEq -> IrOperator.FEq
+        TokenKind.BangEq -> IrOperator.FNe
+        TokenKind.Less -> IrOperator.FLt
+        TokenKind.LessEq -> IrOperator.FLe
+        TokenKind.Greater -> IrOperator.FGt
+        TokenKind.GreaterEq -> IrOperator.FGe
+        else -> {
+            throw compilerError("IR lowering: unsupported Double binary operator", line, col)
+        }
+    }
+}
+
 fun requireLowerExpr(value: Expr?, message: String, line: Int, col: Int): Expr {
     if (value != null) {
         return value
@@ -93,6 +115,9 @@ fun coerceIfNeeded(value: IrExpr, actualTypeName: String, expectedType: IrType, 
             throw compilerError("IR lowering: type '${actualTypeName}' is not a member of union '${expectedType.label()}'", line, col)
         }
         return irCoerceToUnion(value, actualTypeName, expectedType.name)
+    }
+    if (expectedType.kind == IrTypeKind.DoubleType && actualTypeName == "Int") {
+        return irIntToDouble(value)
     }
     if (expectedType.kind != IrTypeKind.ContractType) {
         return value
@@ -169,8 +194,11 @@ fun lowerStringPart(expr: Expr, ctx: IrLowerer): IrExpr {
     if (typeName == "Bool") {
         return irBoolToString(lowerExpr(expr, ctx))
     }
+    if (typeName == "Double") {
+        return irDoubleToString(lowerExpr(expr, ctx))
+    }
     throw compilerError(
-        "IR lowering: string templates/concat support only String, Int and Bool values yet",
+        "IR lowering: string templates/concat support only String, Int, Bool and Double values yet",
         expr.line,
         expr.col
     )
@@ -179,6 +207,7 @@ fun lowerStringPart(expr: Expr, ctx: IrLowerer): IrExpr {
 fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
     return when (expr.kind) {
         ExprKind.IntLiteral -> irInt(expr.intValue)
+        ExprKind.DoubleLiteral -> irDouble(expr.text)
         ExprKind.BoolLiteral -> irBool(expr.boolValue)
         ExprKind.StringLiteral -> irStringLiteral(expr.text)
         ExprKind.StringTemplate -> {
@@ -190,11 +219,19 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
         }
         ExprKind.Identifier -> ctx.resolve(expr.name, expr.line, expr.col)
         ExprKind.Unary -> {
-            if (expr.op != TokenKind.Tilde && expr.op != TokenKind.Bang) {
+            val operand = requireLowerExpr(expr.operand, "IR lowering: missing unary operand", expr.line, expr.col)
+            val operandType = exprTypeName(operand, ctx)
+            if (expr.op == TokenKind.Tilde && operandType == "Int") {
+                irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
+            } else if (expr.op == TokenKind.Bang && operandType == "Bool") {
+                irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
+            } else if (expr.op == TokenKind.Minus && operandType == "Int") {
+                irBinary(IrOperator.Sub, irInt(0), lowerExpr(operand, ctx))
+            } else if (expr.op == TokenKind.Minus && operandType == "Double") {
+                irUnary(IrOperator.Neg, lowerExpr(operand, ctx))
+            } else {
                 throw compilerError("IR lowering: unsupported unary operator", expr.line, expr.col)
             }
-            val operand = requireLowerExpr(expr.operand, "IR lowering: missing unary operand", expr.line, expr.col)
-            irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
         }
         ExprKind.Binary -> {
             val left = requireLowerExpr(expr.left, "IR lowering: missing left operand", expr.line, expr.col)
@@ -212,6 +249,19 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
             }
             if (leftType == "String" || rightType == "String") {
                 throw compilerError("IR lowering: String operator is not supported yet", expr.line, expr.col)
+            }
+            val leftNumeric = leftType == "Int" || leftType == "Double"
+            val rightNumeric = rightType == "Int" || rightType == "Double"
+            if (leftNumeric && rightNumeric && (leftType == "Double" || rightType == "Double")) {
+                var leftValue = lowerExpr(left, ctx)
+                var rightValue = lowerExpr(right, ctx)
+                if (leftType == "Int") {
+                    leftValue = irIntToDouble(leftValue)
+                }
+                if (rightType == "Int") {
+                    rightValue = irIntToDouble(rightValue)
+                }
+                return irBinary(lowerDoubleBinaryOp(expr.op, expr.line, expr.col), leftValue, rightValue)
             }
             val op = lowerBinaryOp(expr.op, expr.line, expr.col)
             irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
