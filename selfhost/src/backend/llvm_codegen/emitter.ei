@@ -20,7 +20,7 @@ import {
     emitIrVirtualCall
 } from ".backend.llvm_codegen.calls"
 import { EmitCtx, EmitParams } from ".backend.llvm_codegen.context"
-import { emitIrIntToString, emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
+import { emitIrBoolToString, emitIrIntToString, emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
 import { compilerICE } from ".support.diagnostics"
 
 fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
@@ -35,7 +35,56 @@ fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
     return Llvm.buildNot(emit.builder, value, "bittmp")
 }
 
+fun emitIrLogicalExpr(emit: EmitCtx, expr: IrExpr, isAnd: Bool): Pointer {
+    val left = expr.left
+    val right = expr.right
+    if (left == null || right == null) {
+        throw compilerICE("IR codegen: missing logical operand")
+    }
+    val lhs = emitIrExpr(emit, left)
+    var lhsBB = emit.fn
+    val lhsInserted = Llvm.getInsertBlock(emit.builder)
+    if (lhsInserted != null) {
+        lhsBB = lhsInserted
+    }
+    val rhsBB = Llvm.appendBlock(emit.ctx, emit.fn, if (isAnd) "land.rhs" else "lor.rhs")
+    val mergeBB = Llvm.appendBlock(emit.ctx, emit.fn, if (isAnd) "land.merge" else "lor.merge")
+    if (isAnd) {
+        Llvm.buildCondBr(emit.builder, lhs, rhsBB, mergeBB)
+    } else {
+        Llvm.buildCondBr(emit.builder, lhs, mergeBB, rhsBB)
+    }
+    Llvm.positionAtEnd(emit.builder, rhsBB)
+    val rhs = emitIrExpr(emit, right)
+    var rhsEndBB = rhsBB
+    val rhsInserted = Llvm.getInsertBlock(emit.builder)
+    if (rhsInserted != null) {
+        rhsEndBB = rhsInserted
+    }
+    if (!Llvm.hasTerminator(emit.builder)) {
+        Llvm.buildBr(emit.builder, mergeBB)
+    }
+    Llvm.positionAtEnd(emit.builder, mergeBB)
+    val i1 = Llvm.int1Type(emit.ctx)
+    val phi = Llvm.buildPhi(emit.builder, i1, "sc_res")
+    val values = Standard.gcMalloc(16)
+    val blocks = Standard.gcMalloc(16)
+    val shortVal = Llvm.constInt(i1, if (isAnd) 0 else 1)
+    Standard.storeInt64(values, shortVal as Int)
+    Standard.storeInt64(values + 8, rhs as Int)
+    Standard.storeInt64(blocks, lhsBB as Int)
+    Standard.storeInt64(blocks + 8, rhsEndBB as Int)
+    Llvm.addIncoming(phi, values, blocks, 2)
+    return phi
+}
+
 fun emitIrBinaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
+    if (expr.op == IrOperator.And) {
+        return emitIrLogicalExpr(emit, expr, true)
+    }
+    if (expr.op == IrOperator.Or) {
+        return emitIrLogicalExpr(emit, expr, false)
+    }
     val left = expr.left
     val right = expr.right
     if (left == null || right == null) {
@@ -214,6 +263,7 @@ fun emitIrEnumVariant(ctx: Pointer, builder: Pointer, mod: Pointer, expr: IrExpr
 fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
     return when (expr.kind) {
         IrExprKind.IntLiteral -> Llvm.constInt(emit.i64, expr.intValue)
+        IrExprKind.BoolLiteral -> Llvm.constInt(Llvm.int1Type(emit.ctx), expr.intValue)
         IrExprKind.StringLiteral -> emitStringLiteral(emit, expr.text)
         IrExprKind.StringTemplate -> emitIrStringTemplate(emit, expr, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
         IrExprKind.StringLength -> {
@@ -229,6 +279,13 @@ fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
                 throw compilerICE("IR codegen: missing int-to-string operand")
             }
             emitIrIntToString(emit, operand, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
+        }
+        IrExprKind.BoolToString -> {
+            val operand = expr.operand
+            if (operand == null) {
+                throw compilerICE("IR codegen: missing bool-to-string operand")
+            }
+            emitIrBoolToString(emit, operand, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
         }
         IrExprKind.Param -> {
             if (emit.params.slots.size() > 0) {
@@ -429,6 +486,7 @@ fun emitIrFunctionBody(ctx: Pointer, mod: Pointer, builder: Pointer, i64: Pointe
     if (!Llvm.hasTerminator(builder)) {
         val fallback = when (fn.returnType.kind) {
             IrTypeKind.IntType -> Llvm.constInt(i64, 0)
+            IrTypeKind.BoolType -> Llvm.constInt(Llvm.int1Type(ctx), 0)
             else -> Llvm.constNull(llvmTypeFor(ctx, i64, fn.returnType))
         }
         Llvm.buildRet(builder, fallback)

@@ -13,6 +13,7 @@ import {
     IrType,
     IrTypeKind,
     IrVtable,
+    boolIrType,
     contractIrType,
     enumIrType,
     intIrType,
@@ -181,6 +182,9 @@ fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>
     if (typeName == "String") {
         return stringIrType()
     }
+    if (typeName == "Bool") {
+        return boolIrType()
+    }
     if (isDeclaredEnum(typeName, enums)) {
         return enumIrType(typeName)
     }
@@ -201,7 +205,7 @@ fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>
     if (typeNames.contains(typeName)) {
         return namedIrType(typeName)
     }
-    throw compilerError("IR lowering only supports Int, String, enum, type, contract or union yet: unknown type '${typeName}'", line, col)
+    throw compilerError("IR lowering only supports Int, String, Bool, enum, type, contract or union yet: unknown type '${typeName}'", line, col)
 }
 
 fun findContract(name: String, contracts: List<IrContract>): IrContract? {
@@ -252,6 +256,7 @@ fun findParam(name: String, params: List<Param>): Int {
 fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
     return when (expr.kind) {
         ExprKind.IntLiteral -> "Int"
+        ExprKind.BoolLiteral -> "Bool"
         ExprKind.StringLiteral, ExprKind.StringTemplate -> "String"
         ExprKind.Unary -> {
             val operand = expr.operand
@@ -259,6 +264,8 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 ""
             } else if ((expr.op == TokenKind.Minus || expr.op == TokenKind.Tilde) && exprTypeName(operand, ctx) == "Int") {
                 "Int"
+            } else if (expr.op == TokenKind.Bang && exprTypeName(operand, ctx) == "Bool") {
+                "Bool"
             } else {
                 ""
             }
@@ -284,6 +291,27 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                     TokenKind.Minus, TokenKind.Star, TokenKind.Slash, TokenKind.Percent, TokenKind.Amp, TokenKind.Pipe, TokenKind.Caret, TokenKind.ShiftLeft, TokenKind.ShiftRight -> {
                         if (leftType == "Int" && rightType == "Int") {
                             "Int"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.Less, TokenKind.LessEq, TokenKind.Greater, TokenKind.GreaterEq -> {
+                        if (leftType == "Int" && rightType == "Int") {
+                            "Bool"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.EqEq, TokenKind.BangEq -> {
+                        if ((leftType == "Int" && rightType == "Int") || (leftType == "Bool" && rightType == "Bool")) {
+                            "Bool"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.AndAnd, TokenKind.OrOr -> {
+                        if (leftType == "Bool" && rightType == "Bool") {
+                            "Bool"
                         } else {
                             ""
                         }
@@ -321,13 +349,13 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 val receiverType = exprTypeName(receiver, ctx)
                 if (receiverType != "") {
                     val sig = ctx.functions.get("${receiverType}_${expr.name}")
-                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType)) {
+                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType || sig.returnType.kind == IrTypeKind.BoolType)) {
                         return sig.returnType.label()
                     }
                     val contractDecl = findContract(receiverType, ctx.contracts)
                     if (contractDecl != null) {
                         val method = findContractMethod(contractDecl, expr.name)
-                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType || method.returnType.kind == IrTypeKind.StringType || method.returnType.kind == IrTypeKind.IntType)) {
+                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType || method.returnType.kind == IrTypeKind.StringType || method.returnType.kind == IrTypeKind.IntType || method.returnType.kind == IrTypeKind.BoolType)) {
                             return method.returnType.label()
                         }
                     }
@@ -335,7 +363,7 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 ""
             } else {
                 val sig = ctx.functions.get(expr.name)
-                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType)) {
+                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType || sig.returnType.kind == IrTypeKind.BoolType)) {
                     sig.returnType.label()
                 } else {
                     ""

@@ -6,6 +6,7 @@ import {
     IrExprKind,
     IrOperator,
     IrStmtKind,
+    boolIrType,
     intIrType,
     stringIrType
 } from ".src.ir.module"
@@ -487,8 +488,8 @@ test "selfhost ir: lowers method scope, sibling calls and field assignment" {
 
 test "selfhost ir: rejects unsupported functions and expressions" {
     expectLowerError("fun f(a: Double): Double = a", "only supports Int")
-    expectLowerError("fun f(): Int = true", "unsupported expression")
-    expectLowerError("fun f(a: Int): Int = a > 2", "unsupported binary operator")
+    expectLowerError("fun f(): Int = [1]", "unsupported expression")
+    expectLowerError("fun f(a: Int): Int = -a", "unsupported unary operator")
     expectLowerError("fun f(a: Int): Int {\nfor (a) { it }\nreturn a\n}", "unsupported statement")
     expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
     expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
@@ -781,7 +782,7 @@ test "selfhost ir: lowers String literals, templates and length" {
         assert(false)
     }
     expectLowerError("fun bad(a: String, b: String): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
-    expectLowerError("fun bad(): String = \"x\${1.5}\"", "support only String and Int values yet")
+    expectLowerError("fun bad(): String = \"x\${1.5}\"", "support only String, Int and Bool values yet")
 
     val extra = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(a: String, b: String): String = a + b\nfun joinInt(a: String, b: Int): String = a + b"))
     assert(extra.functions.size() == 3)
@@ -816,6 +817,76 @@ test "selfhost ir: lowers String literals, templates and length" {
         assert(joinIntRet.kind == IrExprKind.StringTemplate)
         assert(joinIntRet.args.size() == 2)
         assert(joinIntRet.args.get(1).kind == IrExprKind.IntToString)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers Bool literals, comparisons and logical operators" {
+    val module = lowerProgram(parse("fun pos(n: Int): Bool = n > 0\nfun both(a: Bool, b: Bool): Bool = a && !b\nfun pick(flag: Bool): Int {\nif (flag) {\nreturn 1\n}\nreturn 0\n}\nfun same(a: Bool, b: Bool): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}\nfun localSame(a: Bool, b: Bool): Int {\nval eq = a == b\nif (eq) {\nreturn 1\n}\nreturn 0\n}\nfun either(a: Bool, b: Bool): Bool = a || b"))
+    assert(module.functions.size() == 6)
+    val pos = module.functions.get(0)
+    assert(pos.returnType == boolIrType())
+    val posRet = pos.body.get(0).value
+    if (posRet != null) {
+        assert(posRet.kind == IrExprKind.Binary)
+        assert(posRet.op == IrOperator.Gt)
+    } else {
+        assert(false)
+    }
+    val both = module.functions.get(1)
+    assert(both.paramTypes.get(0) == boolIrType())
+    assert(both.paramTypes.get(1) == boolIrType())
+    assert(both.returnType == boolIrType())
+    val bothRet = both.body.get(0).value
+    if (bothRet != null) {
+        assert(bothRet.kind == IrExprKind.Binary)
+        assert(bothRet.op == IrOperator.And)
+        val right = bothRet.right
+        if (right != null) {
+            assert(right.kind == IrExprKind.Unary)
+            assert(right.op == IrOperator.BitNot)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val pickCond = module.functions.get(2).body.get(0)
+    assert(pickCond.kind == IrStmtKind.If)
+    val cond = pickCond.condition
+    if (cond != null) {
+        assert(cond.kind == IrExprKind.Param)
+        assert(cond.paramIndex == 0)
+    } else {
+        assert(false)
+    }
+    val sameCond = module.functions.get(3).body.get(0).condition
+    if (sameCond != null) {
+        assert(sameCond.kind == IrExprKind.Binary)
+        assert(sameCond.op == IrOperator.Eq)
+    } else {
+        assert(false)
+    }
+    val localSameCond = module.functions.get(4).body.get(1).condition
+    if (localSameCond != null) {
+        assert(localSameCond.kind == IrExprKind.Local)
+    } else {
+        assert(false)
+    }
+    val eitherRet = module.functions.get(5).body.get(0).value
+    if (eitherRet != null) {
+        assert(eitherRet.kind == IrExprKind.Binary)
+        assert(eitherRet.op == IrOperator.Or)
+    } else {
+        assert(false)
+    }
+    val show = lowerProgram(parse("fun show(flag: Bool): String = \"flag=\$flag\""))
+    val showRet = show.functions.get(0).body.get(0).value
+    if (showRet != null) {
+        assert(showRet.kind == IrExprKind.StringTemplate)
+        assert(showRet.args.size() == 2)
+        assert(showRet.args.get(1).kind == IrExprKind.BoolToString)
     } else {
         assert(false)
     }

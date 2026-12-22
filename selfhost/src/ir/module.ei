@@ -4,6 +4,7 @@ import { unionTypeLabel } from ".support.type_names"
 enum IrTypeKind: String {
     IntType = "Int",
     StringType = "String",
+    BoolType = "Bool",
     EnumType = "Enum",
     NamedType = "Named",
     ContractType = "Contract",
@@ -26,6 +27,8 @@ fun intIrType(): IrType = IrType(IrTypeKind.IntType)
 
 fun stringIrType(): IrType = IrType(IrTypeKind.StringType)
 
+fun boolIrType(): IrType = IrType(IrTypeKind.BoolType)
+
 fun enumIrType(name: String): IrType = IrType(IrTypeKind.EnumType, name)
 
 fun namedIrType(name: String): IrType = IrType(IrTypeKind.NamedType, name)
@@ -40,6 +43,8 @@ enum IrExprKind {
     StringTemplate,
     StringLength,
     IntToString,
+    BoolLiteral,
+    BoolToString,
     Param,
     Local,
     Unary,
@@ -68,7 +73,13 @@ enum IrOperator {
     ShiftRight,
     BitNot,
     Eq,
-    Lt
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or
 }
 
 type IrExpr(
@@ -109,6 +120,10 @@ fun irStringTemplate(parts: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.Str
 fun irStringLength(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.StringLength, operand = operand)
 
 fun irIntToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.IntToString, operand = operand)
+
+fun irBool(value: Bool): IrExpr = IrExpr(kind = IrExprKind.BoolLiteral, intValue = if (value) 1 else 0)
+
+fun irBoolToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.BoolToString, operand = operand)
 
 fun irParam(index: Int): IrExpr = IrExpr(kind = IrExprKind.Param, paramIndex = index)
 

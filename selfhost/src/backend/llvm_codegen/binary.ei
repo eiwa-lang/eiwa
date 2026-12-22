@@ -22,7 +22,11 @@ fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op:
             Llvm.buildAShr(builder, lhs, count, "ashrtmp")
         }
         IrOperator.Eq -> Llvm.buildICmp(builder, IntPredicate.EQ, lhs, rhs, "eqtmp")
+        IrOperator.Ne -> Llvm.buildICmp(builder, IntPredicate.NE, lhs, rhs, "netmp")
         IrOperator.Lt -> Llvm.buildICmp(builder, IntPredicate.SLT, lhs, rhs, "lttmp")
+        IrOperator.Le -> Llvm.buildICmp(builder, IntPredicate.SLE, lhs, rhs, "letmp")
+        IrOperator.Gt -> Llvm.buildICmp(builder, IntPredicate.SGT, lhs, rhs, "gttmp")
+        IrOperator.Ge -> Llvm.buildICmp(builder, IntPredicate.SGE, lhs, rhs, "getmp")
         else -> {
             throw compilerICE("IR codegen: unsupported binary operator")
         }

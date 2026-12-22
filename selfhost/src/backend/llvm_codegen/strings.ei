@@ -266,6 +266,17 @@ fun emitIrIntToString(
     return wrapStringBuffer(emit, buf, "int_str")
 }
 
+fun emitIrBoolToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer {
+    val value = emitExpr(emit, operand)
+    val trueStr = emitStringLiteral(emit, "true")
+    val falseStr = emitStringLiteral(emit, "false")
+    return Llvm.buildSelect(emit.builder, value, trueStr, falseStr, "bool_str")
+}
+
 fun emitIrStringTemplate(
     emit: EmitCtx,
     expr: IrExpr,

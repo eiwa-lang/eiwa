@@ -10,7 +10,6 @@ import {
 } from ".frontend.ast"
 import {
     IrExpr,
-    IrExprKind,
     IrOperator,
     IrStmt,
     IrType,
@@ -65,7 +64,13 @@ fun lowerBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
         TokenKind.ShiftLeft -> IrOperator.ShiftLeft
         TokenKind.ShiftRight -> IrOperator.ShiftRight
         TokenKind.EqEq -> IrOperator.Eq
+        TokenKind.BangEq -> IrOperator.Ne
         TokenKind.Less -> IrOperator.Lt
+        TokenKind.LessEq -> IrOperator.Le
+        TokenKind.Greater -> IrOperator.Gt
+        TokenKind.GreaterEq -> IrOperator.Ge
+        TokenKind.AndAnd -> IrOperator.And
+        TokenKind.OrOr -> IrOperator.Or
         else -> {
             throw compilerError("IR lowering: unsupported binary operator", line, col)
         }
@@ -161,8 +166,11 @@ fun lowerStringPart(expr: Expr, ctx: IrLowerer): IrExpr {
     if (typeName == "Int") {
         return irIntToString(lowerExpr(expr, ctx))
     }
+    if (typeName == "Bool") {
+        return irBoolToString(lowerExpr(expr, ctx))
+    }
     throw compilerError(
-        "IR lowering: string templates/concat support only String and Int values yet",
+        "IR lowering: string templates/concat support only String, Int and Bool values yet",
         expr.line,
         expr.col
     )
@@ -171,6 +179,7 @@ fun lowerStringPart(expr: Expr, ctx: IrLowerer): IrExpr {
 fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
     return when (expr.kind) {
         ExprKind.IntLiteral -> irInt(expr.intValue)
+        ExprKind.BoolLiteral -> irBool(expr.boolValue)
         ExprKind.StringLiteral -> irStringLiteral(expr.text)
         ExprKind.StringTemplate -> {
             val parts = MutableList<IrExpr>()
@@ -181,7 +190,7 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
         }
         ExprKind.Identifier -> ctx.resolve(expr.name, expr.line, expr.col)
         ExprKind.Unary -> {
-            if (expr.op != TokenKind.Tilde) {
+            if (expr.op != TokenKind.Tilde && expr.op != TokenKind.Bang) {
                 throw compilerError("IR lowering: unsupported unary operator", expr.line, expr.col)
             }
             val operand = requireLowerExpr(expr.operand, "IR lowering: missing unary operand", expr.line, expr.col)
@@ -392,6 +401,7 @@ fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<Ir
             conditions.add(
                 requireBoolCondition(
                     condition = lowered,
+                    conditionType = exprTypeName(conditionExpr, ctx),
                     what = "when",
                     line = conditionExpr.line,
                     col = conditionExpr.col
@@ -455,8 +465,8 @@ fun lowerWhenExpr(expr: Expr, ctx: IrLowerer): IrExpr {
     return lowerWhenExprTyped(expr, resultType, ctx)
 }
 
-fun requireBoolCondition(condition: IrExpr, what: String, line: Int, col: Int): IrExpr {
-    if (condition.kind == IrExprKind.Binary && (condition.op == IrOperator.Eq || condition.op == IrOperator.Lt)) {
+fun requireBoolCondition(condition: IrExpr, conditionType: String, what: String, line: Int, col: Int): IrExpr {
+    if (conditionType == "Bool") {
         return condition
     }
     throw compilerError("IR lowering: ${what} condition must be Bool", line, col)

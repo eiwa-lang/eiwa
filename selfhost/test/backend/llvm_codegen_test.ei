@@ -241,3 +241,22 @@ test "selfhost codegen: String concat and Int interpolation" {
     assert(ir.indexOf("define ptr @show_Int(i64 %0)") >= 0)
     assert(ir.indexOf("define ptr @join_String_Int(ptr %0, i64 %1)") >= 0)
 }
+
+test "selfhost codegen: Bool literals, comparisons and logical operators" {
+    val module = lowerProgram(parse("fun isPos(n: Int): Bool = n > 0\nfun both(a: Bool, b: Bool): Bool = a && !b\nfun either(a: Bool, b: Bool): Bool = a || b\nfun same(a: Bool, b: Bool): Bool = a == b\nfun pick(flag: Bool): String = \"flag=\$flag\""))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 5)
+    assert(ir.indexOf("define i1 @isPos_Int(i64 %0)") >= 0)
+    assert(ir.indexOf("icmp sgt i64") >= 0)
+    assert(ir.indexOf("define i1 @both_Bool_Bool(i1 %0, i1 %1)") >= 0)
+    assert(ir.indexOf("land.rhs") >= 0)
+    assert(ir.indexOf("phi i1") >= 0)
+    assert(ir.indexOf("define i1 @either_Bool_Bool(i1 %0, i1 %1)") >= 0)
+    assert(ir.indexOf("lor.rhs") >= 0)
+    assert(ir.indexOf("lor.merge") >= 0)
+    assert(ir.indexOf("define i1 @same_Bool_Bool(i1 %0, i1 %1)") >= 0)
+    assert(ir.indexOf("icmp eq i1") >= 0)
+    assert(ir.indexOf("define ptr @pick_Bool(i1 %0)") >= 0)
+    assert(ir.indexOf("bool_str") >= 0)
+    assert(ir.indexOf("select i1") >= 0)
+}

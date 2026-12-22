@@ -162,6 +162,7 @@ fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
             val conditionExpr = requireLowerExpr(stmt.expr, "IR lowering: missing if condition", stmt.line, stmt.col)
             val condition = requireBoolCondition(
                 condition = lowerExpr(conditionExpr, ctx),
+                conditionType = exprTypeName(conditionExpr, ctx),
                 what = "if",
                 line = stmt.line,
                 col = stmt.col
@@ -176,6 +177,7 @@ fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
             val conditionExpr = requireLowerExpr(stmt.expr, "IR lowering: missing while condition", stmt.line, stmt.col)
             val condition = requireBoolCondition(
                 condition = lowerExpr(conditionExpr, ctx),
+                conditionType = exprTypeName(conditionExpr, ctx),
                 what = "while",
                 line = stmt.line,
                 col = stmt.col
