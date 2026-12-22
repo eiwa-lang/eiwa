@@ -1,15 +1,15 @@
 # Self-Hosting Readiness
 
-Status: **Stage 0 (Zig compiler) — de-risking done on macOS; `selfhost/` has LLVM wrapper slices + lexer/AST/parser + typechecker/lowering starter; not ready for full Stage 1 (Linux Slice 0 pending; selfhost still covers a subset of the language, CLI flags/passes pending).**
+Status: **Stage 0 (Zig compiler) — readiness gates green on macOS and Linux; ready to start Stage 1. `selfhost/` has LLVM wrapper slices + lexer/AST/parser + typechecker/lowering starter; the Stage 1 compiler still covers a subset of the language (CLI flags/passes pending).**
 Snapshot: 2026-12-22. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
 
 This doc records what is verified today, what blocks self-hosting, and the next concrete step. It is a living doc: update it when a gap closes or the stage label changes (same PR as the stage bump).
 
 ## Verdict
 
-The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` and debug builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification. The diagnostics API landed in `std.diagnostics` and is now consumed by the selfhost frontend/driver (ADR 83), and the golden corpus now includes real CLI/LSP graph cases (ADR 84).
+The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 proved the LLVM C API is callable from Eiwa on macOS (2026-12-17) and Linux (2026-12-22)**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` and debug builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. The diagnostics API landed in `std.diagnostics` and is now consumed by the selfhost frontend/driver (ADR 83), and the golden corpus now includes real CLI/LSP graph cases (ADR 84).
 
-So: the macOS de-risking gates are green and `selfhost/` has experimental starter slices (LLVM C API wrappers + lexer/AST/parser + sema/IR/codegen starter); verify Slice 0 on Linux before starting Stage 1, while the selfhost feature port continues incrementally. The diagnostics API landed with the first real self-hosted consumer (`std.diagnostics` + selfhost rendering), and the slice ladder still needs AST lowering and golden parity.
+So: the de-risking gates are green on macOS and Linux, so Stage 1 can start. `selfhost/` has experimental starter slices (LLVM C API wrappers + lexer/AST/parser + sema/IR/codegen starter) and the feature port continues incrementally. The diagnostics API landed with the first real self-hosted consumer (`std.diagnostics` + selfhost rendering), and the slice ladder still needs AST lowering and golden parity.
 
 | Gate | State | Confidence |
 |---|---|---|
@@ -20,7 +20,7 @@ So: the macOS de-risking gates are green and `selfhost/` has experimental starte
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 82) | high |
 | Deterministic output | 12 feature samples: cold `--release` and debug objects + IR byte-identical; cross targets pending | high |
 | Test coverage | 1163 native tests + 96 selfhost package tests pass on 2026-12-22 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
-| Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
+| Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS and Linux | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
 | Scale (a compiler-sized Eiwa program) | Measured on synthetic 40,603-line / 40-module project (2026-12-17) | medium |
@@ -66,8 +66,8 @@ ls samples/tests/*_test.ei | wc -l                 # 239 files -> 1037 test bloc
 ### G1 — Bitwise operators. **Resolved (ADR 82, 2026-12-17).**
 `&`, `|`, `^`, `~`, `<<`, `>>` work on `Int` only (`Double` is a `TypeError`); `>>` is arithmetic (sign-preserving); `List<List<Int>>` still parses (`>>` is recognized from two `>` tokens in expressions). Tests: `samples/tests/bitwise_ops_test.ei` and `bitwise_double_xfail_test.ei`. Pending: logical right shift (`>>>`) and custom-type overloading, neither needed for the compiler port.
 
-### G2 — LLVM C API from Eiwa is unproven. **Resolved on macOS by Slice 0 (2026-12-17); Linux pending.**
-The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 81); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works with `-L<llvm>/lib -lLLVM-21`; the C compile phase now filters link-only CLI flags (`-L`/`-l`/`-Wl,`, 2026-12-17) so no clang "unused during compilation" warnings are printed while the link still receives them (`--help` and tour §16.2 document the split; guardrails check 8 fails on the warning). Still unproven: Linux link flags, `LLVMBool` return values in the negative range, callbacks.
+### G2 — LLVM C API from Eiwa is unproven. **Resolved on macOS (2026-12-17) and Linux (2026-12-22) by Slice 0.**
+The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 81); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works on macOS and Linux with `-L<llvm>/lib -lLLVM-21`; the C compile phase filters link-only CLI flags (`-L`/`-l`/`-Wl,`, 2026-12-17) so no clang "unused during compilation" warnings are printed while the link still receives them (`--help` and tour §16.2 document the split; guardrails check 8 fails on the warning). On Linux, GNU `ld` needs `-l` flags after the objects; the emitter now passes CLI link flags after objects/sources and guardrails check 8 links a local static archive to keep that order (2026-12-22). Still unproven: `LLVMBool` return values in the negative range, callbacks.
 Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` is `LLVMAbortProcessAction` and aborts the whole process even inside the JIT host. `@Int32` used to apply to **all** `Int` parameters of a function, making `LLVMConstInt(Ty, unsigned long long, LLVMBool)` unrepresentable — fixed by ADR 81 (per-position `@Int32`).
 
 ### G3 — Scale. **Measured on a 40,603-line synthetic project (2026-12-17); corpus is limited.**
@@ -99,10 +99,10 @@ Fix (`src/backend/llvm_emitter/core.zig`, ownership sets): the template construc
 - `List`/`Map`/`Set`, string building, JSON/YAML, fs/io/process, exceptions, coroutines and a working scheduler.
 - `samples/tests` harness that already gates the compiler: keep it green during any port.
 
-## Next step — Slice 0: LLVM FFI smoke test (DONE 2026-12-17, macOS)
+## Next step — Slice 0: LLVM FFI smoke test (DONE 2026-12-17 macOS, 2026-12-22 Linux)
 
 Result: `samples/selfhost_llvm_smoke.ei` passes `run` (JIT) and `build` (link with `-L/opt/homebrew/opt/llvm@21/lib -lLLVM-21`). It emits `define i32 @f() { ret i32 0 }`, `declare i32 @g(i32)` (array of `LLVMTypeRef`), verifies clean, and exercises the verifier failure path (error written to the out-param, read back, disposed).
-Remaining for this slice: repeat on Linux (apt `llvm-21-dev` link flags — no Docker daemon is available in this workspace to verify) and `@Link` cannot discover libLLVM from pkg-config. `.github/workflows/ci.yml` now runs the Slice 0 smoke, selfhost package tests, selfhost driver diagnostics check and `scripts/ir-golden.sh` on the Linux runners (`llvm-21-dev`, `llvm-config-21 --libdir`); verification still needs the first green CI run. The `eiwac build -L/-l` clang warnings are fixed (compile phase drops link-only flags; verified 0 warnings on the smoke build).
+Linux verification: `.github/workflows/ci.yml` runs the Slice 0 smoke, selfhost package tests, selfhost driver diagnostics check and `scripts/ir-golden.sh` on both Linux runners (`llvm-21-dev`, `llvm-config-21 --libdir`); both Linux runners passed on 2026-12-22. The `eiwac build -L/-l` clang warnings are fixed (compile phase drops link-only flags; verified 0 warnings on the smoke build). `@Link` still cannot discover libLLVM from pkg-config.
 
 ```kotlin
 @Header("<llvm-c/Core.h>")
@@ -158,3 +158,4 @@ All of:
 | Date | Platform | Link flags | Arrays of refs | Out-params | Strings | Result |
 |---|---|---|---|---|---|---|
 | 2026-12-17 | macOS arm64, LLVM 21.1.8 (Homebrew) | `eiwac build -L/opt/homebrew/opt/llvm@21/lib -lLLVM-21` (flags reach the linker; compile-phase warnings fixed 2026-12-17 → 0) | OK: `Standard.gcMalloc(8)` + `storeInt64(i32 as Int)` → `declare i32 @g(i32)` | OK: `Memory.alloc<IntVar>`, `verifyModule` writes error, read via `as Pointer`, `LLVMDisposeMessage` | OK: `String` parameters pass `char*` | PASS; `run` (JIT) and `build` (native) green |
+| 2026-12-22 | Linux x86_64 + arm64, apt `llvm-21-dev` (CI) | `-L$(llvm-config-21 --libdir) -Wl,-rpath,... -lLLVM-21`; linker flags moved after objects for GNU `ld` (2026-12-22) | OK: same smoke on both Linux runners | OK: `verify-reject` and verifier error path green | OK: `String` parameters pass `char*` | PASS; CI `Selfhost readiness` step green on both Linux runners |
