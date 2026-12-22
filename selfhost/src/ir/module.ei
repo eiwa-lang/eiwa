@@ -250,7 +250,8 @@ enum IrStmtKind {
     If,
     While,
     When,
-    Return
+    Return,
+    Leave
 }
 
 type IrStmt(
@@ -314,6 +315,8 @@ fun irWhile(condition: IrExpr, body: List<IrStmt>): IrStmt = IrStmt(
 )
 
 fun irReturn(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Return, value = value)
+
+fun irLeave(): IrStmt = IrStmt(kind = IrStmtKind.Leave)
 
 fun irExprStmt(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Expression, value = value)
 

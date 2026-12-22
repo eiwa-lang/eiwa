@@ -14,6 +14,7 @@ import {
     irExprStmt,
     irFieldAssign,
     irIf,
+    irLeave,
     irParam,
     irReturn,
     irVarDecl,
@@ -182,9 +183,11 @@ fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
                 line = stmt.line,
                 col = stmt.col
             )
+            ctx.loopDepth = ctx.loopDepth + 1
             ctx.pushScope()
             val body = lowerBody(stmt.statements, ctx)
             ctx.popScope()
+            ctx.loopDepth = ctx.loopDepth - 1
             irWhile(condition, body)
         }
         StmtKind.Return -> {
@@ -198,6 +201,15 @@ fun lowerStatement(stmt: Stmt, ctx: IrLowerer): IrStmt {
                     col = stmt.col
                 )
             )
+        }
+        StmtKind.Leave -> {
+            if (ctx.loopDepth <= 0) {
+                throw compilerError("IR lowering: 'leave' outside loop", stmt.line, stmt.col)
+            }
+            if (stmt.value != null) {
+                throw compilerError("IR lowering: 'leave' with a value is not supported yet", stmt.line, stmt.col)
+            }
+            irLeave()
         }
         else -> {
             throw compilerError("IR lowering: unsupported statement", stmt.line, stmt.col)

@@ -283,3 +283,12 @@ test "selfhost codegen: Double literals, arithmetic and string conversion" {
     assert(ir.indexOf("declare i32 @sprintf(ptr, ptr, ...)") >= 0)
     assert(ir.indexOf("double_str_buf") >= 0)
 }
+
+test "selfhost codegen: bare leave branches to loop exit" {
+    val module = lowerProgram(parse("fun stop(n: Int): Int {\nvar i = 0\nwhile (i < n) {\nif (i == 2) {\nleave\n}\ni = i + 1\n}\nreturn i\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 1)
+    assert(ir.indexOf("define i64 @stop_Int(i64 %0)") >= 0)
+    assert(ir.indexOf("br label %while.after") >= 0)
+    assert(ir.indexOf("while.cond") >= 0)
+}

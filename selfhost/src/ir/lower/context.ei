@@ -44,7 +44,8 @@ type IrLowerer(
     val lowerBlock: (List<Stmt>, IrLowerer, MutableList<IrStmt>) -> Void,
     val contracts: List<IrContract> = [],
     val vtables: List<IrVtable> = [],
-    val currentReturnType: String = ""
+    val currentReturnType: String = "",
+    var loopDepth: Int = 0
 ) {
     fun pushScope(): Void {
         depth = depth + 1

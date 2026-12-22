@@ -447,7 +447,9 @@ fun emitIrWhileStmt(emit: EmitCtx, stmt: IrStmt): Void {
     val condition = emitIrExpr(emit, conditionExpr)
     Llvm.buildCondBr(emit.builder, condition, bodyBB, afterBB)
     Llvm.positionAtEnd(emit.builder, bodyBB)
+    emit.breakTargets.add(afterBB)
     emitIrStatements(emit, stmt.body)
+    emit.breakTargets.remove(emit.breakTargets.size() - 1)
     if (!Llvm.hasTerminator(emit.builder)) {
         Llvm.buildBr(emit.builder, condBB)
     }
@@ -466,6 +468,13 @@ fun emitIrWhenStmt(emit: EmitCtx, stmt: IrStmt): Void {
     emitIrWhen(emit, stmt.subject, stmt.arms, null, false)
 }
 
+fun emitIrLeaveStmt(emit: EmitCtx): Void {
+    if (emit.breakTargets.size() == 0) {
+        throw compilerICE("IR codegen: 'leave' outside loop")
+    }
+    Llvm.buildBr(emit.builder, emit.breakTargets.get(emit.breakTargets.size() - 1))
+}
+
 fun emitIrStmt(emit: EmitCtx, stmt: IrStmt): Void {
     when (stmt.kind) {
         IrStmtKind.VarDecl -> emitIrVarDeclStmt(emit, stmt)
@@ -473,6 +482,7 @@ fun emitIrStmt(emit: EmitCtx, stmt: IrStmt): Void {
         IrStmtKind.FieldAssign -> emitIrFieldAssignStmt(emit, stmt)
         IrStmtKind.Expression -> emitIrExprStmt(emit, stmt)
         IrStmtKind.Return -> emitIrReturnStmt(emit, stmt)
+        IrStmtKind.Leave -> emitIrLeaveStmt(emit)
         IrStmtKind.If -> emitIrIfStmt(emit, stmt)
         IrStmtKind.While -> emitIrWhileStmt(emit, stmt)
         IrStmtKind.When -> emitIrWhenStmt(emit, stmt)

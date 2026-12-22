@@ -949,3 +949,16 @@ test "selfhost ir: lowers Double literals, arithmetic and conversions" {
         assert(false)
     }
 }
+
+test "selfhost ir: lowers bare leave in while loops" {
+    val module = lowerProgram(parse("fun stop(n: Int): Int {\nvar i = 0\nwhile (i < n) {\nif (i == 2) {\nleave\n}\ni = i + 1\n}\nreturn i\n}"))
+    val body = module.functions.get(0).body
+    assert(body.size() == 3)
+    val loop = body.get(1)
+    assert(loop.kind == IrStmtKind.While)
+    val branch = loop.body.get(0)
+    assert(branch.kind == IrStmtKind.If)
+    assert(branch.body.get(0).kind == IrStmtKind.Leave)
+    expectLowerError("fun bad(): Int {\nleave\nreturn 0\n}", "'leave' outside loop")
+    expectLowerError("fun bad(): Int {\nwhile (true) {\nleave 1\n}\nreturn 0\n}", "'leave' with a value")
+}
