@@ -248,12 +248,13 @@ imports/`init`/`test` e não seleciona passes/target.
   arrays/map/for/try/index/imports; falta fluxo de exceções, generics e módulos.
 - **IR/backend:** funções com retorno/parâmetros `Int`/String/enum/tipo
   nomeado/contrato/união, subset de operadores (inclui `*` e `/`), literais e
-  templates de String com partes String, `.length`, declarações
+  templates de String (partes String e Int), `.length`, concatenação
+  `String + String/Int`, declarações
   `enum`/`type`/`contract`, construtores, campos/métodos, variantes em `when`,
   vtables constantes e despacho virtual com fat pointer `{ ptr, ptr }`, uniões
   anônimas `A | B` com descritores Wyhash e `is`/`as` (inicialização de runtime
   das variantes ainda não é emitida); faltam `for`/`leave`, `try`/`throw`, std
-  calls, concatenação de strings, interpolação de partes não-String, globais,
+  calls, concatenação/interpolação de Bool/Double/objetos, globais,
   declarações `union` nomeadas, switch e paridade do selfhost com os goldens
   restantes (`generic_fn`, `lambda_closure`, `exception`, `graph_cli`,
   `graph_lsp`), além de `arith`/`control_flow`/`when_enum`/`type_methods`/

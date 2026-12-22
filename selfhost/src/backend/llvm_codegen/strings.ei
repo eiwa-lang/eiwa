@@ -55,6 +55,20 @@ fun ensureMemcpy(ctx: Pointer, mod: Pointer): Pointer {
     return Llvm.addFunction(mod, "memcpy", fnTy)
 }
 
+fun ensureSprintf(ctx: Pointer, mod: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "sprintf")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    val fnTy = Llvm.functionType(i32, params, 2, 1)
+    return Llvm.addFunction(mod, "sprintf", fnTy)
+}
+
 fun hexDigit(c: Int): Int {
     if (c >= Ascii.Zero && c <= Ascii.Nine) {
         return c - Ascii.Zero
@@ -193,6 +207,63 @@ fun makeThreeArgs(a: Pointer, b: Pointer, c: Pointer): Pointer {
     Standard.storeInt64(args + 8, b as Int)
     Standard.storeInt64(args + 16, c as Int)
     return args
+}
+
+fun wrapStringBuffer(emit: EmitCtx, buf: Pointer, allocName: String): Pointer {
+    val strTy = stringStructType(emit.ctx)
+    val gcFn = ensureGcMalloc(emit.ctx, emit.mod, emit.i64)
+    val gcArg = Standard.gcMalloc(8)
+    Standard.storeInt64(gcArg, Llvm.constInt(emit.i64, 16) as Int)
+    val inst = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcFn),
+        gcFn,
+        gcArg,
+        1,
+        allocName
+    )
+    val f0 = Llvm.buildStructGEP(emit.builder, strTy, inst, 0, "f0_ptr")
+    Llvm.buildStore(emit.builder, buf, f0)
+    val strlenFn = ensureStrlen(emit.ctx, emit.mod)
+    val len = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(strlenFn),
+        strlenFn,
+        makeOneArg(buf),
+        1,
+        "wrap_len"
+    )
+    val f1 = Llvm.buildStructGEP(emit.builder, strTy, inst, 1, "f1_ptr")
+    Llvm.buildStore(emit.builder, len, f1)
+    return inst
+}
+
+fun emitIrIntToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer {
+    val intVal = emitExpr(emit, operand)
+    val gcAtomic = ensureGcMallocAtomic(emit.ctx, emit.mod, emit.i64)
+    val buf = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcAtomic),
+        gcAtomic,
+        makeOneArg(Llvm.constInt(emit.i64, 32)),
+        1,
+        "int_str_buf"
+    )
+    val fmt = emitRawCharBuffer(emit, "%lld")
+    val sprintfFn = ensureSprintf(emit.ctx, emit.mod)
+    Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(sprintfFn),
+        sprintfFn,
+        makeThreeArgs(buf, fmt, intVal),
+        3,
+        "sprintf_res"
+    )
+    return wrapStringBuffer(emit, buf, "int_str")
 }
 
 fun emitIrStringTemplate(

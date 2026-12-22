@@ -780,7 +780,43 @@ test "selfhost ir: lowers String literals, templates and length" {
     } else {
         assert(false)
     }
-    expectLowerError("fun bad(a: String, b: String): String = a + b", "String concatenation is not supported yet")
     expectLowerError("fun bad(a: String, b: String): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
-    expectLowerError("fun bad(n: Int): String = \"\$n\"", "supports only String values yet")
+    expectLowerError("fun bad(): String = \"x\${1.5}\"", "support only String and Int values yet")
+
+    val extra = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(a: String, b: String): String = a + b\nfun joinInt(a: String, b: Int): String = a + b"))
+    assert(extra.functions.size() == 3)
+    val showRet = extra.functions.get(0).body.get(0).value
+    if (showRet != null) {
+        assert(showRet.kind == IrExprKind.StringTemplate)
+        assert(showRet.args.size() == 2)
+        assert(showRet.args.get(0).kind == IrExprKind.StringLiteral)
+        assert(showRet.args.get(0).text == "n=")
+        assert(showRet.args.get(1).kind == IrExprKind.IntToString)
+        val inner = showRet.args.get(1).operand
+        if (inner != null) {
+            assert(inner.kind == IrExprKind.Param)
+            assert(inner.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val joinRet = extra.functions.get(1).body.get(0).value
+    if (joinRet != null) {
+        assert(joinRet.kind == IrExprKind.StringTemplate)
+        assert(joinRet.args.size() == 2)
+        assert(joinRet.args.get(0).kind == IrExprKind.Param)
+        assert(joinRet.args.get(1).kind == IrExprKind.Param)
+    } else {
+        assert(false)
+    }
+    val joinIntRet = extra.functions.get(2).body.get(0).value
+    if (joinIntRet != null) {
+        assert(joinIntRet.kind == IrExprKind.StringTemplate)
+        assert(joinIntRet.args.size() == 2)
+        assert(joinIntRet.args.get(1).kind == IrExprKind.IntToString)
+    } else {
+        assert(false)
+    }
 }

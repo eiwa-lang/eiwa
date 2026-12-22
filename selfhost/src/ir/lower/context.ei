@@ -1,6 +1,7 @@
 import { List, MutableList, MutableMap } from "std.collections"
 import { compilerError } from ".support.diagnostics"
 import { Expr, ExprKind, Param, Stmt } from ".frontend.ast"
+import { TokenKind } from ".frontend.token"
 import {
     IrContract,
     IrContractMethod,
@@ -250,7 +251,47 @@ fun findParam(name: String, params: List<Param>): Int {
 
 fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
     return when (expr.kind) {
+        ExprKind.IntLiteral -> "Int"
         ExprKind.StringLiteral, ExprKind.StringTemplate -> "String"
+        ExprKind.Unary -> {
+            val operand = expr.operand
+            if (operand == null) {
+                ""
+            } else if ((expr.op == TokenKind.Minus || expr.op == TokenKind.Tilde) && exprTypeName(operand, ctx) == "Int") {
+                "Int"
+            } else {
+                ""
+            }
+        }
+        ExprKind.Binary -> {
+            val left = expr.left
+            val right = expr.right
+            if (left == null || right == null) {
+                ""
+            } else {
+                val leftType = exprTypeName(left, ctx)
+                val rightType = exprTypeName(right, ctx)
+                when (expr.op) {
+                    TokenKind.Plus -> {
+                        if (leftType == "String" || rightType == "String") {
+                            "String"
+                        } else if (leftType == "Int" && rightType == "Int") {
+                            "Int"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.Minus, TokenKind.Star, TokenKind.Slash, TokenKind.Percent, TokenKind.Amp, TokenKind.Pipe, TokenKind.Caret, TokenKind.ShiftLeft, TokenKind.ShiftRight -> {
+                        if (leftType == "Int" && rightType == "Int") {
+                            "Int"
+                        } else {
+                            ""
+                        }
+                    }
+                    else -> ""
+                }
+            }
+        }
         ExprKind.Identifier -> {
             val localType = ctx.findLocalType(expr.name)
             if (localType != "") {
@@ -280,13 +321,13 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 val receiverType = exprTypeName(receiver, ctx)
                 if (receiverType != "") {
                     val sig = ctx.functions.get("${receiverType}_${expr.name}")
-                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType)) {
+                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType)) {
                         return sig.returnType.label()
                     }
                     val contractDecl = findContract(receiverType, ctx.contracts)
                     if (contractDecl != null) {
                         val method = findContractMethod(contractDecl, expr.name)
-                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType || method.returnType.kind == IrTypeKind.StringType)) {
+                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType || method.returnType.kind == IrTypeKind.StringType || method.returnType.kind == IrTypeKind.IntType)) {
                             return method.returnType.label()
                         }
                     }
@@ -294,7 +335,7 @@ fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
                 ""
             } else {
                 val sig = ctx.functions.get(expr.name)
-                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType)) {
+                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType)) {
                     sig.returnType.label()
                 } else {
                     ""

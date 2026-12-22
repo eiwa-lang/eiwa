@@ -26,6 +26,7 @@ import {
     irInt,
     irIsType,
     irMangledFunctionName,
+    irIntToString,
     irParam,
     irStringLength,
     irStringLiteral,
@@ -152,6 +153,21 @@ fun lowerMethodCall(
     return irCall(sig.name, lowered.freeze())
 }
 
+fun lowerStringPart(expr: Expr, ctx: IrLowerer): IrExpr {
+    val typeName = exprTypeName(expr, ctx)
+    if (typeName == "String") {
+        return lowerExpr(expr, ctx)
+    }
+    if (typeName == "Int") {
+        return irIntToString(lowerExpr(expr, ctx))
+    }
+    throw compilerError(
+        "IR lowering: string templates/concat support only String and Int values yet",
+        expr.line,
+        expr.col
+    )
+}
+
 fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
     return when (expr.kind) {
         ExprKind.IntLiteral -> irInt(expr.intValue)
@@ -159,10 +175,7 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
         ExprKind.StringTemplate -> {
             val parts = MutableList<IrExpr>()
             for (expr.parts) { part ->
-                if (exprTypeName(part, ctx) != "String") {
-                    throw compilerError("IR lowering: string template interpolation supports only String values yet", part.line, part.col)
-                }
-                parts.add(lowerExpr(part, ctx))
+                parts.add(lowerStringPart(part, ctx))
             }
             irStringTemplate(parts.freeze())
         }
@@ -177,10 +190,18 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
         ExprKind.Binary -> {
             val left = requireLowerExpr(expr.left, "IR lowering: missing left operand", expr.line, expr.col)
             val right = requireLowerExpr(expr.right, "IR lowering: missing right operand", expr.line, expr.col)
-            if (exprTypeName(left, ctx) == "String" || exprTypeName(right, ctx) == "String") {
-                if (expr.op == TokenKind.Plus) {
-                    throw compilerError("IR lowering: String concatenation is not supported yet", expr.line, expr.col)
+            val leftType = exprTypeName(left, ctx)
+            val rightType = exprTypeName(right, ctx)
+            if (expr.op == TokenKind.Plus && (leftType == "String" || rightType == "String")) {
+                if (leftType != "String") {
+                    throw compilerError("IR lowering: String concatenation requires a String left operand", expr.line, expr.col)
                 }
+                val parts = MutableList<IrExpr>()
+                parts.add(lowerExpr(left, ctx))
+                parts.add(lowerStringPart(right, ctx))
+                return irStringTemplate(parts.freeze())
+            }
+            if (leftType == "String" || rightType == "String") {
                 throw compilerError("IR lowering: String operator is not supported yet", expr.line, expr.col)
             }
             val op = lowerBinaryOp(expr.op, expr.line, expr.col)

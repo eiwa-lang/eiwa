@@ -39,6 +39,7 @@ enum IrExprKind {
     StringLiteral,
     StringTemplate,
     StringLength,
+    IntToString,
     Param,
     Local,
     Unary,
@@ -106,6 +107,8 @@ fun irStringLiteral(text: String): IrExpr = IrExpr(kind = IrExprKind.StringLiter
 fun irStringTemplate(parts: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.StringTemplate, args = parts)
 
 fun irStringLength(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.StringLength, operand = operand)
+
+fun irIntToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.IntToString, operand = operand)
 
 fun irParam(index: Int): IrExpr = IrExpr(kind = IrExprKind.Param, paramIndex = index)
 

@@ -229,3 +229,15 @@ test "selfhost codegen: string_ops golden parity" {
     assert(escaped.indexOf("store i8 10, ptr %b_ptr1, align 1") >= 0)
     assert(escaped.indexOf("store i8 33, ptr %b_ptr2, align 1") >= 0)
 }
+
+test "selfhost codegen: String concat and Int interpolation" {
+    val module = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(s: String, n: Int): String = s + n"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 2)
+    assert(ir.indexOf("declare i32 @sprintf(ptr, ptr, ...)") >= 0)
+    assert(ir.indexOf("int_str_buf") >= 0)
+    assert(ir.indexOf("call i32 (ptr, ptr, ...) @sprintf") >= 0)
+    assert(ir.indexOf("%wrap_len = call i64 @strlen") >= 0)
+    assert(ir.indexOf("define ptr @show_Int(i64 %0)") >= 0)
+    assert(ir.indexOf("define ptr @join_String_Int(ptr %0, i64 %1)") >= 0)
+}

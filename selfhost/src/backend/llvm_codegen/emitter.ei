@@ -20,7 +20,7 @@ import {
     emitIrVirtualCall
 } from ".backend.llvm_codegen.calls"
 import { EmitCtx, EmitParams } from ".backend.llvm_codegen.context"
-import { emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
+import { emitIrIntToString, emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
 import { compilerICE } from ".support.diagnostics"
 
 fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
@@ -222,6 +222,13 @@ fun emitIrExpr(emit: EmitCtx, expr: IrExpr): Pointer {
                 throw compilerICE("IR codegen: missing string length operand")
             }
             emitIrStringLength(emit, operand, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
+        }
+        IrExprKind.IntToString -> {
+            val operand = expr.operand
+            if (operand == null) {
+                throw compilerICE("IR codegen: missing int-to-string operand")
+            }
+            emitIrIntToString(emit, operand, { e: EmitCtx, x: IrExpr -> emitIrExpr(e, x) })
         }
         IrExprKind.Param -> {
             if (emit.params.slots.size() > 0) {
