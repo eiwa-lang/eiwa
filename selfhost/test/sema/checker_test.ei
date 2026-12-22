@@ -154,6 +154,8 @@ test "selfhost checker: union types, is patterns and as casts" {
     expectTypeError("type A(val x: Int)\nfun f(v: A): Int = (v as A).x", "as cast requires a union value")
     expectTypeError("type A(val x: Int)\ntype B(val y: Int)\ntype C(val z: Int)\nfun f(v: A | B): Int = (v as C).z", "cannot cast A_or_B to 'C'")
     expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = (v as A).x + (v as B).y\nfun g(): Int = 1\ntype X(val a: Missing | Int)\nfun h(): Int = 1", "unknown union member type 'Missing'")
+    checkSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\n}", "when expression requires an else arm")
 }
 
 test "selfhost checker: string templates and length" {

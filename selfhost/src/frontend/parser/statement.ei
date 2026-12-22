@@ -239,10 +239,10 @@ fun parseWhen(p: Parser): Stmt {
             isElse = true
         } else {
             loop {
-                if (p.check(TokenKind.Is)) {
+                if (p.check(TokenKind.Is) || p.check(TokenKind.NotIs)) {
                     val isToken = p.advance()
                     val targetType = parseTypeName(p)
-                    conditions.add(isTypeExpr(targetType, isToken.line, isToken.col))
+                    conditions.add(isTypeExpr(targetType, isToken.line, isToken.col, isToken.kind == TokenKind.NotIs))
                 } else {
                     conditions.add(parseExpression(p))
                 }

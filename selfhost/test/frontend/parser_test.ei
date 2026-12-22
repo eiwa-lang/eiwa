@@ -1039,6 +1039,12 @@ test "selfhost parser: union types, as casts and is patterns" {
     } else {
         assert(false)
     }
+    val negProgram = parse("fun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}")
+    val negWhen = exprBodyOf(negProgram.functions.get(0))
+    assert(negWhen.kind == ExprKind.When)
+    assert(negWhen.arms.get(0).conditions.get(0).kind == ExprKind.IsType)
+    assert(negWhen.arms.get(0).conditions.get(0).negated)
+    assert(negWhen.arms.get(0).conditions.get(0).name == "A")
 }
 
 test "selfhost parser: string literal and template interpolation" {

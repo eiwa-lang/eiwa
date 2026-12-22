@@ -27,6 +27,7 @@ type Expr(
     val kind: ExprKind,
     val intValue: Int = 0,
     val boolValue: Bool = false,
+    val negated: Bool = false,
     val text: String = "",
     val name: String = "",
     val op: TokenKind = TokenKind.Identifier,
@@ -203,9 +204,10 @@ fun castExpr(operand: Expr, typeName: String, line: Int = 0, col: Int = 0): Expr
     col = col
 )
 
-fun isTypeExpr(typeName: String, line: Int = 0, col: Int = 0): Expr = Expr(
+fun isTypeExpr(typeName: String, line: Int = 0, col: Int = 0, negated: Bool = false): Expr = Expr(
     kind = ExprKind.IsType,
     name = typeName,
+    negated = negated,
     line = line,
     col = col
 )

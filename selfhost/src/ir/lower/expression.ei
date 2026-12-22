@@ -406,7 +406,7 @@ fun whenCoversUnion(expr: Expr, ctx: IrLowerer): Bool {
         var covered = false
         for (expr.arms) { arm ->
             for (arm.conditions) { condition ->
-                if (condition.kind == ExprKind.IsType && condition.name == member) {
+                if (condition.kind == ExprKind.IsType && !condition.negated && condition.name == member) {
                     covered = true
                 }
             }
@@ -448,7 +448,11 @@ fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<Ir
             if (subject == null) {
                 throw compilerError("IR lowering: is pattern requires a when subject", conditionExpr.line, conditionExpr.col)
             }
-            conditions.add(irIsType(conditionExpr.name))
+            if (conditionExpr.negated) {
+                conditions.add(irNotIsType(conditionExpr.name))
+            } else {
+                conditions.add(irIsType(conditionExpr.name))
+            }
         } else {
             val lowered = lowerExpr(conditionExpr, ctx)
             if (subject == null) {

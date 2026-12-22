@@ -32,7 +32,7 @@ fun guaranteesReturn(stmt: Stmt): Bool {
                         hasElse = true
                     }
                     for (arm.conditions) { condition ->
-                        if (condition.kind != ExprKind.IsType) {
+                        if (condition.kind != ExprKind.IsType || condition.negated) {
                             allIsType = false
                         }
                     }

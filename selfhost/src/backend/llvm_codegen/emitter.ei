@@ -148,7 +148,7 @@ fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Point
     var combined: Pointer? = null
     for (conditions) { condExpr ->
         var match: Pointer = emit.i64
-        if (condExpr.kind == IrExprKind.IsType) {
+        if (condExpr.kind == IrExprKind.IsType || condExpr.kind == IrExprKind.NotIsType) {
             if (!hasSubject) {
                 throw compilerICE("IR codegen: is pattern requires a when subject")
             }
@@ -157,7 +157,12 @@ fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Point
                 throw compilerICE("IR codegen: missing when subject")
             }
             val subjectVal = Llvm.buildLoad(emit.builder, subjectType, slot, "when_subj_load")
-            match = emitIrIsTypeMatch(emit, subjectVal, condExpr.typeName)
+            val isMatch = emitIrIsTypeMatch(emit, subjectVal, condExpr.typeName)
+            if (condExpr.kind == IrExprKind.NotIsType) {
+                match = Llvm.buildNot(emit.builder, isMatch, "when_not_is")
+            } else {
+                match = isMatch
+            }
         } else {
             val condValue = emitIrExpr(emit, condExpr)
             match = condValue

@@ -746,6 +746,15 @@ test "selfhost ir: lowers union types, descriptors and is/as patterns" {
     } else {
         assert(false)
     }
+    val negModule = lowerProgram(parse("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}"))
+    val negWhen = negModule.functions.get(0).body.get(0).value
+    if (negWhen != null) {
+        assert(negWhen.kind == IrExprKind.When)
+        assert(negWhen.arms.get(0).conditions.get(0).kind == IrExprKind.NotIsType)
+        assert(negWhen.arms.get(0).conditions.get(0).typeName == "A")
+    } else {
+        assert(false)
+    }
 }
 
 test "selfhost ir: lowers String literals, templates and length" {

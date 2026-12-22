@@ -41,7 +41,7 @@ fun whenCoversUnion(arms: List<WhenArm>, unionName: String): Bool {
         var covered = false
         for (arms) { arm ->
             for (arm.conditions) { condition ->
-                if (condition.kind == ExprKind.IsType && condition.name == member) {
+                if (condition.kind == ExprKind.IsType && !condition.negated && condition.name == member) {
                     covered = true
                 }
             }

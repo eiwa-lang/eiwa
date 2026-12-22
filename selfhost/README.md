@@ -238,7 +238,7 @@ imports/`init`/`test` e não seleciona passes/target.
 
 - **Frontend:** faltam declarações (`skill`, `object`, `union`, `lib`,
   anotações), generics/nullable/tipos compostos,
-  lambdas/trailing blocks, `!is`, `try`/`throw`
+  lambdas/trailing blocks, `try`/`throw`
   fora de slots e `when` aninhado em expressão arbitrária.
 - **Sema:** tipos primitivos + tipos `enum`, `type` nomeados, `contract` e
   uniões anônimas `A | B` (declarações, campos, construtores, métodos,
