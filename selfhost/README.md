@@ -254,11 +254,13 @@ imports/`init`/`test` e não seleciona passes/target.
   anônimas `A | B` com descritores Wyhash e `is`/`as` (inicialização de runtime
   das variantes ainda não é emitida); faltam `for`/`leave`, `try`/`throw`, std
   calls, concatenação de strings, interpolação de partes não-String, globais,
-  declarações `union` nomeadas, switch e mais goldens além de
-  `arith`/`control_flow`/`when_enum`/`type_methods`/`contract_dispatch`/
-  `union_anon`/`string_ops`.
+  declarações `union` nomeadas, switch e paridade do selfhost com os goldens
+  restantes (`generic_fn`, `lambda_closure`, `exception`, `graph_cli`,
+  `graph_lsp`), além de `arith`/`control_flow`/`when_enum`/`type_methods`/
+  `contract_dispatch`/`union_anon`/`string_ops`.
 - **Driver/readiness:** CLI completa, saída objeto, passes, validação Linux
-  do Slice 0, determinismo debug/cross e corpus golden de CLI/LSP.
+  do Slice 0 e determinismo debug/cross; corpus golden real de CLI/LSP já
+  existe em `samples/golden_ir/graph_*.ll`.
 
 ## Onde ler mais
 

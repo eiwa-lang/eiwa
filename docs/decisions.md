@@ -1693,7 +1693,7 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 **Implementação (2026-12-21):** `src/std/diagnostics.ei` agora expõe `Severity` (`ERROR/WARNING/NOTE/HELP/ICE`), `Color`, `Span(file, line, col, length)` com `endCol`/`merge`, `Diagnostic`, `Reporter`/`TextReporter`/`ListReporter`, `useColors` (helper C `src/runtime/third_party/eiwa_diag` com `NO_COLOR`, `TERM=dumb` e `isatty(2)`), `renderDiagnostic`/`printDiagnostic` (stderr, header, `--> file:line:col`, snippet com gutter/caret e hint) e `renderICE`/`printICE`. O selfhost define seu próprio `CompilerError` (`selfhost/src/support/diagnostics.ei`) com `line`/`col`/`hint`/`severity`, emitido pelas fases de frontend/sema/IR/driver; falhas internas de LLVM/codegen viram ICE e tudo é renderizado pelo `support/diagnostics.ei` + `std.diagnostics`, com `selfhost/src/main.ei` escrevendo em stderr. `std.exceptions.Exception` permanece inalterado (`Exception(text)`).
 
-## ADR 84: Corpus inicial de IR golden (`samples/golden_ir`)
+## ADR 84: Corpus de IR golden (`samples/golden_ir`)
 
 **Status:** Aprovado (testes)
 **Data:** Dezembro 2026
@@ -1705,9 +1705,10 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 **Decisão:**
 1. Dez casos pequenos em `samples/golden_ir/*.ei`, todos com declarações prefixadas `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception).
 2. `scripts/ir-golden.sh` compila cada caso com `--no-cache` e `EIWA_DUMP_IR` num diretório temporário e extrai apenas tipos/globais/funções cujo **nome** contém `Golden` (regex ancorado no símbolo), excluindo helpers gerados (`_toString`, `_equals`, `_annotation`, `_serialize`, `_byOrdinal`, ...) e vtables, e falhando se nada for extraído. Remove `#N` do cabeçalho de `define`; compara com o `.ll` versionado ao lado do caso; `--update` regenera. Roda também dentro de `scripts/guardrails.sh`.
-3. Limitação conhecida: corpos de lambdas anônimas (`lambda_anon_N`) não têm prefixo `Golden` e não entram no golden; o caso `lambda_closure` cobre a alocação/retorno do closure. Comparação é textual (nomes de instrução preservados) — mudanças intencionais no emissor exigem `--update` e revisão do diff.
+3. Dois casos de grafo real (`graph_cli`, `graph_lsp`) compilam `cli/src/main.ei` e `lsp/src/main.ei` com `--no-cache` e extraem um subconjunto fixo de tipos/globais/funções dos módulos do app (`helpers` no CLI; `analysis`/`deps`/`diagnostics`/`index`/`server`/`store`/`toolchain`/`transport` no LSP), excluindo `eiwa_symbol_table`, vtables e helpers gerados. Isso cobre imports/módulos, stdlib e codegen de código real sem versionar o dump inteiro (~14–18 MB).
+4. Limitação conhecida: corpos de lambdas anônimas (`lambda_anon_N`) não têm prefixo `Golden` e não entram no golden; o caso `lambda_closure` cobre a alocação/retorno do closure. Comparação é textual (nomes de instrução preservados) — mudanças intencionais no emissor exigem `--update` e revisão do diff.
 
-**Cobertura:** `sh scripts/ir-golden.sh` (10 casos, 625 linhas / 28,5 KB de golden, determinístico em duas execuções; check 7 do `guardrails.sh`).
+**Cobertura:** `sh scripts/ir-golden.sh` (12 casos: 10 pequenos + 2 de grafo real CLI/LSP, 1853 linhas / 120 KB de golden, determinístico em duas execuções; check 7 do `guardrails.sh`).
 
 ## ADR 85: Imports root-relativos cientes do pacote (`eiwa.yaml`)
 

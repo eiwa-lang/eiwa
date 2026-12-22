@@ -8,7 +8,7 @@
 #   4. JIT vs AOT parity            (stdout+stderr+exit code, fixed sample list)
 #   5. determinism                  (two cold builds -> identical deps object)
 #   6. multi-module generic type    (build + run; entry unit must not stub sibling unit symbols)
-#   7. IR golden corpus             (10 tiny cases vs samples/golden_ir/*.ll)
+#   7. IR golden corpus             (10 tiny cases + 2 real CLI/LSP graph cases)
 #   8. CLI link flags               (-L/-l/-Wl,... reach link, no compile warnings)
 #
 # Usage: scripts/guardrails.sh [--skip-build] [--skip-native]

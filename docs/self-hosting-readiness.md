@@ -1,15 +1,15 @@
 # Self-Hosting Readiness
 
-Status: **Stage 0 (Zig compiler) — de-risking mostly done on macOS; `selfhost/` has LLVM wrapper slices + lexer/AST/parser + typechecker starter; not ready for full Stage 1 (Linux Slice 0 pending, full typechecker/lowering, CLI flags/passes and Linux validation pending).**
-Snapshot: 2026-12-19. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
+Status: **Stage 0 (Zig compiler) — de-risking done on macOS; `selfhost/` has LLVM wrapper slices + lexer/AST/parser + typechecker/lowering starter; not ready for full Stage 1 (Linux Slice 0 pending; selfhost still covers a subset of the language, CLI flags/passes pending).**
+Snapshot: 2026-12-21. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
 
 This doc records what is verified today, what blocks self-hosting, and the next concrete step. It is a living doc: update it when a gap closes or the stage label changes (same PR as the stage bump).
 
 ## Verdict
 
-The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification and extending the golden corpus to the real CLI/LSP graph. The diagnostics API landed in `std.diagnostics` and is now consumed by the selfhost frontend/driver (ADR 83).
+The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 (2026-12-17) proved the LLVM C API is callable from Eiwa on macOS**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` and debug builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. Still open before Stage 1: Linux verification. The diagnostics API landed in `std.diagnostics` and is now consumed by the selfhost frontend/driver (ADR 83), and the golden corpus now includes real CLI/LSP graph cases (ADR 84).
 
-So: the macOS de-risking gates are largely green and `selfhost/` has experimental starter slices (LLVM C API wrappers + lexer/AST/parser + sema starter); verify Slice 0 on Linux and close the still-open Stage 1 gates before replacing the Zig compiler. The diagnostics API landed with the first real self-hosted consumer (`std.diagnostics` + selfhost rendering), and the slice ladder still needs AST lowering and golden parity.
+So: the macOS de-risking gates are green and `selfhost/` has experimental starter slices (LLVM C API wrappers + lexer/AST/parser + sema/IR/codegen starter); verify Slice 0 on Linux before starting Stage 1, while the selfhost feature port continues incrementally. The diagnostics API landed with the first real self-hosted consumer (`std.diagnostics` + selfhost rendering), and the slice ladder still needs AST lowering and golden parity.
 
 | Gate | State | Confidence |
 |---|---|---|
@@ -18,8 +18,8 @@ So: the macOS de-risking gates are largely green and `selfhost/` has experimenta
 | Type system + generics | OK (monomorphization in `type_checker/`) | high |
 | Diagnostics + source locations | Zig engine (ADR 49) + Eiwa API `std.diagnostics` (ADR 83), consumed by selfhost | done |
 | Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 82) | high |
-| Deterministic output | 12 feature samples: cold `--release` objects + IR byte-identical (2026-12-17); debug/cross pending | high |
-| Test coverage | 1129 native tests pass on 2026-12-19 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
+| Deterministic output | 12 feature samples: cold `--release` and debug objects + IR byte-identical; cross targets pending | high |
+| Test coverage | 1155 native tests + 88 selfhost package tests pass on 2026-12-21 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
 | Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
@@ -29,8 +29,8 @@ So: the macOS de-risking gates are largely green and `selfhost/` has experimenta
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # ALL 1129 passed (httpbin reachable), 2026-12-19
-(cd selfhost && ../bin/eiwac test)                # selfhost package tests (66 tests, package-local imports)
+./bin/eiwac test                                   # ALL 1155 passed (httpbin reachable), 2026-12-21
+(cd selfhost && ../bin/eiwac test)                # selfhost package tests (88 tests, package-local imports)
 ./bin/eiwac test samples/tests/fixtures/package_root/test/package_root_test.ei  # nested package root-relative imports (ADR 85)
 ./bin/eiwac test selfhost/test/backend/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
 ./bin/eiwac test selfhost/test/backend/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
@@ -52,7 +52,7 @@ So: the macOS de-risking gates are largely green and `selfhost/` has experimenta
 ./bin/eiwac test samples/tests/embed_leave_local_test.ei   # @Embed valued leave with block locals regression (3 tests)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
 mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
-sh scripts/ir-golden.sh                            # 10 golden IR cases (ADR 84)
+sh scripts/ir-golden.sh                            # 12 golden IR cases (10 tiny + 2 CLI/LSP graph; ADR 84)
 find src -name '*.zig' -exec cat {} + | wc -l      # 41509 Zig lines; emitter subtree ~14.7k
 find src/std -name '*.ei' -exec cat {} + | wc -l   # 7800 Eiwa lines (stdlib)
 find lsp   -name '*.ei' -exec cat {} + | wc -l     # 3781 (language server, Eiwa)
@@ -75,14 +75,14 @@ Generator: 40 modules × ~1000 lines (generic function `wrap<T>`, enum, type, ch
 The generator initially exposed G8 (generic type in a module): fixed 2026-12-17. Re-run with the generic template back in every module (40,203 lines): 0.90s, 458 MB, output `176386`.
 Real Eiwa artifacts (cold cache, default build, 2026-12-18): developer CLI `cli/src/main.ei` (E + stdlib) 0.55 / 0.76 / 0.83 s (median 0.76), peak RSS 218–223 MB; language server `lsp/src/main.ei` 0.80 / 0.97 / 1.03 s (median 0.97), peak RSS 268–274 MB. Together `cli/src` + `lsp/src` are 3,800 lines. Both built and ran (`bin/eiwa --help`; `lsp/test/e2e_test.ei` passes), and cold-cache object hashes were identical across two builds for each. This closes the "re-measure on real graph" note; the synthetic 40k number remains the scale projection.
 
-### G4 — Determinism. **Verified on a 12-sample corpus (2026-12-17); debug/cross targets pending.**
-Two cold-cache `--release` builds of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: debug-mode builds (`mem2reg`) and cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
+### G4 — Determinism. **Verified on a 12-sample corpus in release (2026-12-17) and debug (2026-12-21); cross targets pending.**
+Two cold-cache builds (both `--release` and debug/default) of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
 
 ### G5 — Diagnostics API for Eiwa code. **Deferred until the first self-hosted consumer (2026-12-17).**
 Implemented in `src/std/diagnostics.ei` with Zig parity (stderr, colors/`NO_COLOR`/TTY via `src/runtime/third_party/eiwa_diag`, snippet/gutter/caret, hints, `printICE`) and consumed by the selfhost driver/main and phase errors. Selfhost errors use a compiler-owned `CompilerError` (`selfhost/src/support/diagnostics.ei`) with `line`/`col`/`hint`/`severity`; `std.exceptions.Exception` stays `Exception(text)`.
 
-### G6 — IR/golden conformance harness. **Initial corpus done (ADR 84, 2026-12-17), in guardrails.**
-`samples/golden_ir/` has 10 tiny cases prefixed `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception) with extracted `.ll` goldens (562 lines, 25.6 KB). `sh scripts/ir-golden.sh` rebuilds and diffs the user-declared symbols (generated helper methods and vtables excluded; anchored symbol-name match; fails if extraction is empty); `--update` regenerates; `scripts/guardrails.sh` runs it as check 7. Limits: textual diff, anonymous lambda bodies excluded, dev pipeline only (`--no-cache`, non-release). Extend with real CLI/LSP cases before Stage 1 comparison.
+### G6 — IR/golden conformance harness. **Extended to real CLI/LSP graph (ADR 84, 2026-12-21), in guardrails.**
+`samples/golden_ir/` has 10 tiny cases prefixed `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception) plus 2 real graph cases: `graph_cli` (compiles `cli/src/main.ei`, extracts `helpers_parseArgs`, `helpers_stripInlineComment_String`, `__eiwa_prog_main` and `helpers_*` types/globals) and `graph_lsp` (compiles `lsp/src/main.ei`, extracts `analysis_takeName_String`, `analysis_wordAt_String_Int`, `analysis_scanImports_String`, `__eiwa_prog_main` and app module types/globals). `sh scripts/ir-golden.sh` rebuilds and diffs the extracted symbols (generated helper methods, vtables and `eiwa_symbol_table` excluded; fails if extraction is empty); `--update` regenerates; `scripts/guardrails.sh` runs it as check 7. Limits: textual diff, anonymous lambda bodies excluded, dev pipeline only (`--no-cache`, non-release), and the real graph cases use a fixed representative subset of symbols rather than the full dump.
 
 ### G7 — Documentation drift. **Resolved (2026-12-18).**
 `AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md` was re-verified against the tree and corrected: coroutine pass files (`coroutines_transform.zig` + `coroutine_{syntax,engine,captures,ctx}.zig`, no `coroutines.zig`), `--no-cache` single-module path, MCJIT (`LLVMCreateExecutionEngineForModule`) instead of "OrcJIT", emitter submodules, the multi-unit split (root entry unit + per-project-module `units/<hash>.o`, deps grouped ≤8 as `objects/<key>.dN.o`, parallel workers, ownership rules) and the remaining ADR 78 items.
@@ -139,10 +139,10 @@ Each slice gates on: verifier-clean module, normalized `.ll` equal to Stage 0 on
 All of:
 - G1 resolved (bitwise operators shipped, ADR 82).
 - Slice 0 green on macOS and Linux.
-- G4 measured: two identical builds produce identical objects, or the difference is explained and documented (12 samples green; extend corpus before Stage 1).
-- G3 measured: 40k-line project compiled; wall time and peak RSS recorded here (synthetic done 2026-12-17; re-measure on the real CLI+LSP+stdlib graph before Stage 1).
+- G4 measured: two identical builds produce identical objects, or the difference is explained and documented (12 samples green in release and debug; cross targets documented as pending).
+- G3 measured: 40k-line project and real CLI/LSP artifacts compiled; wall time and peak RSS recorded here (2026-12-17/18).
 - G5 done: `std.diagnostics` implemented with Zig parity (stderr, colors/`NO_COLOR`/TTY, snippet/gutter/caret, ICE) and selfhost uses it (ADR 83).
-- G6 started: initial `.ll` golden corpus committed (done: `samples/golden_ir` + `scripts/ir-golden.sh`, ADR 84, guardrails check 7; extend corpus before Stage 1).
+- G6 done: `.ll` golden corpus committed incl. 10 tiny cases + real CLI/LSP graph cases (`samples/golden_ir` + `scripts/ir-golden.sh`, ADR 84, guardrails check 7).
 - `docs/architecture.md` module map verified (done 2026-12-18); stage-bump checklist updated in the same PR.
 
 ## Non-goals
