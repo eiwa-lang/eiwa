@@ -250,7 +250,7 @@ imports/`init`/`test` e não seleciona passes/target.
   nomeado/contrato/união, subset de operadores (inclui `*` e `/`, comparações,
   `&&`/`||`/`!`, promoção `Int`→`Double`), literais e templates de String
   (partes String, Int, Bool e Double), `.length`, concatenação
-  `String + String/Int/Bool/Double`, declarações
+  `String + String/Int/Bool/Double`, igualdade `String == != String` e `when` com sujeito String, declarações
   `enum`/`type`/`contract`, construtores, campos/métodos, variantes em `when`,
   vtables constantes e despacho virtual com fat pointer `{ ptr, ptr }`, uniões
   anônimas `A | B` com descritores Wyhash e `is`/`as` (inicialização de runtime

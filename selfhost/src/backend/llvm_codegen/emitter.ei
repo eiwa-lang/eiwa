@@ -20,7 +20,7 @@ import {
     emitIrVirtualCall
 } from ".backend.llvm_codegen.calls"
 import { EmitCtx, EmitParams } from ".backend.llvm_codegen.context"
-import { emitIrBoolToString, emitIrDoubleToString, emitIrIntToString, emitIrStringLength, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
+import { emitIrBoolToString, emitIrDoubleToString, emitIrIntToString, emitIrStringLength, emitStringEquals, emitStringLiteral, emitIrStringTemplate } from ".backend.llvm_codegen.strings"
 import { compilerICE } from ".support.diagnostics"
 
 fun emitIrUnaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
@@ -95,6 +95,13 @@ fun emitIrBinaryExpr(emit: EmitCtx, expr: IrExpr): Pointer {
     }
     val lhs = emitIrExpr(emit, left)
     val rhs = emitIrExpr(emit, right)
+    if (expr.op == IrOperator.StringEq) {
+        return emitStringEquals(emit, lhs, rhs)
+    }
+    if (expr.op == IrOperator.StringNe) {
+        val equal = emitStringEquals(emit, lhs, rhs)
+        return Llvm.buildNot(emit.builder, equal, "strnetmp")
+    }
     return emitIrBinary(emit.builder, emit.i64, lhs, rhs, expr.op)
 }
 
@@ -137,7 +144,7 @@ fun emitIrIsTypeMatch(emit: EmitCtx, subjectVal: Pointer, targetName: String): P
     return Llvm.buildAnd(emit.builder, dataNotNull, isVtEq, "is_match_fat")
 }
 
-fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Pointer, hasSubject: Bool, conditions: List<IrExpr>): Pointer {
+fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Pointer, hasSubject: Bool, subjectTypeName: String, conditions: List<IrExpr>): Pointer {
     var combined: Pointer? = null
     for (conditions) { condExpr ->
         var match: Pointer = emit.i64
@@ -160,7 +167,9 @@ fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Point
                     throw compilerICE("IR codegen: missing when subject")
                 }
                 val subjectVal = Llvm.buildLoad(emit.builder, subjectType, slot, "when_subj_load")
-                if (subjectType == Llvm.doubleType(emit.ctx)) {
+                if (subjectTypeName == "String") {
+                    match = emitStringEquals(emit, subjectVal, condValue)
+                } else if (subjectType == Llvm.doubleType(emit.ctx)) {
                     match = Llvm.buildFCmp(emit.builder, RealPredicate.OEQ, subjectVal, condValue, "when_val_eq")
                 } else {
                     match = Llvm.buildICmp(emit.builder, IntPredicate.EQ, subjectVal, condValue, "when_val_eq")
@@ -181,7 +190,7 @@ fun emitIrWhenCondition(emit: EmitCtx, subjectSlot: Pointer?, subjectType: Point
     return result
 }
 
-fun emitIrWhen(emit: EmitCtx, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer?, hasResult: Bool): Void {
+fun emitIrWhen(emit: EmitCtx, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resultSlot: Pointer?, hasResult: Bool, subjectTypeName: String): Void {
     val hasSubject = subjectExpr != null
     var subjectSlot: Pointer? = null
     var subjectType: Pointer = emit.i64
@@ -203,7 +212,7 @@ fun emitIrWhen(emit: EmitCtx, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resul
         if (arm.isElse) {
             Llvm.buildBr(emit.builder, bodyBB)
         } else {
-            val cond = emitIrWhenCondition(emit, subjectSlot, subjectType, hasSubject, arm.conditions)
+            val cond = emitIrWhenCondition(emit, subjectSlot, subjectType, hasSubject, subjectTypeName, arm.conditions)
             var falseTarget = mergeBB
             val nextBlock = nextBB
             if (nextBlock != null) {
@@ -239,7 +248,7 @@ fun emitIrWhen(emit: EmitCtx, subjectExpr: IrExpr?, arms: List<IrWhenArm>, resul
 fun emitIrWhenExpr(emit: EmitCtx, expr: IrExpr): Pointer {
     val resultTy = llvmTypeFor(emit.ctx, emit.i64, expr.returnType)
     val resultSlot = Llvm.allocInEntryBlock(emit.ctx, emit.builder, resultTy, "when_res")
-    emitIrWhen(emit, expr.subject, expr.arms, resultSlot, true)
+    emitIrWhen(emit, expr.subject, expr.arms, resultSlot, true, expr.subjectTypeName)
     return Llvm.buildLoad(emit.builder, resultTy, resultSlot, "when_res_val")
 }
 
@@ -465,7 +474,7 @@ fun emitIrExprStmt(emit: EmitCtx, stmt: IrStmt): Void {
 }
 
 fun emitIrWhenStmt(emit: EmitCtx, stmt: IrStmt): Void {
-    emitIrWhen(emit, stmt.subject, stmt.arms, null, false)
+    emitIrWhen(emit, stmt.subject, stmt.arms, null, false, stmt.subjectTypeName)
 }
 
 fun emitIrLeaveStmt(emit: EmitCtx): Void {

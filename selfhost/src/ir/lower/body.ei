@@ -42,8 +42,10 @@ import {
 fun lowerWhenStmt(stmt: Stmt, ctx: IrLowerer): IrStmt {
     val subjectExpr = stmt.expr
     var subject: IrExpr? = null
+    var subjectTypeName = ""
     if (subjectExpr != null) {
         subject = lowerExpr(subjectExpr, ctx)
+        subjectTypeName = exprTypeName(subjectExpr, ctx)
     }
     validateWhenArms(stmt.arms, false, stmt.line, stmt.col)
     val arms = MutableList<IrWhenArm>()
@@ -60,7 +62,7 @@ fun lowerWhenStmt(stmt: Stmt, ctx: IrLowerer): IrStmt {
         }
         arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), null))
     }
-    return irWhenStmt(subject, arms.freeze())
+    return irWhenStmt(subject, arms.freeze(), subjectTypeName)
 }
 
 fun lowerInto(statements: List<Stmt>, ctx: IrLowerer, out: MutableList<IrStmt>): Void {

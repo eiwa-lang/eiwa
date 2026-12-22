@@ -292,3 +292,15 @@ test "selfhost codegen: bare leave branches to loop exit" {
     assert(ir.indexOf("br label %while.after") >= 0)
     assert(ir.indexOf("while.cond") >= 0)
 }
+
+test "selfhost codegen: String equality" {
+    val module = lowerProgram(parse("fun same(a: String, b: String): Bool = a == b\nfun diff(a: String, b: String): Bool = a != b\nfun pick(s: String): Int = when (s) {\n\"a\" -> 1\nelse -> 2\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(ir.indexOf("define i1 @eiwa_string_equals(ptr %0, ptr %1)") >= 0)
+    assert(countOccurrences(ir, "call i1 @eiwa_string_equals") == 3)
+    assert(ir.indexOf("define i1 @same_String_String(ptr %0, ptr %1)") >= 0)
+    assert(ir.indexOf("define i1 @diff_String_String(ptr %0, ptr %1)") >= 0)
+    assert(ir.indexOf("define i64 @pick_String(ptr %0)") >= 0)
+    assert(ir.indexOf("strnetmp") >= 0)
+    assert(ir.indexOf("declare i32 @strcmp(ptr, ptr)") >= 0)
+}

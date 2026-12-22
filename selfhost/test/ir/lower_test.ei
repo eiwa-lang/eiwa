@@ -782,7 +782,7 @@ test "selfhost ir: lowers String literals, templates and length" {
     } else {
         assert(false)
     }
-    expectLowerError("fun bad(a: String, b: String): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
+    expectLowerError("fun bad(a: String, b: String): Int {\nif (a < b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
     expectLowerError("fun bad(): String = \"x\${missing}\"", "support only String, Int, Bool and Double values yet")
 
     val extra = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(a: String, b: String): String = a + b\nfun joinInt(a: String, b: Int): String = a + b"))
@@ -818,6 +818,21 @@ test "selfhost ir: lowers String literals, templates and length" {
         assert(joinIntRet.kind == IrExprKind.StringTemplate)
         assert(joinIntRet.args.size() == 2)
         assert(joinIntRet.args.get(1).kind == IrExprKind.IntToString)
+    } else {
+        assert(false)
+    }
+    val eqModule = lowerProgram(parse("fun same(a: String, b: String): Bool = a == b\nfun diff(a: String, b: String): Bool = a != b"))
+    val eqRet = eqModule.functions.get(0).body.get(0).value
+    if (eqRet != null) {
+        assert(eqRet.kind == IrExprKind.Binary)
+        assert(eqRet.op == IrOperator.StringEq)
+    } else {
+        assert(false)
+    }
+    val neRet = eqModule.functions.get(1).body.get(0).value
+    if (neRet != null) {
+        assert(neRet.kind == IrExprKind.Binary)
+        assert(neRet.op == IrOperator.StringNe)
     } else {
         assert(false)
     }

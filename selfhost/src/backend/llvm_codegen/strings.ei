@@ -1,5 +1,5 @@
 import { List, MutableList } from "std.collections"
-import { Llvm } from ".backend.llvm"
+import { IntPredicate, Llvm } from ".backend.llvm"
 import { EmitCtx } from ".backend.llvm_codegen.context"
 import { ensureGcMalloc } from ".backend.llvm_codegen.declarations"
 import { IrExpr, IrExprKind } from ".ir.module"
@@ -53,6 +53,98 @@ fun ensureMemcpy(ctx: Pointer, mod: Pointer): Pointer {
     Standard.storeInt64(params + 16, i64 as Int)
     val fnTy = Llvm.functionType(ptrTy, params, 3)
     return Llvm.addFunction(mod, "memcpy", fnTy)
+}
+
+fun ensureStrcmp(ctx: Pointer, mod: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "strcmp")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    val fnTy = Llvm.functionType(i32, params, 2)
+    return Llvm.addFunction(mod, "strcmp", fnTy)
+}
+
+fun ensureStringEqualsHelper(ctx: Pointer, mod: Pointer, i64: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "eiwa_string_equals")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i1 = Llvm.int1Type(ctx)
+    val strTy = stringStructType(ctx)
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    val fnTy = Llvm.functionType(i1, params, 2)
+    val fn = Llvm.addFunction(mod, "eiwa_string_equals", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val ptrDiff = Llvm.appendBlock(ctx, fn, "ptr_diff")
+    val checkLen = Llvm.appendBlock(ctx, fn, "check_len")
+    val doStrcmp = Llvm.appendBlock(ctx, fn, "do_strcmp")
+    val retFalse = Llvm.appendBlock(ctx, fn, "ret_false")
+    val retTrue = Llvm.appendBlock(ctx, fn, "ret_true")
+    val builder = Llvm.createBuilder(ctx)
+
+    Llvm.positionAtEnd(builder, entry)
+    val a = Llvm.getParam(fn, 0)
+    val b = Llvm.getParam(fn, 1)
+    val isSame = Llvm.buildICmp(builder, IntPredicate.EQ, a, b, "seq_same")
+    Llvm.buildCondBr(builder, isSame, retTrue, ptrDiff)
+
+    Llvm.positionAtEnd(builder, ptrDiff)
+    val aNull = Llvm.buildIsNull(builder, a, "a_null")
+    val bNull = Llvm.buildIsNull(builder, b, "b_null")
+    val anyNull = Llvm.buildOr(builder, aNull, bNull, "any_null")
+    Llvm.buildCondBr(builder, anyNull, retFalse, checkLen)
+
+    Llvm.positionAtEnd(builder, checkLen)
+    val aLenPtr = Llvm.buildStructGEP(builder, strTy, a, 1, "a_len_ptr")
+    val bLenPtr = Llvm.buildStructGEP(builder, strTy, b, 1, "b_len_ptr")
+    val aLen = Llvm.buildLoad(builder, i64, aLenPtr, "a_len")
+    val bLen = Llvm.buildLoad(builder, i64, bLenPtr, "b_len")
+    val lenEq = Llvm.buildICmp(builder, IntPredicate.EQ, aLen, bLen, "len_eq")
+    Llvm.buildCondBr(builder, lenEq, doStrcmp, retFalse)
+
+    Llvm.positionAtEnd(builder, doStrcmp)
+    val aDataPtr = Llvm.buildStructGEP(builder, strTy, a, 0, "a_data_ptr")
+    val bDataPtr = Llvm.buildStructGEP(builder, strTy, b, 0, "b_data_ptr")
+    val aData = Llvm.buildLoad(builder, ptrTy, aDataPtr, "a_data")
+    val bData = Llvm.buildLoad(builder, ptrTy, bDataPtr, "b_data")
+    val strcmpFn = ensureStrcmp(ctx, mod)
+    val strcmpArgs = Standard.gcMalloc(16)
+    Standard.storeInt64(strcmpArgs, aData as Int)
+    Standard.storeInt64(strcmpArgs + 8, bData as Int)
+    val cmp = Llvm.buildCall(builder, Llvm.globalValueType(strcmpFn), strcmpFn, strcmpArgs, 2, "seq_cmp")
+    val zero = Llvm.constInt(Llvm.int32Type(ctx), 0)
+    val isEq = Llvm.buildICmp(builder, IntPredicate.EQ, cmp, zero, "seq_eq")
+    Llvm.buildCondBr(builder, isEq, retTrue, retFalse)
+
+    Llvm.positionAtEnd(builder, retTrue)
+    Llvm.buildRet(builder, Llvm.constInt(i1, 1))
+    Llvm.positionAtEnd(builder, retFalse)
+    Llvm.buildRet(builder, Llvm.constInt(i1, 0))
+    Llvm.disposeBuilder(builder)
+    return fn
+}
+
+fun emitStringEquals(emit: EmitCtx, lhs: Pointer, rhs: Pointer): Pointer {
+    val fn = ensureStringEqualsHelper(emit.ctx, emit.mod, emit.i64)
+    val args = Standard.gcMalloc(16)
+    Standard.storeInt64(args, lhs as Int)
+    Standard.storeInt64(args + 8, rhs as Int)
+    return Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(fn),
+        fn,
+        args,
+        2,
+        "streq_tmp"
+    )
 }
 
 fun ensureSprintf(ctx: Pointer, mod: Pointer): Pointer {

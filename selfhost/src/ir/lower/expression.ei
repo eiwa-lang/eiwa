@@ -248,6 +248,10 @@ fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
                 return irStringTemplate(parts.freeze())
             }
             if (leftType == "String" || rightType == "String") {
+                if ((expr.op == TokenKind.EqEq || expr.op == TokenKind.BangEq) && leftType == "String" && rightType == "String") {
+                    val op = if (expr.op == TokenKind.EqEq) IrOperator.StringEq else IrOperator.StringNe
+                    return irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
+                }
                 throw compilerError("IR lowering: String operator is not supported yet", expr.line, expr.col)
             }
             val leftNumeric = leftType == "Int" || leftType == "Double"
@@ -468,8 +472,10 @@ fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<Ir
 fun lowerWhenExprTyped(expr: Expr, resultType: IrType, ctx: IrLowerer): IrExpr {
     val subjectExpr = expr.subject
     var subject: IrExpr? = null
+    var subjectTypeName = ""
     if (subjectExpr != null) {
         subject = lowerExpr(subjectExpr, ctx)
+        subjectTypeName = exprTypeName(subjectExpr, ctx)
     }
     validateWhenArms(expr.arms, !whenCoversUnion(expr, ctx), expr.line, expr.col)
     val arms = MutableList<IrWhenArm>()
@@ -503,7 +509,7 @@ fun lowerWhenExprTyped(expr: Expr, resultType: IrType, ctx: IrLowerer): IrExpr {
         }
         arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), result))
     }
-    return irWhenExpr(subject, arms.freeze(), resultType)
+    return irWhenExpr(subject, arms.freeze(), resultType, subjectTypeName)
 }
 
 fun lowerWhenExpr(expr: Expr, ctx: IrLowerer): IrExpr {

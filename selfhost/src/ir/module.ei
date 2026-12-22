@@ -94,6 +94,8 @@ enum IrOperator {
     FRem,
     FEq,
     FNe,
+    StringEq,
+    StringNe,
     FLt,
     FLe,
     FGt,
@@ -126,7 +128,8 @@ type IrExpr(
     val methodIndex: Int = 0,
     val returnType: IrType = intIrType(),
     val concreteTypeName: String = "",
-    val typeName: String = ""
+    val typeName: String = "",
+    val subjectTypeName: String = ""
 )
 
 fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
@@ -193,11 +196,12 @@ fun irFieldAccess(
     fieldType = fieldType
 )
 
-fun irWhenExpr(subject: IrExpr?, arms: List<IrWhenArm>, returnType: IrType = intIrType()): IrExpr = IrExpr(
+fun irWhenExpr(subject: IrExpr?, arms: List<IrWhenArm>, returnType: IrType = intIrType(), subjectTypeName: String = ""): IrExpr = IrExpr(
     kind = IrExprKind.When,
     subject = subject,
     arms = arms,
-    returnType = returnType
+    returnType = returnType,
+    subjectTypeName = subjectTypeName
 )
 
 fun irVirtualCall(
@@ -268,7 +272,8 @@ type IrStmt(
     val structName: String = "",
     val fieldName: String = "",
     val fieldIndex: Int = 0,
-    val fieldType: IrType = intIrType()
+    val fieldType: IrType = intIrType(),
+    val subjectTypeName: String = ""
 )
 
 fun irVarDecl(index: Int, name: String, value: IrExpr): IrStmt = IrStmt(
@@ -320,10 +325,11 @@ fun irLeave(): IrStmt = IrStmt(kind = IrStmtKind.Leave)
 
 fun irExprStmt(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Expression, value = value)
 
-fun irWhenStmt(subject: IrExpr?, arms: List<IrWhenArm>): IrStmt = IrStmt(
+fun irWhenStmt(subject: IrExpr?, arms: List<IrWhenArm>, subjectTypeName: String = ""): IrStmt = IrStmt(
     kind = IrStmtKind.When,
     subject = subject,
-    arms = arms
+    arms = arms,
+    subjectTypeName = subjectTypeName
 )
 
 type IrWhenArm(
