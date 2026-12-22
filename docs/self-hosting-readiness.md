@@ -1,7 +1,7 @@
 # Self-Hosting Readiness
 
 Status: **Stage 0 (Zig compiler) — de-risking done on macOS; `selfhost/` has LLVM wrapper slices + lexer/AST/parser + typechecker/lowering starter; not ready for full Stage 1 (Linux Slice 0 pending; selfhost still covers a subset of the language, CLI flags/passes pending).**
-Snapshot: 2026-12-21. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
+Snapshot: 2026-12-22. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
 
 This doc records what is verified today, what blocks self-hosting, and the next concrete step. It is a living doc: update it when a gap closes or the stage label changes (same PR as the stage bump).
 
@@ -102,7 +102,7 @@ Fix (`src/backend/llvm_emitter/core.zig`, ownership sets): the template construc
 ## Next step — Slice 0: LLVM FFI smoke test (DONE 2026-12-17, macOS)
 
 Result: `samples/selfhost_llvm_smoke.ei` passes `run` (JIT) and `build` (link with `-L/opt/homebrew/opt/llvm@21/lib -lLLVM-21`). It emits `define i32 @f() { ret i32 0 }`, `declare i32 @g(i32)` (array of `LLVMTypeRef`), verifies clean, and exercises the verifier failure path (error written to the out-param, read back, disposed).
-Remaining for this slice: repeat on Linux (apt `llvm-21-dev` link flags — no Docker daemon is available in this workspace to verify) and `@Link` cannot discover libLLVM from pkg-config. The `eiwac build -L/-l` clang warnings are fixed (compile phase drops link-only flags; verified 0 warnings on the smoke build).
+Remaining for this slice: repeat on Linux (apt `llvm-21-dev` link flags — no Docker daemon is available in this workspace to verify) and `@Link` cannot discover libLLVM from pkg-config. `.github/workflows/ci.yml` now runs the Slice 0 smoke, selfhost package tests, selfhost driver diagnostics check and `scripts/ir-golden.sh` on the Linux runners (`llvm-21-dev`, `llvm-config-21 --libdir`); verification still needs the first green CI run. The `eiwac build -L/-l` clang warnings are fixed (compile phase drops link-only flags; verified 0 warnings on the smoke build).
 
 ```kotlin
 @Header("<llvm-c/Core.h>")

@@ -100,11 +100,12 @@ fun smokeReject(): Bool {
         println("verify-reject: unexpected success")
         return false
     }
-    val msgPtr = err.get() as Pointer
-    if (msgPtr == null) {
+    val rawMsg = err.get()
+    if (rawMsg == 0) {
         println("verify-reject: no error message")
         return false
     }
+    val msgPtr = rawMsg as Pointer
     val msg = String(msgPtr)
     NativeLLVM.disposeMessage(msgPtr)
     if (msg.length == 0) {
