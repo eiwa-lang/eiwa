@@ -1,0 +1,27 @@
+import { List, MutableList } from "std.collections"
+
+fun isUnionTypeName(typeName: String): Bool = typeName.indexOf(" | ") >= 0
+
+fun unionMembers(typeName: String): List<String> {
+    val members = MutableList<String>()
+    var start = 0
+    var found = typeName.indexOf(" | ", start)
+    while (found >= 0) {
+        members.add(typeName.substring(start, found))
+        start = found + 3
+        found = typeName.indexOf(" | ", start)
+    }
+    members.add(typeName.substring(start))
+    return members.freeze()
+}
+
+fun unionTypeLabel(typeName: String): String {
+    var label = ""
+    for (unionMembers(typeName)) { i, member ->
+        if (i > 0) {
+            label = label + "_or_"
+        }
+        label = label + member
+    }
+    return label
+}

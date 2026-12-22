@@ -1,0 +1,61 @@
+import { MutableList } from "std.collections"
+import { CompilerError, compilerICE } from ".support.diagnostics"
+import { Llvm } from ".backend.llvm"
+import { IrModule } from ".ir.module"
+import {
+    declareIrFunction,
+    emitIrDescriptor,
+    emitIrEnum,
+    emitIrStruct,
+    emitIrVtable
+} from ".backend.llvm_codegen.declarations"
+import { emitIrFunctionBody } from ".backend.llvm_codegen.emitter"
+
+object LlvmCodegen {
+    fun emit(module: IrModule): String {
+        val ctx = Llvm.contextCreate()
+        val mod = Llvm.moduleCreate("eiwa", ctx)
+        val builder = Llvm.createBuilder(ctx)
+        val i64 = Llvm.int64Type(ctx)
+        var ir = ""
+        try {
+            for (module.structs) { structDecl ->
+                emitIrStruct(ctx, mod, builder, i64, structDecl)
+            }
+            for (module.enums) { i, enumDecl ->
+                emitIrEnum(ctx, mod, i64, enumDecl, i)
+            }
+            for (module.descriptors) { descriptor ->
+                emitIrDescriptor(ctx, mod, i64, descriptor)
+            }
+            val fnValues = MutableList<Pointer>()
+            for (module.functions) { fn ->
+                fnValues.add(declareIrFunction(ctx, mod, i64, fn))
+            }
+            for (module.vtables) { vtable ->
+                emitIrVtable(ctx, mod, vtable)
+            }
+            for (module.functions) { i, fn ->
+                emitIrFunctionBody(ctx, mod, builder, i64, fnValues.get(i), fn, module.contracts)
+            }
+            val err = Llvm.verify(mod)
+            if (err != null) {
+                throw compilerICE("LLVM verification failed: ${err}")
+            }
+            val passErr = Llvm.runPasses(mod, "mem2reg", null)
+            if (passErr != null) {
+                throw compilerICE("LLVM pass failed: ${passErr}")
+            }
+            ir = Llvm.printToString(mod)
+        } catch (e: CompilerError) {
+            Llvm.disposeBuilder(builder)
+            Llvm.disposeModule(mod)
+            Llvm.contextDispose(ctx)
+            throw e
+        }
+        Llvm.disposeBuilder(builder)
+        Llvm.disposeModule(mod)
+        Llvm.contextDispose(ctx)
+        return ir
+    }
+}

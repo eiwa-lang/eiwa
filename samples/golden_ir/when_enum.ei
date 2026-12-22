@@ -1,0 +1,14 @@
+enum GoldenMode { FAST, SAFE, OFF }
+
+fun GoldenModeBonus(mode: GoldenMode): Int {
+    return when (mode) {
+        GoldenMode.FAST -> 3
+        GoldenMode.SAFE -> 2
+        GoldenMode.OFF -> 0
+        else -> 1
+    }
+}
+
+init {
+    println(GoldenModeBonus(GoldenMode.FAST).toString())
+}

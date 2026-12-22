@@ -134,15 +134,82 @@ pub fn ofOperator(self: *Parser) anyerror!*ASTNode {
     }
     return expr;
 }
+
 pub fn comparison(self: *Parser) anyerror!*ASTNode {
-    var expr = try self.typeCheckOrCast();
+    var expr = try self.bitOr();
 
     while (self.match(.greater) or self.match(.greater_eq) or self.match(.less) or self.match(.less_eq)) {
         const op = self.previous.token_type;
         const line = self.previous.line;
         const col = self.previous.column;
-        const right = try self.typeCheckOrCast();
+        const right = try self.bitOr();
         expr = try self.createNodeAt(.{ .binary_expr = .{ .left = expr, .op = op, .right = right } }, line, col);
+    }
+    return expr;
+}
+
+pub fn bitOr(self: *Parser) anyerror!*ASTNode {
+    var expr = try self.bitXor();
+
+    while (self.match(.pipe)) {
+        const op = self.previous.token_type;
+        const line = self.previous.line;
+        const col = self.previous.column;
+        const right = try self.bitXor();
+        expr = try self.createNodeAt(.{ .binary_expr = .{ .left = expr, .op = op, .right = right } }, line, col);
+    }
+    return expr;
+}
+
+pub fn bitXor(self: *Parser) anyerror!*ASTNode {
+    var expr = try self.bitAnd();
+
+    while (self.match(.caret)) {
+        const op = self.previous.token_type;
+        const line = self.previous.line;
+        const col = self.previous.column;
+        const right = try self.bitAnd();
+        expr = try self.createNodeAt(.{ .binary_expr = .{ .left = expr, .op = op, .right = right } }, line, col);
+    }
+    return expr;
+}
+
+pub fn bitAnd(self: *Parser) anyerror!*ASTNode {
+    var expr = try self.shift();
+
+    while (self.match(.amp)) {
+        const op = self.previous.token_type;
+        const line = self.previous.line;
+        const col = self.previous.column;
+        const right = try self.shift();
+        expr = try self.createNodeAt(.{ .binary_expr = .{ .left = expr, .op = op, .right = right } }, line, col);
+    }
+    return expr;
+}
+
+pub fn shift(self: *Parser) anyerror!*ASTNode {
+    var expr = try self.typeCheckOrCast();
+
+    while (true) {
+        if (self.match(.shift_left)) {
+            const line = self.previous.line;
+            const col = self.previous.column;
+            const right = try self.typeCheckOrCast();
+            expr = try self.createNodeAt(.{ .binary_expr = .{ .left = expr, .op = .shift_left, .right = right } }, line, col);
+            continue;
+        }
+        if (self.check(.greater)) {
+            var temp = self.lexer;
+            if (temp.scanToken().token_type != .greater) break;
+            const line = self.current.line;
+            const col = self.current.column;
+            self.advance();
+            self.advance();
+            const right = try self.typeCheckOrCast();
+            expr = try self.createNodeAt(.{ .binary_expr = .{ .left = expr, .op = .shift_right, .right = right } }, line, col);
+            continue;
+        }
+        break;
     }
     return expr;
 }
@@ -231,7 +298,7 @@ pub fn factor(self: *Parser) anyerror!*ASTNode {
 }
 
 pub fn unary(self: *Parser) anyerror!*ASTNode {
-    if (self.match(.bang) or self.match(.minus)) {
+    if (self.match(.bang) or self.match(.minus) or self.match(.tilde)) {
         const op = self.previous.token_type;
         const line = self.previous.line;
         const col = self.previous.column;

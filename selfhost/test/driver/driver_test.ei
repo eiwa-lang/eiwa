@@ -1,0 +1,132 @@
+import { assert } from "std.core"
+import { File } from "std.fs"
+import { Driver } from ".src.driver.driver"
+import { parse } from ".src.frontend.parser"
+import { CompilerError, formatCompilerError, formatCompilerErrorForFile } from ".src.support.diagnostics"
+
+test "selfhost driver: compiles supported source to LLVM IR" {
+    val ir = Driver.compileSource("fun add(a: Int, b: Int): Int = a + b\nfun inc(x: Int): Int = add(x, 1)")
+    assert(ir.indexOf("define i64 @add_Int_Int(i64 %0, i64 %1)") >= 0)
+    assert(ir.indexOf("call i64 @add_Int_Int(i64 %0, i64 1)") >= 0)
+
+    val whenIr = Driver.compileSource("fun choose(x: Int): Int = when (x) {\n1 -> 10\nelse -> 20\n}")
+    assert(whenIr.indexOf("when.merge") >= 0)
+
+    val enumIr = Driver.compileSource("enum Mode { A, B }\nfun pick(m: Mode): Int = when (m) {\nMode.A -> 1\nelse -> 2\n}")
+    assert(enumIr.indexOf("%Mode = type { ptr, i64, ptr }") >= 0)
+    assert(enumIr.indexOf("@Mode_A = global ptr null") >= 0)
+    assert(enumIr.indexOf("define i64 @pick_Mode(ptr %0)") >= 0)
+
+    val typeIr = Driver.compileSource("type Point(val x: Int) {\nfun get(): Int = x\n}\nfun read(p: Point): Int = p.get()")
+    assert(typeIr.indexOf("%Point = type { i64 }") >= 0)
+    assert(typeIr.indexOf("define i64 @Point_get(ptr %0)") >= 0)
+    assert(typeIr.indexOf("define i64 @read_Point(ptr %0)") >= 0)
+
+    val contractIr = Driver.compileSource("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int, val h: Int) : Shape {\nimplement fun area(): Int = w * h\n}\nfun total(s: Shape): Int = s.area()")
+    assert(contractIr.indexOf("@Rect_Shape_vtable = constant { ptr } { ptr @Rect_area }") >= 0)
+    assert(contractIr.indexOf("define i64 @total_Shape({ ptr, ptr } %0)") >= 0)
+    assert(contractIr.indexOf("vtable_slot_gep") >= 0)
+
+    val unionIr = Driver.compileSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\nis A -> (v as A).x\nis B -> (v as B).y\n}")
+    assert(unionIr.indexOf("@A_descriptor = linkonce_odr constant { i64 }") >= 0)
+    assert(unionIr.indexOf("define i64 @f_A_or_B({ ptr, ptr } %0)") >= 0)
+    assert(unionIr.indexOf("is_match_fat") >= 0)
+
+    var rejected = false
+    try {
+        Driver.compileSource("fun f(): Int = 1\ninit {\nval x = 1\n}")
+    } catch (e: CompilerError) {
+        rejected = e.message().indexOf("init blocks") >= 0
+    }
+    assert(rejected)
+
+    var duplicateRejected = false
+    try {
+        Driver.compileSource("fun f(): Int {\nval a = 1\nval a = 2\nreturn a\n}")
+    } catch (e: CompilerError) {
+        duplicateRejected = e.message().indexOf("duplicate variable") >= 0
+    }
+    assert(duplicateRejected)
+
+    val defaultPaths = Driver.resolveCliArgs(["selfhost", "in.ei"])
+    assert(defaultPaths.size() == 2)
+    assert(defaultPaths.get(0) == "in.ei")
+    assert(defaultPaths.get(1) == "in.ei.ll")
+    val explicitPaths = Driver.resolveCliArgs(["selfhost", "in.ei", "out.ll"])
+    assert(explicitPaths.get(1) == "out.ll")
+    var extraRejected = false
+    try {
+        Driver.resolveCliArgs(["selfhost", "in.ei", "out.ll", "extra"])
+    } catch (e: CompilerError) {
+        extraRejected = e.message().indexOf("usage") >= 0
+    }
+    assert(extraRejected)
+}
+
+test "selfhost driver: reads input and writes output files" {
+    val input = "eiwa_selfhost_driver_roundtrip.ei"
+    val output = "eiwa_selfhost_driver_roundtrip.ll"
+    assert(File.write(input, "fun answer(): Int = 7\n"))
+    Driver.emitToFile(input, output)
+    val ir = File.read(output)
+    assert(ir.indexOf("define i64 @answer()") >= 0)
+    assert(ir.indexOf("ret i64 7") >= 0)
+    assert(File.delete(input))
+    assert(File.delete(output))
+
+    var missing = false
+    try {
+        Driver.compileFile("eiwa_selfhost_driver_missing.ei")
+    } catch (e: CompilerError) {
+        missing = e.message().indexOf("not found") >= 0
+    }
+    assert(missing)
+
+    val sameInput = "eiwa_selfhost_driver_same.ei"
+    assert(File.write(sameInput, "fun same(): Int = 1\n"))
+    var overwritten = false
+    try {
+        Driver.emitToFile(sameInput, "./" + sameInput)
+    } catch (e: CompilerError) {
+        overwritten = e.message().indexOf("must differ") >= 0
+    }
+    assert(overwritten)
+    val preserved = File.read(sameInput)
+    assert(preserved.indexOf("fun same") >= 0)
+    assert(File.delete(sameInput))
+}
+
+
+test "selfhost diagnostics: formats structured compiler errors" {
+    val source = "fun bad(): Int {\n    val x = 1\n    1 = 2\n    return x\n}"
+    var caught = false
+    var message = ""
+    var line = 0
+    var col = 0
+    try {
+        parse(source)
+    } catch (e: CompilerError) {
+        caught = true
+        message = e.message()
+        line = e.line
+        col = e.col
+    }
+    assert(caught)
+    val error = CompilerError(message, line, col)
+    val rendered = formatCompilerError(error, "bad.ei", source, false)
+    assert(rendered.indexOf("error: Invalid assignment target") >= 0)
+    assert(rendered.indexOf("--> bad.ei:3:5") >= 0)
+    assert(rendered.indexOf(" 3 |     1 = 2") >= 0)
+    assert(rendered.indexOf("   |     ^") >= 0)
+    assert(File.write("eiwa_selfhost_diag_input.ei", source))
+    val fromFile = formatCompilerErrorForFile(error, "eiwa_selfhost_diag_input.ei", false)
+    assert(fromFile.indexOf("--> eiwa_selfhost_diag_input.ei:3:5") >= 0)
+    assert(fromFile.indexOf(" 3 |     1 = 2") >= 0)
+    assert(fromFile.indexOf("   |     ^") >= 0)
+    assert(File.delete("eiwa_selfhost_diag_input.ei"))
+    val missing = formatCompilerErrorForFile(error, "missing.ei", false)
+    assert(missing.indexOf("--> missing.ei:3:5") >= 0)
+    assert(missing.indexOf("   1 = 2") < 0)
+    val ice = formatCompilerError(CompilerError("LLVM verification failed: boom", 0, 0, "", "ice"), "bad.ei", source, false)
+    assert(ice.indexOf("internal compiler error: LLVM verification failed: boom") >= 0)
+}

@@ -1,0 +1,93 @@
+import { List, MutableList } from "std.collections"
+import { Expr } from ".frontend.ast"
+import { Checker } from ".sema.context"
+import { ValueKind, ValueType, namedType, voidType } from ".sema.types"
+
+fun checkCallArguments(checker: Checker, label: String, paramTypes: List<ValueType>, args: List<Expr>, infer: (Checker, Expr) -> ValueType): Void {
+    for (args) { i, arg ->
+        val argType = infer(checker, arg)
+        val expected = paramTypes.get(i)
+        if (!checker.isAssignable(argType, expected)) {
+            checker.fail(arg.line, arg.col, "argument ${i + 1} of '${label}' expects ${expected.label()}, got ${argType.label()}")
+        }
+    }
+}
+
+fun inferCall(checker: Checker, expr: Expr, infer: (Checker, Expr) -> ValueType): ValueType {
+    val receiverExpr = expr.receiver
+    if (receiverExpr != null) {
+        val receiverType = infer(checker, receiverExpr)
+        if (receiverType.kind != ValueKind.NamedType) {
+            checker.fail(expr.line, expr.col, "method calls are not supported by the selfhost checker yet")
+            return voidType()
+        }
+        val typeSig = checker.findType(receiverType.name)
+        if (typeSig == null) {
+            val contractSig = checker.findContract(receiverType.name)
+            if (contractSig == null) {
+                checker.fail(expr.line, expr.col, "unknown type '${receiverType.name}'")
+                return voidType()
+            }
+            val methodSig = contractSig.findMethod(expr.name)
+            if (methodSig == null) {
+                checker.fail(expr.line, expr.col, "unknown method '${expr.name}' on '${receiverType.name}'")
+                return voidType()
+            }
+            if (expr.args.size() != methodSig.paramTypes.size()) {
+                checker.fail(expr.line, expr.col, "method '${receiverType.name}.${expr.name}' expects ${methodSig.paramTypes.size()} argument(s), got ${expr.args.size()}")
+                return voidType()
+            }
+            checkCallArguments(checker, "${receiverType.name}.${expr.name}", methodSig.paramTypes, expr.args, infer)
+            return methodSig.returnType
+        }
+        val sig = typeSig.methods.get(expr.name)
+        if (sig == null) {
+            checker.fail(expr.line, expr.col, "unknown method '${expr.name}' on '${receiverType.name}'")
+            return voidType()
+        }
+        if (expr.args.size() != sig.paramTypes.size()) {
+            checker.fail(expr.line, expr.col, "method '${receiverType.name}.${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()}")
+            return voidType()
+        }
+        checkCallArguments(checker, "${receiverType.name}.${expr.name}", sig.paramTypes, expr.args, infer)
+        return sig.returnType
+    }
+    if (checker.currentType != "") {
+        val currentTypeSig = checker.findType(checker.currentType)
+        if (currentTypeSig != null) {
+            val methodSig = currentTypeSig.methods.get(expr.name)
+            if (methodSig != null) {
+                if (expr.args.size() != methodSig.paramTypes.size()) {
+                    checker.fail(expr.line, expr.col, "method '${checker.currentType}.${expr.name}' expects ${methodSig.paramTypes.size()} argument(s), got ${expr.args.size()}")
+                    return voidType()
+                }
+                checkCallArguments(checker, "${checker.currentType}.${expr.name}", methodSig.paramTypes, expr.args, infer)
+                return methodSig.returnType
+            }
+        }
+    }
+    val sig = checker.findFunction(expr.name)
+    if (sig == null) {
+        val typeSig = checker.findType(expr.name)
+        if (typeSig != null) {
+            if (expr.args.size() != typeSig.fields.size()) {
+                checker.fail(expr.line, expr.col, "constructor '${expr.name}' expects ${typeSig.fields.size()} argument(s), got ${expr.args.size()}")
+                return voidType()
+            }
+            val fieldTypes = MutableList<ValueType>()
+            for (typeSig.fields) { field ->
+                fieldTypes.add(field.valueType)
+            }
+            checkCallArguments(checker, expr.name, fieldTypes.freeze(), expr.args, infer)
+            return namedType(expr.name)
+        }
+        checker.fail(expr.line, expr.col, "unknown function '${expr.name}'")
+        return voidType()
+    }
+    if (expr.args.size() != sig.paramTypes.size()) {
+        checker.fail(expr.line, expr.col, "function '${expr.name}' expects ${sig.paramTypes.size()} argument(s), got ${expr.args.size()}")
+        return voidType()
+    }
+    checkCallArguments(checker, expr.name, sig.paramTypes, expr.args, infer)
+    return sig.returnType
+}

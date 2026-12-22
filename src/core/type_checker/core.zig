@@ -481,6 +481,28 @@ fn findLibraryRoot(dir: []const u8) ?[]const u8 {
     return null;
 }
 
+/// Finds the nearest ancestor package root for an importing module directory
+/// by looking for an `eiwa.yaml` manifest. Returns null outside packages.
+fn findPackageRoot(allocator: std.mem.Allocator, dir_path: []const u8) ?[]const u8 {
+    if (module_search_io == null) return null;
+    var current: []const u8 = if (dir_path.len == 0) "." else dir_path;
+    while (true) {
+        const manifest = if (std.mem.eql(u8, current, "."))
+            "eiwa.yaml"
+        else
+            std.fs.path.join(allocator, &.{ current, "eiwa.yaml" }) catch return null;
+        if (pathExists(manifest)) return current;
+        if (std.mem.eql(u8, current, ".")) return null;
+        if (std.fs.path.dirname(current)) |parent| {
+            if (std.mem.eql(u8, parent, current)) return null;
+            current = if (parent.len == 0) "." else parent;
+        } else {
+            if (std.fs.path.isAbsolute(current)) return null;
+            current = ".";
+        }
+    }
+}
+
 /// Converts a dot-separated module path into a filesystem-relative path.
 /// e.g. "mcp.mcp_builder" -> "mcp/mcp_builder.ei", "foo.ei" -> "foo.ei".
 fn modulePathToFile(allocator: std.mem.Allocator, mod_path: []const u8) ![]const u8 {
@@ -540,7 +562,24 @@ pub fn resolveModulePath(allocator: std.mem.Allocator, dir_path: []const u8, act
         if (actual_module_path.len == 1) return error.InvalidModulePath;
         const inner = actual_module_path[1..];
         const file_path = try modulePathToFile(allocator, inner);
-        const root = findLibraryRoot(dir_path) orelse module_root;
+        if (findLibraryRoot(dir_path)) |library_root| {
+            const joined = try std.fs.path.join(allocator, &.{ library_root, file_path });
+            return try canonicalModulePath(allocator, joined);
+        }
+        // Package-internal imports resolve against the nearest eiwa.yaml
+        // package root (and its src/) before the entry-root fallback, so
+        // tests run from a monorepo root behave like package-local runs.
+        if (findPackageRoot(allocator, dir_path)) |package_root| {
+            const pkg_joined = try std.fs.path.join(allocator, &.{ package_root, file_path });
+            if (pathExists(pkg_joined)) {
+                return try canonicalModulePath(allocator, pkg_joined);
+            }
+            const pkg_src = try std.fs.path.join(allocator, &.{ package_root, "src", file_path });
+            if (pathExists(pkg_src)) {
+                return try canonicalModulePath(allocator, pkg_src);
+            }
+        }
+        const root = module_root;
         const joined = try std.fs.path.join(allocator, &.{ root, file_path });
         // Project sources conventionally live in src/ (entry src/main.ei),
         // but test files compile with the project root as module_root. Fall

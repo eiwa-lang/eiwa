@@ -1174,7 +1174,7 @@ Validação: `leave_test.ei` 12/12 (inclui regressão `val break = 1`) +
 `samples/`, `src/std/` e `language_tour.md` (só histórico/roadmap).
 
 ## ADR 70: Anotação `@Int32` para `int` de 32 bits no FFI
-**Status:** Aprovado (testes)
+**Status:** Aprovado (testes) — **emendado pelo ADR 81** (anotação passou a ser por posição: função = só retorno, parâmetro = só aquele parâmetro)
 **Data:** Setembro 2026
 
 **Contexto:**
@@ -1626,3 +1626,104 @@ Elimina os de-para sem duplicar a máquina de ADTs de `union` nem adicionar cons
 
 
 
+## ADR 81: `@Int32` por posição (parâmetro e retorno) no FFI
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+**Emenda:** ADR 70
+
+**Contexto:**
+1. O ADR 70 fez `@Int32` na função marcar o retorno **e todos** os parâmetros `Int` como `i32`. Assinaturas C reais misturam larguras na mesma função: `LLVMConstInt(LLVMTypeRef, unsigned long long, LLVMBool)` (64/64/32), `LLVMCreateStringAttribute(..., unsigned KLength, ..., unsigned VLength)`, `LLVMAddAttributeAtIndex(..., unsigned Idx, ...)`, `fseek(FILE*, long, int)`.
+2. Com a anotação por função só existem dois extremos errados: com `@Int32` o argumento 64-bit é truncado (inviabiliza `LLVMConstInt`); sem `@Int32` um `i64` é passado onde o C lê `int` (funciona por acidente em registrador no SysV arm64/x86-64, mas é ABI não-portável e quebra retornos negativos). O Slice 0 de self-hosting (`samples/selfhost_llvm_smoke.ei`) esbarrou nisso no primeiro binding real.
+3. O parser já parseava anotações por parâmetro (`Param.annotations`), mas o checker as rejeitava e o emissor as ignorava.
+
+**Decisão:**
+1. `@Int32` em **parâmetro** de função de bloco `lib`: aquele parâmetro (se `Int`) vira `i32`; os demais `Int` continuam `i64`.
+2. `@Int32` na **função** de `lib`: marca **apenas o retorno** como `int` (`i32` + `sext` na volta); não afeta parâmetros.
+3. Checker (`inferLibDecl`): em `lib`, só `@Int32` é aceito em parâmetro e só sobre tipo `Int`; outra anotação ou tipo é `TypeError`. Fora de `lib`, anotações em parâmetro continuam rejeitadas (regra da Phase 94).
+4. Quebra de código externo que usava `@Int32` na função esperando parâmetros 32-bit é aceita: o projeto está em beta, sem versão final. No repo, a migração toca `samples/tests/ffi_int_sign_test.ei` e `samples/selfhost_llvm_smoke.ei`.
+
+**Cobertura:**
+- `samples/tests/ffi_int_sign_test.ei`: `mixInt(@Int32 a: Int, b: Int, @Int32 c: Int): Int` (mistura 32/64 com `long long` no retorno) e `@Int32 gtIntMax(x: Int): Int` (anotação de função afeta só o retorno; `x` permanece 64-bit).
+- `samples/tests/ffi_int32_param_type_xfail_test.ei`: `@Int32` em parâmetro não-`Int` falha no checker.
+- `samples/selfhost_llvm_smoke.ei`: bindings reais (`LLVMConstInt`, `LLVMFunctionType`, `LLVMVerifyModule`) com anotação por posição.
+
+**Pendências:**
+- `unsigned` de 32 bits em retorno (ex.: `LLVMGetEnumAttributeKindForName`) deveria zero-estender; `@Int32` hoje sign-estende. Os valores reais são pequenos; se aparecer caso com bit 31, introduzir `@UInt32` (ou largura+sign na anotação).
+
+## ADR 82: Operadores bitwise em `Int` (`&`, `|`, `^`, `~`, `<<`, `>>`)
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. O self-hosting precisa de operações de bits (hash, máscaras, offsets, flags, UTF-8). O gap G1 de `docs/self-hosting-readiness.md` registrou que a linguagem não tinha nenhuma: o lexer marcava `&` como token inválido, `<`/`>` não tinham formas duplas e não havia desugaring nem emissão.
+2. `|` já era token (`.pipe`) usado em tipos união; `&&`/`||` já existiam para lógica. `>>` não pode ser um token único no lexer sem quebrar genéricos aninhados (`List<List<Int>>`).
+
+**Decisão:**
+1. Tokens novos: `&` (`.amp`), `^` (`.caret`), `~` (`.tilde`), `<<` (`.shift_left`); `|` reutiliza `.pipe`; `>>` é reconhecido no parser de expressão quando dois tokens `.greater` são adjacentes (o lexer continua emitindo `>` simples, preservando genéricos aninhados).
+2. Operadores binários exigem `Int` nos dois lados (`TypeError` caso contrário, sem promoção de `Double`); `~` exige `Int`. Resultado é sempre `Int`.
+3. `>>` é shift aritmético à direita (preserva sinal — `Int` é assinado em 64 bits); a contagem de shift é mascarada em 6 bits (`& 63`, como Kotlin/JVM) para nunca gerar poison no LLVM; não há variante lógica (`>>>`) nem `@UInt32` nesta decisão.
+4. Precedência (mais justa para mais frouxa): unário `~`, `* / %`, `+ -`, `as`/`is`, `<< >>`, `&`, `^`, `|`, comparações, `== !=`, `of`, `&&`, `||`.
+5. Emissão LLVM: `LLVMBuildAnd`, `LLVMBuildOr`, `LLVMBuildXor`, `LLVMBuildShl`, `LLVMBuildAShr`, `LLVMBuildNot`.
+
+**Cobertura:**
+- `samples/tests/bitwise_ops_test.ei`: `&`, `|`, `^`, `~`, `<<`, `>>` (incluindo `-8 >> 1 == -4`), precedência, combinação com `&&` e contagem de shift mascarada em 6 bits (`1 << 64 == 1`, `1 << -1`).
+- `samples/tests/bitwise_double_xfail_test.ei` e `bitwise_tilde_double_xfail_test.ei`: `Double` em operador bitwise (binário e `~`) falha no checker.
+
+**Pendências:**
+- Shift lógico à direita (`>>>`) e operador `~`/bitwise sobrecarregável para tipos customizados (hoje só `Int`, como os demais operadores primitivos).
+- `@UInt32`/unsigned no FFI continua independente (ver ADR 81).
+
+## ADR 83: API mínima de diagnósticos em Eiwa (`std.diagnostics`) — implementada
+
+**Status:** Implementado (2026-12-21) — `src/std/diagnostics.ei` + integração no selfhost
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. O motor de diagnósticos do compilador Stage 0 vive em Zig (`src/core/diagnostics.zig`, ADR 49). Um frontend escrito em Eiwa precisa emitir erros/avisos com posição de origem sem depender de tipos internos do Zig.
+2. A readiness (G5) pedia decidir a superfície mínima antes do lexer self-hosted; nada em `src/std/` expunha spans ou reporter.
+
+**API implementada:**
+1. Pacote `src/std/diagnostics.ei` (import explícito `std.diagnostics`, registrado em `std_modules`): `enum Severity { ERROR, WARNING, NOTE, HELP, ICE }`, `type Span(file, line, col, length = 1)` com `endCol()` e `merge(other)` na mesma linha, `type Diagnostic(span, message, severity = ERROR, hint = "")`, `contract Reporter { fun report(d: Diagnostic) }`.
+2. Implementações: `TextReporter` (renderiza via `printDiagnostic` em stderr quando há span) e `ListReporter` (acumula múltiplos diagnósticos para checagem/testes, com `count`, `get`, `hasErrors`).
+3. Inclui renderização de trecho de código com gutter/caret, cores/`NO_COLOR`/TTY, `renderICE`/`printICE`, e integração com o driver/CLI do selfhost (que usa seu próprio `CompilerError`, sem alterar `std.exceptions.Exception`).
+
+**Revisão (2026-12-17):** uma primeira implementação de `src/std/diagnostics.ei` foi criada e removida antes do commit: não tinha consumidor real (só o próprio teste), congelava a API antes do lexer self-hosted e estava longe da paridade com o motor Zig (ADR 49): sem trecho de código/gutter/caret, sem cores/`NO_COLOR`/TTY, sem `printICE`, e `TextReporter` escrevendo em stdout. Quando o frontend self-hosted começar a reportar, implementar em `std.diagnostics` com paridade (stderr, snippet com caret, `NO_COLOR`) e sem campos especulativos.
+
+**Implementação (2026-12-21):** `src/std/diagnostics.ei` agora expõe `Severity` (`ERROR/WARNING/NOTE/HELP/ICE`), `Color`, `Span(file, line, col, length)` com `endCol`/`merge`, `Diagnostic`, `Reporter`/`TextReporter`/`ListReporter`, `useColors` (helper C `src/runtime/third_party/eiwa_diag` com `NO_COLOR`, `TERM=dumb` e `isatty(2)`), `renderDiagnostic`/`printDiagnostic` (stderr, header, `--> file:line:col`, snippet com gutter/caret e hint) e `renderICE`/`printICE`. O selfhost define seu próprio `CompilerError` (`selfhost/src/support/diagnostics.ei`) com `line`/`col`/`hint`/`severity`, emitido pelas fases de frontend/sema/IR/driver; falhas internas de LLVM/codegen viram ICE e tudo é renderizado pelo `support/diagnostics.ei` + `std.diagnostics`, com `selfhost/src/main.ei` escrevendo em stderr. `std.exceptions.Exception` permanece inalterado (`Exception(text)`).
+
+## ADR 84: Corpus de IR golden (`samples/golden_ir`)
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. Os testes atuais são comportamentais (executar e assertar). A comparação Stage 0 vs Stage 1 exige uma baseline estrutural de IR por feature (G6).
+2. Um dump completo (`EIWA_DUMP_IR`) tem ~360k linhas porque inclui toda a stdlib e o nome do arquivo inclui o PID; não serve como golden versionado.
+
+**Decisão:**
+1. Dez casos pequenos em `samples/golden_ir/*.ei`, todos com declarações prefixadas `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception).
+2. `scripts/ir-golden.sh` compila cada caso com `--no-cache` e `EIWA_DUMP_IR` num diretório temporário e extrai apenas tipos/globais/funções cujo **nome** contém `Golden` (regex ancorado no símbolo), excluindo helpers gerados (`_toString`, `_equals`, `_annotation`, `_serialize`, `_byOrdinal`, ...) e vtables, e falhando se nada for extraído. Remove `#N` do cabeçalho de `define`; compara com o `.ll` versionado ao lado do caso; `--update` regenera. Roda também dentro de `scripts/guardrails.sh`.
+3. Dois casos de grafo real (`graph_cli`, `graph_lsp`) compilam `cli/src/main.ei` e `lsp/src/main.ei` com `--no-cache` e extraem um subconjunto fixo de tipos/globais/funções dos módulos do app (`helpers` no CLI; `analysis`/`deps`/`diagnostics`/`index`/`server`/`store`/`toolchain`/`transport` no LSP), excluindo `eiwa_symbol_table`, vtables e helpers gerados. Isso cobre imports/módulos, stdlib e codegen de código real sem versionar o dump inteiro (~14–18 MB).
+4. Limitação conhecida: corpos de lambdas anônimas (`lambda_anon_N`) não têm prefixo `Golden` e não entram no golden; o caso `lambda_closure` cobre a alocação/retorno do closure. Comparação é textual (nomes de instrução preservados) — mudanças intencionais no emissor exigem `--update` e revisão do diff.
+
+**Cobertura:** `sh scripts/ir-golden.sh` (12 casos: 10 pequenos + 2 de grafo real CLI/LSP, 1853 linhas / 120 KB de golden, determinístico em duas execuções; check 7 do `guardrails.sh`).
+
+## ADR 85: Imports root-relativos cientes do pacote (`eiwa.yaml`)
+
+**Status:** Aprovado (testes)
+**Data:** Dezembro 2026
+
+**Contexto:**
+1. `selfhost/` é um pacote Eiwa com `eiwa.yaml`, mas os testes do monorepo rodam de `eiwac test` na raiz; ali `module_root` é a raiz do repo e o fallback atual de `.x` só conhece `src/` relativo ao cwd. Imports de raiz de pacote (`.support.ascii` em `selfhost/src`, `.src.frontend.lexer` em `selfhost/test`) falhavam quando compilados da raiz, embora funcionassem rodando dentro de `selfhost/`.
+2. Sem isso, o `selfhost/src` ficaria preso a imports irmãos planos e não poderia organizar camadas em pastas (`support/`, `frontend/`, `backend/`) mantendo a suíte completa da raiz funcionando.
+
+**Decisão:**
+1. Para imports com `.` (root-relativos), se o arquivo que importa pertence a um pacote (procura o `eiwa.yaml` mais próximo subindo a partir do diretório do módulo), tentar primeiro `<pkg>/<caminho>` e depois `<pkg>/src/<caminho>`.
+2. Manter a resolução de bibliotecas (`findLibraryRoot`/`--module-path`) e o fallback histórico de `module_root` + `src/` quando não houver pacote correspondente, preservando `cli`, `lsp`, `samples` e dependências.
+3. `selfhost/src` usa imports a partir da raiz do pacote (`.support.ascii`, `.frontend.lexer`, `.backend.llvm`); testes em `selfhost/test` usam `.src...</caminho>` e rodam dentro de `selfhost/` (`cd selfhost && ../bin/eiwac test`), mas continuam sendo executados também pela suíte completa da raiz.
+
+**Cobertura:**
+- `samples/tests/fixtures/package_root/` (`eiwa.yaml`, `src/support/word.ei`, `src/frontend/consumer.ei`, `test/package_root_test.ei`): import `.src.frontend.consumer` e `.support.word` resolvem tanto da raiz quanto de dentro do pacote.
+- `selfhost/test/**/*_test.ei`: testes do pacote rodando com `cd selfhost && ../bin/eiwac test`, e a suíte completa da raiz continua passando.

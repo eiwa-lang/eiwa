@@ -1,0 +1,137 @@
+import { NativeLLVM } from ".backend.llvm_native"
+import { compilerICE } from ".support.diagnostics"
+import { copyAndDisposeErrorMessage, copyAndDisposeMessage } from ".backend.llvm.support"
+
+object LlvmTarget {
+    var targetsInitialized: Bool = false
+
+    fun initializeTargets(): Void {
+        if (LlvmTarget.targetsInitialized) {
+            return
+        }
+        NativeLLVM.initAArch64TargetInfo()
+        NativeLLVM.initAArch64Target()
+        NativeLLVM.initAArch64TargetMC()
+        NativeLLVM.initAArch64AsmPrinter()
+        NativeLLVM.initAArch64AsmParser()
+        NativeLLVM.initX86TargetInfo()
+        NativeLLVM.initX86Target()
+        NativeLLVM.initX86TargetMC()
+        NativeLLVM.initX86AsmPrinter()
+        NativeLLVM.initX86AsmParser()
+        LlvmTarget.targetsInitialized = true
+    }
+
+    fun defaultTargetTriple(): String = copyAndDisposeMessage(NativeLLVM.getDefaultTargetTriple())
+
+    fun hostCPUName(): String = copyAndDisposeMessage(NativeLLVM.getHostCPUName())
+
+    fun hostCPUFeatures(): String = copyAndDisposeMessage(NativeLLVM.getHostCPUFeatures())
+
+    fun targetFromTriple(triple: String): Pointer {
+        val targetSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val errSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.getTargetFromTriple(triple, targetSlot.ptr, errSlot.ptr)
+        if (rc != 0) {
+            val msg = errSlot.get()
+            if (msg != 0) {
+                throw compilerICE("LLVM target error: ${copyAndDisposeMessage(msg as Pointer)}")
+            }
+            throw compilerICE("LLVM target error for triple")
+        }
+        return targetSlot.get() as Pointer
+    }
+
+    fun createTargetMachine(target: Pointer, triple: String, cpu: String, features: String, optLevel: Int, relocMode: Int, codeModel: Int): Pointer {
+        val tm = NativeLLVM.createTargetMachine(
+            target = target,
+            triple = triple,
+            cpu = cpu,
+            features = features,
+            optLevel = optLevel,
+            relocMode = relocMode,
+            codeModel = codeModel
+        )
+        if (tm == null) {
+            throw compilerICE("Failed to create LLVM target machine")
+        }
+        return tm
+    }
+
+    fun disposeTargetMachine(tm: Pointer): Void = NativeLLVM.disposeTargetMachine(tm)
+
+    fun createTargetDataLayout(tm: Pointer): Pointer = NativeLLVM.createTargetDataLayout(tm)
+
+    fun disposeTargetData(td: Pointer): Void = NativeLLVM.disposeTargetData(td)
+
+    fun copyStringRepOfTargetData(td: Pointer): String = copyAndDisposeMessage(NativeLLVM.copyStringRepOfTargetData(td))
+
+    fun setTarget(mod: Pointer, triple: String): Void = NativeLLVM.setTarget(mod, triple)
+
+    fun setDataLayout(mod: Pointer, layout: String): Void = NativeLLVM.setDataLayout(mod, layout)
+
+    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: Int): String? {
+        val err = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.targetMachineEmitToFile(tm, mod, path, fileType, err.ptr)
+        if (rc != 0) {
+            val msg = err.get()
+            if (msg == 0) {
+                return "LLVM object emission failed"
+            }
+            return copyAndDisposeMessage(msg as Pointer)
+        }
+        return null
+    }
+
+    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer?): String? {
+        val options = NativeLLVM.createPassBuilderOptions()
+        val err = NativeLLVM.runPasses(mod, pipeline, tm, options)
+        NativeLLVM.disposePassBuilderOptions(options)
+        if (err == null) {
+            return null
+        }
+        val raw = NativeLLVM.getErrorMessage(err)
+        if (raw == null) {
+            return "LLVM pass pipeline failed"
+        }
+        return copyAndDisposeErrorMessage(raw)
+    }
+
+    fun linkInMCJIT(): Void = NativeLLVM.linkInMCJIT()
+
+    fun createExecutionEngine(mod: Pointer): Pointer {
+        val eeSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val errSlot = Memory.alloc<IntVar> {
+            it.set(0)
+        }
+        val rc = NativeLLVM.createExecutionEngineForModule(eeSlot.ptr, mod, errSlot.ptr)
+        if (rc != 0) {
+            val msg = errSlot.get()
+            if (msg != 0) {
+                throw compilerICE("LLVM JIT error: ${copyAndDisposeMessage(msg as Pointer)}")
+            }
+            throw compilerICE("LLVM JIT creation failed")
+        }
+        return eeSlot.get() as Pointer
+    }
+
+    fun functionAddress(ee: Pointer, name: String): Int = NativeLLVM.getFunctionAddress(ee, name)
+
+    fun globalValueAddress(ee: Pointer, name: String): Int = NativeLLVM.getGlobalValueAddress(ee, name)
+
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = NativeLLVM.addGlobalMapping(
+        ee = ee,
+        global = global,
+        addr = addr
+    )
+
+    fun disposeExecutionEngine(ee: Pointer): Void = NativeLLVM.disposeExecutionEngine(ee)
+}

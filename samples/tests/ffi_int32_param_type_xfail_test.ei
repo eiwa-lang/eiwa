@@ -1,0 +1,8 @@
+lib NativeBadInt32 {
+    @Alias("strlen")
+    fun bad(@Int32 s: Pointer): Int
+}
+
+test "@Int32 on a non-Int lib parameter is rejected" {
+    assert(true)
+}

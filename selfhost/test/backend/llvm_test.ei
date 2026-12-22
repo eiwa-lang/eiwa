@@ -1,0 +1,89 @@
+import { assert } from "std.core"
+import { File } from "std.fs"
+import { Llvm } from ".src.backend.llvm"
+
+test "selfhost slice 2: globals, string constants, alloca/load/store" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("slice2", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val g = Llvm.addGlobal(mod, i64, "g")
+    Llvm.setInitializer(g, Llvm.constInt(i64, 7))
+
+    val str = Llvm.constString(ctx, "hi")
+    val sg = Llvm.addGlobal(mod, Llvm.typeOf(str), "msg")
+    Llvm.setInitializer(sg, str)
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 1)
+    val fn = Llvm.addFunction(mod, "slice2", fnTy)
+
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+
+    val arg = Llvm.getParam(fn, 0)
+    val slot = Llvm.buildAlloca(builder, i64, "slot")
+    Llvm.buildStore(builder, arg, slot)
+    val loaded = Llvm.buildLoad(builder, i64, slot, "val")
+    val sum = Llvm.buildAdd(builder, loaded, Llvm.constInt(i64, 5), "sum")
+    Llvm.buildRet(builder, sum)
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("@g = global i64 7") >= 0)
+    assert(ir.indexOf("@msg = global [3 x i8]") >= 0)
+    assert(ir.indexOf("define i64 @slice2(i64") >= 0)
+    assert(ir.indexOf("alloca i64") >= 0)
+    assert(ir.indexOf("store i64 %0, ptr") >= 0)
+    assert(ir.indexOf("load i64, ptr") >= 0)
+    assert(ir.indexOf("add i64") >= 0)
+    assert(ir.indexOf("ret i64") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost llvm: verify returns the error message on invalid module" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("bad", ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val fnTy = Llvm.functionType(i64, null, 0)
+    val fn = Llvm.addFunction(mod, "bad", fnTy)
+    Llvm.appendBlock(ctx, fn, "entry")
+
+    val msg = Llvm.verify(mod)
+    assert(msg != null)
+    assert(msg!!.indexOf("terminator") >= 0)
+
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost llvm: printToFile writes and reports errors" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("io", ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val fnTy = Llvm.functionType(i64, null, 0)
+    val fn = Llvm.addFunction(mod, "ok", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    Llvm.buildRet(builder, Llvm.constInt(i64, 0))
+
+    val path = "eiwa_selfhost_print_test.ll"
+    assert(Llvm.printToFile(mod, path) == null)
+    val content = File.read(path)
+    assert(content.indexOf("define i64 @ok()") >= 0)
+    assert(File.delete(path))
+
+    val bad = Llvm.printToFile(mod, "eiwa_selfhost_missing_dir/out.ll")
+    assert(bad != null)
+    assert(bad!!.length > 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

@@ -1,0 +1,4 @@
+test "bitwise operators reject Double operands" {
+    val x = 1.5 & 2
+    assert(x == 0)
+}

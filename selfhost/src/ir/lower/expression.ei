@@ -1,0 +1,533 @@
+import { List, MutableList } from "std.collections"
+import { compilerError } from ".support.diagnostics"
+import { TokenKind } from ".frontend.token"
+import {
+    Expr,
+    ExprKind,
+    Stmt,
+    StmtKind,
+    WhenArm
+} from ".frontend.ast"
+import {
+    IrExpr,
+    IrOperator,
+    IrStmt,
+    IrType,
+    IrTypeKind,
+    IrWhenArm,
+    irBinary,
+    irCall,
+    irCastUnion,
+    irCoerceToContract,
+    irCoerceToUnion,
+    irDouble,
+    irDoubleToString,
+    irEnumVariant,
+    irFieldAccess,
+    irInt,
+    irIntToDouble,
+    irIsType,
+    irMangledFunctionName,
+    irIntToString,
+    irParam,
+    irStringLength,
+    irStringLiteral,
+    irStringTemplate,
+    irUnary,
+    irVirtualCall,
+    irWhenArm,
+    irWhenExpr,
+    intIrType
+} from ".ir.module"
+import { isUnionTypeName, unionMembers } from ".support.type_names"
+import {
+    IrLowerer,
+    LowerFunctionSig,
+    exprTypeName,
+    findContract,
+    findContractMethod,
+    findContractMethodIndex,
+    findField,
+    findFieldIndex,
+    findStruct,
+    findVtable,
+    resolveIrType
+} from ".ir.lower.context"
+
+fun lowerBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
+    return when (op) {
+        TokenKind.Plus -> IrOperator.Add
+        TokenKind.Minus -> IrOperator.Sub
+        TokenKind.Star -> IrOperator.Mul
+        TokenKind.Slash -> IrOperator.SDiv
+        TokenKind.Percent -> IrOperator.SRem
+        TokenKind.Amp -> IrOperator.BitAnd
+        TokenKind.Pipe -> IrOperator.BitOr
+        TokenKind.Caret -> IrOperator.BitXor
+        TokenKind.ShiftLeft -> IrOperator.ShiftLeft
+        TokenKind.ShiftRight -> IrOperator.ShiftRight
+        TokenKind.EqEq -> IrOperator.Eq
+        TokenKind.BangEq -> IrOperator.Ne
+        TokenKind.Less -> IrOperator.Lt
+        TokenKind.LessEq -> IrOperator.Le
+        TokenKind.Greater -> IrOperator.Gt
+        TokenKind.GreaterEq -> IrOperator.Ge
+        TokenKind.AndAnd -> IrOperator.And
+        TokenKind.OrOr -> IrOperator.Or
+        else -> {
+            throw compilerError("IR lowering: unsupported binary operator", line, col)
+        }
+    }
+}
+
+fun lowerDoubleBinaryOp(op: TokenKind, line: Int, col: Int): IrOperator {
+    return when (op) {
+        TokenKind.Plus -> IrOperator.FAdd
+        TokenKind.Minus -> IrOperator.FSub
+        TokenKind.Star -> IrOperator.FMul
+        TokenKind.Slash -> IrOperator.FDiv
+        TokenKind.Percent -> IrOperator.FRem
+        TokenKind.EqEq -> IrOperator.FEq
+        TokenKind.BangEq -> IrOperator.FNe
+        TokenKind.Less -> IrOperator.FLt
+        TokenKind.LessEq -> IrOperator.FLe
+        TokenKind.Greater -> IrOperator.FGt
+        TokenKind.GreaterEq -> IrOperator.FGe
+        else -> {
+            throw compilerError("IR lowering: unsupported Double binary operator", line, col)
+        }
+    }
+}
+
+fun requireLowerExpr(value: Expr?, message: String, line: Int, col: Int): Expr {
+    if (value != null) {
+        return value
+    }
+    throw compilerError(message, line, col)
+}
+
+fun coerceIfNeeded(value: IrExpr, actualTypeName: String, expectedType: IrType, ctx: IrLowerer, line: Int, col: Int): IrExpr {
+    if (expectedType.kind == IrTypeKind.UnionType) {
+        if (actualTypeName == expectedType.name || actualTypeName == expectedType.label()) {
+            return value
+        }
+        if (actualTypeName == "" || !unionMembers(expectedType.name).contains(actualTypeName)) {
+            throw compilerError("IR lowering: type '${actualTypeName}' is not a member of union '${expectedType.label()}'", line, col)
+        }
+        return irCoerceToUnion(value, actualTypeName, expectedType.name)
+    }
+    if (expectedType.kind == IrTypeKind.DoubleType && actualTypeName == "Int") {
+        return irIntToDouble(value)
+    }
+    if (expectedType.kind != IrTypeKind.ContractType) {
+        return value
+    }
+    if (actualTypeName == expectedType.label()) {
+        return value
+    }
+    if (actualTypeName == "" || findVtable(actualTypeName, expectedType.label(), ctx.vtables) == null) {
+        throw compilerError("IR lowering: type '${actualTypeName}' does not implement contract '${expectedType.label()}'", line, col)
+    }
+    return irCoerceToContract(value, actualTypeName, expectedType.label())
+}
+
+fun lowerArgs(args: List<Expr>, expectedTypes: List<IrType>, startIndex: Int, ctx: IrLowerer): List<IrExpr> {
+    val lowered = MutableList<IrExpr>()
+    for (args) { i, arg ->
+        lowered.add(lowerExprForType(expectedTypes.get(startIndex + i), arg, ctx, arg.line, arg.col))
+    }
+    return lowered.freeze()
+}
+
+fun lowerExprForType(expectedType: IrType, expr: Expr, ctx: IrLowerer, line: Int, col: Int): IrExpr {
+    if (expr.kind == ExprKind.When) {
+        return lowerWhenExprTyped(expr, expectedType, ctx)
+    }
+    val lowered = lowerExpr(expr, ctx)
+    return coerceIfNeeded(
+        value = lowered,
+        actualTypeName = exprTypeName(expr, ctx),
+        expectedType = expectedType,
+        ctx = ctx,
+        line = line,
+        col = col
+    )
+}
+
+fun lowerExprExpected(typeName: String, expr: Expr, ctx: IrLowerer, line: Int, col: Int): IrExpr {
+    if (typeName == "") {
+        return lowerExpr(expr, ctx)
+    }
+    val expectedType = resolveIrType(typeName, ctx.enums, ctx.typeNames, ctx.contracts, line, col)
+    return lowerExprForType(expectedType, expr, ctx, line, col)
+}
+
+fun lowerMethodCall(
+    sig: LowerFunctionSig,
+    methodName: String,
+    receiver: IrExpr,
+    args: List<Expr>,
+    ctx: IrLowerer,
+    line: Int,
+    col: Int
+): IrExpr {
+    if (args.size() + 1 != sig.paramTypes.size()) {
+        val expected = sig.paramTypes.size() - 1
+        throw compilerError("IR lowering: method '${methodName}' expects ${expected} argument(s), got ${args.size()}", line, col)
+    }
+    val lowered = MutableList<IrExpr>()
+    lowered.add(receiver)
+    for (lowerArgs(args, sig.paramTypes, 1, ctx)) { arg ->
+        lowered.add(arg)
+    }
+    return irCall(sig.name, lowered.freeze())
+}
+
+fun lowerStringPart(expr: Expr, ctx: IrLowerer): IrExpr {
+    val typeName = exprTypeName(expr, ctx)
+    if (typeName == "String") {
+        return lowerExpr(expr, ctx)
+    }
+    if (typeName == "Int") {
+        return irIntToString(lowerExpr(expr, ctx))
+    }
+    if (typeName == "Bool") {
+        return irBoolToString(lowerExpr(expr, ctx))
+    }
+    if (typeName == "Double") {
+        return irDoubleToString(lowerExpr(expr, ctx))
+    }
+    throw compilerError(
+        "IR lowering: string templates/concat support only String, Int, Bool and Double values yet",
+        expr.line,
+        expr.col
+    )
+}
+
+fun lowerExpr(expr: Expr, ctx: IrLowerer): IrExpr {
+    return when (expr.kind) {
+        ExprKind.IntLiteral -> irInt(expr.intValue)
+        ExprKind.DoubleLiteral -> irDouble(expr.text)
+        ExprKind.BoolLiteral -> irBool(expr.boolValue)
+        ExprKind.StringLiteral -> irStringLiteral(expr.text)
+        ExprKind.StringTemplate -> {
+            val parts = MutableList<IrExpr>()
+            for (expr.parts) { part ->
+                parts.add(lowerStringPart(part, ctx))
+            }
+            irStringTemplate(parts.freeze())
+        }
+        ExprKind.Identifier -> ctx.resolve(expr.name, expr.line, expr.col)
+        ExprKind.Unary -> {
+            val operand = requireLowerExpr(expr.operand, "IR lowering: missing unary operand", expr.line, expr.col)
+            val operandType = exprTypeName(operand, ctx)
+            if (expr.op == TokenKind.Tilde && operandType == "Int") {
+                irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
+            } else if (expr.op == TokenKind.Bang && operandType == "Bool") {
+                irUnary(IrOperator.BitNot, lowerExpr(operand, ctx))
+            } else if (expr.op == TokenKind.Minus && operandType == "Int") {
+                irBinary(IrOperator.Sub, irInt(0), lowerExpr(operand, ctx))
+            } else if (expr.op == TokenKind.Minus && operandType == "Double") {
+                irUnary(IrOperator.Neg, lowerExpr(operand, ctx))
+            } else {
+                throw compilerError("IR lowering: unsupported unary operator", expr.line, expr.col)
+            }
+        }
+        ExprKind.Binary -> {
+            val left = requireLowerExpr(expr.left, "IR lowering: missing left operand", expr.line, expr.col)
+            val right = requireLowerExpr(expr.right, "IR lowering: missing right operand", expr.line, expr.col)
+            val leftType = exprTypeName(left, ctx)
+            val rightType = exprTypeName(right, ctx)
+            if (expr.op == TokenKind.Plus && (leftType == "String" || rightType == "String")) {
+                if (leftType != "String") {
+                    throw compilerError("IR lowering: String concatenation requires a String left operand", expr.line, expr.col)
+                }
+                val parts = MutableList<IrExpr>()
+                parts.add(lowerExpr(left, ctx))
+                parts.add(lowerStringPart(right, ctx))
+                return irStringTemplate(parts.freeze())
+            }
+            if (leftType == "String" || rightType == "String") {
+                if ((expr.op == TokenKind.EqEq || expr.op == TokenKind.BangEq) && leftType == "String" && rightType == "String") {
+                    val op = if (expr.op == TokenKind.EqEq) IrOperator.StringEq else IrOperator.StringNe
+                    return irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
+                }
+                throw compilerError("IR lowering: String operator is not supported yet", expr.line, expr.col)
+            }
+            val leftNumeric = leftType == "Int" || leftType == "Double"
+            val rightNumeric = rightType == "Int" || rightType == "Double"
+            if (leftNumeric && rightNumeric && (leftType == "Double" || rightType == "Double")) {
+                var leftValue = lowerExpr(left, ctx)
+                var rightValue = lowerExpr(right, ctx)
+                if (leftType == "Int") {
+                    leftValue = irIntToDouble(leftValue)
+                }
+                if (rightType == "Int") {
+                    rightValue = irIntToDouble(rightValue)
+                }
+                return irBinary(lowerDoubleBinaryOp(expr.op, expr.line, expr.col), leftValue, rightValue)
+            }
+            val op = lowerBinaryOp(expr.op, expr.line, expr.col)
+            irBinary(op, lowerExpr(left, ctx), lowerExpr(right, ctx))
+        }
+        ExprKind.Member -> {
+            val receiver = expr.receiver
+            if (receiver != null && receiver.kind == ExprKind.Identifier) {
+                val enumName = receiver.name
+                for (ctx.enums) { enumDecl ->
+                    if (enumDecl.name == enumName) {
+                        if (!enumDecl.variants.contains(expr.name)) {
+                            throw compilerError("IR lowering: unknown enum variant '${enumName}.${expr.name}'", expr.line, expr.col)
+                        }
+                        return irEnumVariant(enumName, expr.name)
+                    }
+                }
+            }
+            val receiverExpr = requireLowerExpr(receiver, "IR lowering: missing receiver", expr.line, expr.col)
+            val receiverType = exprTypeName(receiverExpr, ctx)
+            if (receiverType == "String") {
+                if (expr.name == "length" || expr.name == "len") {
+                    return irStringLength(lowerExpr(receiverExpr, ctx))
+                }
+                throw compilerError("IR lowering: unknown String member '${expr.name}'", expr.line, expr.col)
+            }
+            if (receiverType != "") {
+                val structDecl = findStruct(receiverType, ctx.structs)
+                if (structDecl != null) {
+                    val field = findField(structDecl, expr.name)
+                    if (field != null) {
+                        val fieldIndex = findFieldIndex(structDecl, expr.name)
+                        return irFieldAccess(
+                            receiver = lowerExpr(receiverExpr, ctx),
+                            structName = receiverType,
+                            fieldName = field.name,
+                            fieldIndex = fieldIndex,
+                            fieldType = field.ty
+                        )
+                    }
+                    throw compilerError("IR lowering: unknown field '${expr.name}' on '${receiverType}'", expr.line, expr.col)
+                }
+            }
+            throw compilerError("IR lowering: unsupported expression", expr.line, expr.col)
+        }
+        ExprKind.When -> lowerWhenExpr(expr, ctx)
+        ExprKind.Call -> {
+            val receiverExpr = expr.receiver
+            if (receiverExpr != null) {
+                val receiverType = exprTypeName(receiverExpr, ctx)
+                val contractDecl = findContract(receiverType, ctx.contracts)
+                if (contractDecl != null) {
+                    val methodIndex = findContractMethodIndex(contractDecl, expr.name)
+                    val method = findContractMethod(contractDecl, expr.name)
+                    if (methodIndex < 0 || method == null) {
+                        throw compilerError("IR lowering: unknown method '${expr.name}' on '${receiverType}'", expr.line, expr.col)
+                    }
+                    if (expr.args.size() != method.paramTypes.size()) {
+                        val expected = method.paramTypes.size()
+                        throw compilerError("IR lowering: method '${expr.name}' expects ${expected} argument(s), got ${expr.args.size()}", expr.line, expr.col)
+                    }
+                    val loweredArgs = lowerArgs(expr.args, method.paramTypes, 0, ctx)
+                    return irVirtualCall(
+                        receiver = lowerExpr(receiverExpr, ctx),
+                        contractName = receiverType,
+                        methodName = expr.name,
+                        methodIndex = methodIndex,
+                        args = loweredArgs,
+                        returnType = method.returnType
+                    )
+                }
+                if (receiverType == "" || findStruct(receiverType, ctx.structs) == null) {
+                    throw compilerError("IR lowering: method calls are not supported", expr.line, expr.col)
+                }
+                val sig = ctx.functions.get("${receiverType}_${expr.name}")
+                if (sig == null) {
+                    throw compilerError("IR lowering: unknown method '${expr.name}' on '${receiverType}'", expr.line, expr.col)
+                }
+                lowerMethodCall(
+                    sig = sig,
+                    methodName = expr.name,
+                    receiver = lowerExpr(receiverExpr, ctx),
+                    args = expr.args,
+                    ctx = ctx,
+                    line = expr.line,
+                    col = expr.col
+                )
+            } else {
+                if (ctx.currentType != "") {
+                    val methodSig = ctx.functions.get("${ctx.currentType}_${expr.name}")
+                    if (methodSig != null) {
+                        return lowerMethodCall(
+                            sig = methodSig,
+                            methodName = expr.name,
+                            receiver = irParam(0),
+                            args = expr.args,
+                            ctx = ctx,
+                            line = expr.line,
+                            col = expr.col
+                        )
+                    }
+                }
+                val sig = ctx.functions.get(expr.name)
+                if (sig == null) {
+                    throw compilerError("IR lowering: unknown function '${expr.name}'", expr.line, expr.col)
+                }
+                if (expr.args.size() != sig.paramTypes.size()) {
+                    val expected = sig.paramTypes.size()
+                    throw compilerError("IR lowering: function '${expr.name}' expects ${expected} argument(s), got ${expr.args.size()}", expr.line, expr.col)
+                }
+                val args = lowerArgs(expr.args, sig.paramTypes, 0, ctx)
+                var callName = sig.name
+                if (sig.mangle) {
+                    callName = irMangledFunctionName(sig.name, sig.paramTypes)
+                }
+                irCall(callName, args)
+            }
+        }
+        ExprKind.Cast -> {
+            val operand = requireLowerExpr(expr.operand, "IR lowering: missing cast operand", expr.line, expr.col)
+            irCastUnion(lowerExpr(operand, ctx), expr.name)
+        }
+        else -> {
+            throw compilerError("IR lowering: unsupported expression", expr.line, expr.col)
+        }
+    }
+}
+
+fun whenCoversUnion(expr: Expr, ctx: IrLowerer): Bool {
+    val subjectExpr = expr.subject
+    if (subjectExpr == null) {
+        return false
+    }
+    val subjectType = exprTypeName(subjectExpr, ctx)
+    if (subjectType == "" || !isUnionTypeName(subjectType)) {
+        return false
+    }
+    for (unionMembers(subjectType)) { member ->
+        var covered = false
+        for (expr.arms) { arm ->
+            for (arm.conditions) { condition ->
+                if (condition.kind == ExprKind.IsType && !condition.negated && condition.name == member) {
+                    covered = true
+                }
+            }
+        }
+        if (!covered) {
+            return false
+        }
+    }
+    return true
+}
+
+fun validateWhenArms(arms: List<WhenArm>, requireElse: Bool, line: Int, col: Int): Void {
+    if (arms.size() == 0) {
+        throw compilerError("IR lowering: when requires at least one arm", line, col)
+    }
+    var seenElse = false
+    for (arms) { i, arm ->
+        if (arm.isElse) {
+            if (seenElse) {
+                throw compilerError("IR lowering: duplicate when else arm", line, col)
+            }
+            seenElse = true
+            if (i + 1 != arms.size()) {
+                throw compilerError("IR lowering: when else arm must be last", line, col)
+            }
+        } else if (arm.conditions.size() == 0) {
+            throw compilerError("IR lowering: when arm requires a condition", line, col)
+        }
+    }
+    if (requireElse && !seenElse) {
+        throw compilerError("IR lowering: when expression requires an else arm", line, col)
+    }
+}
+
+fun lowerWhenConditions(arm: WhenArm, subject: IrExpr?, ctx: IrLowerer): List<IrExpr> {
+    val conditions = MutableList<IrExpr>()
+    for (arm.conditions) { conditionExpr ->
+        if (conditionExpr.kind == ExprKind.IsType) {
+            if (subject == null) {
+                throw compilerError("IR lowering: is pattern requires a when subject", conditionExpr.line, conditionExpr.col)
+            }
+            if (conditionExpr.negated) {
+                conditions.add(irNotIsType(conditionExpr.name))
+            } else {
+                conditions.add(irIsType(conditionExpr.name))
+            }
+        } else {
+            val lowered = lowerExpr(conditionExpr, ctx)
+            if (subject == null) {
+            conditions.add(
+                requireBoolCondition(
+                    condition = lowered,
+                    conditionType = exprTypeName(conditionExpr, ctx),
+                    what = "when",
+                    line = conditionExpr.line,
+                    col = conditionExpr.col
+                )
+            )
+            } else {
+                conditions.add(lowered)
+            }
+        }
+    }
+    return conditions.freeze()
+}
+
+fun lowerWhenExprTyped(expr: Expr, resultType: IrType, ctx: IrLowerer): IrExpr {
+    val subjectExpr = expr.subject
+    var subject: IrExpr? = null
+    var subjectTypeName = ""
+    if (subjectExpr != null) {
+        subject = lowerExpr(subjectExpr, ctx)
+        subjectTypeName = exprTypeName(subjectExpr, ctx)
+    }
+    validateWhenArms(expr.arms, !whenCoversUnion(expr, ctx), expr.line, expr.col)
+    val arms = MutableList<IrWhenArm>()
+    for (expr.arms) { arm ->
+        val conditions = lowerWhenConditions(arm, subject, ctx)
+        val body = MutableList<IrStmt>()
+        var result: IrExpr? = null
+        val armExpr = arm.expr
+        if (armExpr != null) {
+            result = lowerExprForType(resultType, armExpr, ctx, armExpr.line, armExpr.col)
+        } else {
+            val statements = arm.statements
+            if (statements.size() == 0) {
+                throw compilerError("IR lowering: when arm block must end with an expression", expr.line, expr.col)
+            }
+            val last = statements.get(statements.size() - 1)
+            if (last.kind != StmtKind.Expression) {
+                throw compilerError("IR lowering: when arm block must end with an expression", last.line, last.col)
+            }
+            val lastExpr = requireLowerExpr(last.expr, "IR lowering: missing when arm expression", last.line, last.col)
+            val prefix = MutableList<Stmt>()
+            for (statements) { i, statement ->
+                if (i + 1 < statements.size()) {
+                    prefix.add(statement)
+                }
+            }
+            ctx.pushScope()
+            ctx.lowerBlock(prefix.freeze(), ctx, body)
+            result = lowerExprForType(resultType, lastExpr, ctx, lastExpr.line, lastExpr.col)
+            ctx.popScope()
+        }
+        arms.add(irWhenArm(conditions, arm.isElse, body.freeze(), result))
+    }
+    return irWhenExpr(subject, arms.freeze(), resultType, subjectTypeName)
+}
+
+fun lowerWhenExpr(expr: Expr, ctx: IrLowerer): IrExpr {
+    val inferredName = exprTypeName(expr, ctx)
+    if (inferredName == "") {
+        return lowerWhenExprTyped(expr, intIrType(), ctx)
+    }
+    val resultType = resolveIrType(inferredName, ctx.enums, ctx.typeNames, ctx.contracts, expr.line, expr.col)
+    return lowerWhenExprTyped(expr, resultType, ctx)
+}
+
+fun requireBoolCondition(condition: IrExpr, conditionType: String, what: String, line: Int, col: Int): IrExpr {
+    if (conditionType == "Bool") {
+        return condition
+    }
+    throw compilerError("IR lowering: ${what} condition must be Bool", line, col)
+}

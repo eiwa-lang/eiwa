@@ -1,0 +1,60 @@
+import { assert } from "std.core"
+import { Llvm } from ".src.backend.llvm"
+
+test "selfhost llvm: function call with explicit function type" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("calls", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 1)
+    val callee = Llvm.addFunction(mod, "callee", fnTy)
+    val caller = Llvm.addFunction(mod, "caller", fnTy)
+
+    assert(Llvm.getNamedFunction(mod, "callee") != null)
+    assert(Llvm.getNamedFunction(mod, "missing") == null)
+
+    val entry = Llvm.appendBlock(ctx, caller, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    val arg = Llvm.getParam(caller, 0)
+    val callArgs = Standard.gcMalloc(8)
+    Standard.storeInt64(callArgs, arg as Int)
+    val calleeTy = Llvm.globalValueType(callee)
+    val result = Llvm.buildCall(builder, calleeTy, callee, callArgs, 1, "r")
+    Llvm.buildRet(builder, result)
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("declare i64 @callee(i64)") >= 0)
+    assert(ir.indexOf("call i64 @callee(i64 %0)") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost llvm: array type in exception-frame shape" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("arrays", ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val ptr = Llvm.pointerType(ctx)
+
+    val buf = Llvm.arrayType(i64, 4)
+    val frame = Llvm.structCreateNamed(ctx, "Frame")
+    val fields = Standard.gcMalloc(16)
+    Standard.storeInt64(fields, buf as Int)
+    Standard.storeInt64(fields + 8, ptr as Int)
+    Llvm.setStructBody(frame, fields, 2)
+    val g = Llvm.addGlobal(mod, frame, "frame")
+    Llvm.setInitializer(g, Llvm.constNull(frame))
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("%Frame = type { [4 x i64], ptr }") >= 0)
+    assert(ir.indexOf("@frame = global %Frame zeroinitializer") >= 0)
+
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

@@ -329,7 +329,6 @@ pub const Scope = struct {
 pub fn isNullable(t: *const EiwaType) bool {
     return switch (t.*) {
         .Null => true,
-        .Pointer => true,
         .Union => |u| isNullable(u.left) or isNullable(u.right),
         else => false,
     };
@@ -451,12 +450,21 @@ pub fn isCompatible(expected: *const EiwaType, actual: *const EiwaType) bool {
                 for (f_exp.params, 0..) |p_exp, i| {
                     if (!isCompatible(p_exp, f_act.params[i])) return false;
                 }
-return isCompatible(f_exp.return_type, f_act.return_type);
+                return isCompatible(f_exp.return_type, f_act.return_type);
             },
             else => return true,
         }
     }
     return false;
+}
+
+test "explicitly nullable pointer requires narrowing before a plain Pointer" {
+    var void_t: EiwaType = .Void;
+    const ptr_t = EiwaType{ .Pointer = &void_t };
+    var null_t: EiwaType = .Null;
+    const nullable_ptr = EiwaType{ .Union = .{ .left = &ptr_t, .right = &null_t } };
+    try std.testing.expect(!isCompatible(&ptr_t, &nullable_ptr));
+    try std.testing.expect(isCompatible(&nullable_ptr, &ptr_t));
 }
 
 test "shortName strips snake_case module prefixes" {

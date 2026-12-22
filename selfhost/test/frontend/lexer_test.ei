@@ -1,0 +1,89 @@
+import { assert } from "std.core"
+import { TokenKind } from ".src.frontend.token"
+import { lex } from ".src.frontend.lexer"
+
+test "selfhost lexer: keywords, identifiers, punctuation, positions" {
+    val tokens = lex("fun add(a: Int, b: Int): Int = a + 42")
+    assert(tokens.size() == 18)
+    assert(tokens.get(0).kind == TokenKind.Fun)
+    assert(tokens.get(0).lexeme == "fun")
+    assert(tokens.get(0).line == 1)
+    assert(tokens.get(0).col == 1)
+    assert(tokens.get(1).kind == TokenKind.Identifier)
+    assert(tokens.get(1).lexeme == "add")
+    assert(tokens.get(2).kind == TokenKind.LParen)
+    assert(tokens.get(3).lexeme == "a")
+    assert(tokens.get(4).kind == TokenKind.Colon)
+    assert(tokens.get(5).lexeme == "Int")
+    assert(tokens.get(16).kind == TokenKind.IntLiteral)
+    assert(tokens.get(16).lexeme == "42")
+    assert(tokens.get(17).kind == TokenKind.Eof)
+}
+
+test "selfhost lexer: all keywords map to dedicated token kinds" {
+    val source = "val var fun type contract skill implement operator null if else return leave while for in import from test lib of as is try catch throw when object default enum union true false"
+    val expected: List<TokenKind> = [TokenKind.Val, TokenKind.Var, TokenKind.Fun, TokenKind.Type, TokenKind.Contract, TokenKind.Skill, TokenKind.Implement, TokenKind.Operator, TokenKind.Null, TokenKind.If, TokenKind.Else, TokenKind.Return, TokenKind.Leave, TokenKind.While, TokenKind.For, TokenKind.In, TokenKind.Import, TokenKind.From, TokenKind.Test, TokenKind.Lib, TokenKind.Of, TokenKind.As, TokenKind.Is, TokenKind.Try, TokenKind.Catch, TokenKind.Throw, TokenKind.When, TokenKind.Object, TokenKind.Default, TokenKind.Enum, TokenKind.Union, TokenKind.BoolLiteral, TokenKind.BoolLiteral]
+    val tokens = lex(source)
+    assert(tokens.size() == expected.size() + 1)
+    var i = 0
+    while (i < expected.size()) {
+        assert(tokens.get(i).kind == expected.get(i))
+        i = i + 1
+    }
+    assert(tokens.get(expected.size()).kind == TokenKind.Eof)
+}
+
+test "selfhost lexer: all symbols and operators" {
+    val source = "= | ( ) { } [ ] @ : , . ... ? ?. ?: !! + - * / % & ^ ~ << == ! != < > <= >= && || -> !is"
+    val expected: List<TokenKind> = [TokenKind.Eq, TokenKind.Pipe, TokenKind.LParen, TokenKind.RParen, TokenKind.LBrace, TokenKind.RBrace, TokenKind.LBracket, TokenKind.RBracket, TokenKind.At, TokenKind.Colon, TokenKind.Comma, TokenKind.Dot, TokenKind.Ellipsis, TokenKind.Question, TokenKind.QuestionDot, TokenKind.Elvis, TokenKind.BangBang, TokenKind.Plus, TokenKind.Minus, TokenKind.Star, TokenKind.Slash, TokenKind.Percent, TokenKind.Amp, TokenKind.Caret, TokenKind.Tilde, TokenKind.ShiftLeft, TokenKind.EqEq, TokenKind.Bang, TokenKind.BangEq, TokenKind.Less, TokenKind.Greater, TokenKind.LessEq, TokenKind.GreaterEq, TokenKind.AndAnd, TokenKind.OrOr, TokenKind.Arrow, TokenKind.NotIs]
+    val tokens = lex(source)
+    assert(tokens.size() == expected.size() + 1)
+    var i = 0
+    while (i < expected.size()) {
+        assert(tokens.get(i).kind == expected.get(i))
+        i = i + 1
+    }
+}
+
+test "selfhost lexer: string interpolation stays one string token" {
+    val plain = "\"a \${name} b\""
+    val tokens = lex(plain)
+    assert(tokens.size() == 2)
+    assert(tokens.get(0).kind == TokenKind.StringLiteral)
+    assert(tokens.get(0).lexeme == plain)
+
+    val nested = "\"x \${ \"in\" } y\""
+    val nestedTokens = lex(nested)
+    assert(nestedTokens.size() == 2)
+    assert(nestedTokens.get(0).kind == TokenKind.StringLiteral)
+    assert(nestedTokens.get(0).lexeme == nested)
+}
+
+test "selfhost lexer: comments, strings, doubles, errors" {
+    val tokens = lex("// comment\n\"hi \\\"x\\\"\" // end\nval y = 3.5")
+    assert(tokens.get(0).kind == TokenKind.StringLiteral)
+    assert(tokens.get(0).line == 2)
+    assert(tokens.get(0).col == 1)
+    assert(tokens.get(1).kind == TokenKind.Val)
+    assert(tokens.get(1).line == 3)
+    assert(tokens.get(1).col == 1)
+    assert(tokens.get(2).lexeme == "y")
+    assert(tokens.get(4).kind == TokenKind.DoubleLiteral)
+    assert(tokens.get(4).lexeme == "3.5")
+
+    var badChar = false
+    try {
+        lex("#")
+    } catch {
+        badChar = true
+    }
+    assert(badChar)
+
+    var unterminated = false
+    try {
+        lex("\"abc")
+    } catch {
+        unterminated = true
+    }
+    assert(unterminated)
+}

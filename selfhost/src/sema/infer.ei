@@ -1,0 +1,473 @@
+import { List, MutableList } from "std.collections"
+import { TokenKind } from ".frontend.token"
+import {
+    Expr,
+    ExprKind,
+    Stmt,
+    StmtKind,
+    WhenArm
+} from ".frontend.ast"
+import { Checker } from ".sema.context"
+import { ValueType, ValueKind, boolType, doubleType, enumType, intType, isNumeric, stringType, voidType } from ".sema.types"
+import { unionMembers } from ".support.type_names"
+import { mergeWhenTypes, validateWhenArms, whenCoversUnion } from ".sema.when_rules"
+import { inferCall } from ".sema.calls"
+
+fun inferUnary(checker: Checker, expr: Expr): ValueType {
+    val operand = checker.requireExpr(expr.operand, expr.line, expr.col)
+    val operandType = inferExpr(checker, operand)
+    return when (expr.op) {
+        TokenKind.Minus -> {
+            if (isNumeric(operandType)) {
+                operandType
+            } else {
+                checker.fail(expr.line, expr.col, "unary '-' requires Int or Double, got ${operandType.label()}")
+                voidType()
+            }
+        }
+        TokenKind.Bang -> {
+            if (operandType == boolType()) {
+                boolType()
+            } else {
+                checker.fail(expr.line, expr.col, "unary '!' requires Bool, got ${operandType.label()}")
+                voidType()
+            }
+        }
+        TokenKind.Tilde -> {
+            if (operandType == intType()) {
+                intType()
+            } else {
+                checker.fail(expr.line, expr.col, "unary '~' requires Int, got ${operandType.label()}")
+                voidType()
+            }
+        }
+        else -> {
+            checker.fail(expr.line, expr.col, "unsupported unary operator")
+            voidType()
+        }
+    }
+}
+
+fun inferBinary(checker: Checker, expr: Expr): ValueType {
+    val left = checker.requireExpr(expr.left, expr.line, expr.col)
+    val right = checker.requireExpr(expr.right, expr.line, expr.col)
+    val leftType = inferExpr(checker, left)
+    val rightType = inferExpr(checker, right)
+    return when (expr.op) {
+        TokenKind.Plus -> {
+            if (isNumeric(leftType) && isNumeric(rightType)) {
+                if (leftType == doubleType() || rightType == doubleType()) {
+                    doubleType()
+                } else {
+                    intType()
+                }
+            } else if (leftType == stringType() && rightType != voidType()) {
+                stringType()
+            } else {
+                checker.fail(expr.line, expr.col, "invalid operands for '+': ${leftType.label()} and ${rightType.label()}")
+                voidType()
+            }
+        }
+        TokenKind.Minus, TokenKind.Star, TokenKind.Slash, TokenKind.Percent -> {
+            if (isNumeric(leftType) && isNumeric(rightType)) {
+                if (leftType == doubleType() || rightType == doubleType()) {
+                    doubleType()
+                } else {
+                    intType()
+                }
+            } else {
+                checker.fail(expr.line, expr.col, "invalid operands for arithmetic: ${leftType.label()} and ${rightType.label()}")
+                voidType()
+            }
+        }
+        TokenKind.Less, TokenKind.LessEq, TokenKind.Greater, TokenKind.GreaterEq -> {
+            if (isNumeric(leftType) && isNumeric(rightType)) {
+                boolType()
+            } else {
+                checker.fail(expr.line, expr.col, "invalid operands for comparison: ${leftType.label()} and ${rightType.label()}")
+                voidType()
+            }
+        }
+        TokenKind.EqEq, TokenKind.BangEq -> {
+            if (leftType.kind == ValueKind.UnionType || rightType.kind == ValueKind.UnionType) {
+                checker.fail(expr.line, expr.col, "union equality is not supported by the selfhost checker yet")
+                boolType()
+            } else if (leftType == rightType) {
+                boolType()
+            } else {
+                checker.fail(expr.line, expr.col, "invalid operands for equality: ${leftType.label()} and ${rightType.label()}")
+                voidType()
+            }
+        }
+        TokenKind.AndAnd, TokenKind.OrOr -> {
+            if (leftType == boolType() && rightType == boolType()) {
+                boolType()
+            } else {
+                checker.fail(expr.line, expr.col, "logical operators require Bool operands")
+                voidType()
+            }
+        }
+        TokenKind.Amp, TokenKind.Caret, TokenKind.Pipe, TokenKind.ShiftLeft, TokenKind.ShiftRight -> {
+            if (leftType == intType() && rightType == intType()) {
+                intType()
+            } else {
+                checker.fail(expr.line, expr.col, "bitwise/shift operators require Int operands")
+                voidType()
+            }
+        }
+        else -> {
+            checker.fail(expr.line, expr.col, "unsupported binary operator")
+            voidType()
+        }
+    }
+}
+
+fun checkWhenCondition(checker: Checker, cond: Expr, subjectType: ValueType?): Void {
+    if (cond.kind == ExprKind.IsType) {
+        if (subjectType == null) {
+            checker.fail(cond.line, cond.col, "is pattern requires a when subject")
+            return
+        }
+        if (subjectType.kind != ValueKind.UnionType) {
+            checker.fail(cond.line, cond.col, "is pattern requires a union subject, got ${subjectType.label()}")
+            return
+        }
+        val targetType = checker.resolveType(cond.name, cond.line, cond.col)
+        if (!unionMembers(subjectType.name).contains(targetType.label())) {
+            checker.fail(cond.line, cond.col, "unknown union member '${cond.name}' for ${subjectType.label()}")
+        }
+        return
+    }
+    val condType = inferExpr(checker, cond)
+    if (subjectType == null) {
+        if (condType != boolType()) {
+            checker.fail(cond.line, cond.col, "when condition must be Bool, got ${condType.label()}")
+        }
+        return
+    }
+    if (subjectType.kind == ValueKind.UnionType) {
+        checker.fail(cond.line, cond.col, "when over union '${subjectType.label()}' requires is patterns or an else arm")
+        return
+    }
+    if (condType != subjectType) {
+        checker.fail(cond.line, cond.col, "when condition type mismatch: expected ${subjectType.label()}, got ${condType.label()}")
+    }
+}
+
+fun inferWhenBlockValue(checker: Checker, arm: WhenArm, line: Int, col: Int): ValueType {
+    val statements = arm.statements
+    if (statements.size() == 0) {
+        checker.fail(line, col, "when arm block must end with an expression")
+        return voidType()
+    }
+    val last = statements.get(statements.size() - 1)
+    if (last.kind != StmtKind.Expression) {
+        checker.fail(last.line, last.col, "when arm block must end with an expression")
+        return voidType()
+    }
+    val prefix = MutableList<Stmt>()
+    for (statements) { i, statement ->
+        if (i + 1 < statements.size()) {
+            prefix.add(statement)
+        }
+    }
+    checker.pushScope()
+    checkStatements(checker, prefix.freeze())
+    val lastExpr = checker.requireExpr(last.expr, last.line, last.col)
+    val result = inferExpr(checker, lastExpr)
+    checker.popScope()
+    return result
+}
+
+fun inferWhenExpr(checker: Checker, expr: Expr): ValueType {
+    validateWhenArms(checker, expr.arms, expr.line, expr.col)
+    val subjectExpr = expr.subject
+    var subjectType: ValueType? = null
+    if (subjectExpr != null) {
+        subjectType = inferExpr(checker, subjectExpr)
+    }
+    var resultType = voidType()
+    var hasResult = false
+    var hasElse = false
+    for (expr.arms) { arm ->
+        if (arm.isElse) {
+            hasElse = true
+        }
+        for (arm.conditions) { condition ->
+            checkWhenCondition(checker, condition, subjectType)
+        }
+        var armType = voidType()
+        val armExpr = arm.expr
+        if (armExpr != null) {
+            armType = inferExpr(checker, armExpr)
+        } else {
+            armType = inferWhenBlockValue(checker, arm, expr.line, expr.col)
+        }
+        if (hasResult) {
+            resultType = mergeWhenTypes(checker, resultType, armType, expr.line, expr.col)
+        } else {
+            resultType = armType
+            hasResult = true
+        }
+    }
+    if (!hasElse) {
+        var exhaustive = false
+        val subject = subjectType
+        if (subject != null && subject.kind == ValueKind.UnionType) {
+            exhaustive = whenCoversUnion(expr.arms, subject.name)
+        }
+        if (!exhaustive) {
+            checker.fail(expr.line, expr.col, "when expression requires an else arm")
+        }
+    }
+    return resultType
+}
+
+fun checkWhenStatement(checker: Checker, stmt: Stmt): Void {
+    validateWhenArms(checker, stmt.arms, stmt.line, stmt.col)
+    val subjectExpr = stmt.expr
+    var subjectType: ValueType? = null
+    if (subjectExpr != null) {
+        subjectType = inferExpr(checker, subjectExpr)
+    }
+    var hasElse = false
+    for (stmt.arms) { arm ->
+        if (arm.isElse) {
+            hasElse = true
+        }
+        for (arm.conditions) { condition ->
+            checkWhenCondition(checker, condition, subjectType)
+        }
+        val armExpr = arm.expr
+        if (armExpr != null) {
+            inferExpr(checker, armExpr)
+        } else {
+            checker.pushScope()
+            checkStatements(checker, arm.statements)
+            checker.popScope()
+        }
+    }
+    if (!hasElse) {
+        val subject = subjectType
+        if (subject != null && subject.kind == ValueKind.UnionType && !whenCoversUnion(stmt.arms, subject.name)) {
+            checker.fail(stmt.line, stmt.col, "when over union '${subject.label()}' requires all members or an else arm")
+        }
+    }
+}
+
+fun inferExpr(checker: Checker, expr: Expr): ValueType {
+    return when (expr.kind) {
+        ExprKind.IntLiteral -> intType()
+        ExprKind.DoubleLiteral -> doubleType()
+        ExprKind.StringLiteral -> stringType()
+        ExprKind.StringTemplate -> {
+            for (expr.parts) { part ->
+                val partType = inferExpr(checker, part)
+                if (partType == voidType()) {
+                    checker.fail(part.line, part.col, "string template part cannot be Void")
+                }
+            }
+            stringType()
+        }
+        ExprKind.BoolLiteral -> boolType()
+        ExprKind.Identifier -> {
+            val variable = checker.lookupVariable(expr.name)
+            if (variable != null) {
+                variable.valueType
+            } else {
+                checker.fail(expr.line, expr.col, "undeclared identifier '${expr.name}'")
+                voidType()
+            }
+        }
+        ExprKind.Unary -> inferUnary(checker, expr)
+        ExprKind.Binary -> inferBinary(checker, expr)
+        ExprKind.Call -> inferCall(checker, expr, { c: Checker, e: Expr -> inferExpr(c, e) })
+        ExprKind.ArrayLiteral -> {
+            checker.fail(expr.line, expr.col, "array literals are not supported by the selfhost checker yet")
+            voidType()
+        }
+        ExprKind.MapLiteral -> {
+            checker.fail(expr.line, expr.col, "map literals are not supported by the selfhost checker yet")
+            voidType()
+        }
+        ExprKind.For -> {
+            checker.fail(expr.line, expr.col, "for loops are not supported by the selfhost checker yet")
+            voidType()
+        }
+        ExprKind.Try -> {
+            checker.fail(expr.line, expr.col, "try expressions are not supported by the selfhost checker yet")
+            voidType()
+        }
+        ExprKind.Throw -> {
+            checker.fail(expr.line, expr.col, "throw expressions are not supported by the selfhost checker yet")
+            voidType()
+        }
+        ExprKind.When -> inferWhenExpr(checker, expr)
+        ExprKind.Cast -> {
+            val operand = checker.requireExpr(expr.operand, expr.line, expr.col)
+            val operandType = inferExpr(checker, operand)
+            if (operandType.kind != ValueKind.UnionType) {
+                checker.fail(expr.line, expr.col, "as cast requires a union value, got ${operandType.label()}")
+                return voidType()
+            }
+            val targetType = checker.resolveType(expr.name, expr.line, expr.col)
+            if (!unionMembers(operandType.name).contains(targetType.label())) {
+                checker.fail(expr.line, expr.col, "cannot cast ${operandType.label()} to '${expr.name}'")
+                return voidType()
+            }
+            targetType
+        }
+        ExprKind.IsType -> {
+            checker.fail(expr.line, expr.col, "is pattern is only supported in when conditions")
+            boolType()
+        }
+        ExprKind.Member -> {
+            val receiver = expr.receiver
+            if (receiver != null && receiver.kind == ExprKind.Identifier) {
+                val enumName = receiver.name
+                val variants = checker.enums.get(enumName)
+                if (variants != null) {
+                    if (!variants.contains(expr.name)) {
+                        checker.fail(expr.line, expr.col, "unknown enum variant '${enumName}.${expr.name}'")
+                        return voidType()
+                    }
+                    return enumType(enumName)
+                }
+            }
+            val receiverExpr = checker.requireExpr(receiver, expr.line, expr.col)
+            val receiverType = inferExpr(checker, receiverExpr)
+            if (receiverType.kind == ValueKind.NamedType) {
+                val typeSig = checker.findType(receiverType.name)
+                if (typeSig != null) {
+                    for (typeSig.fields) { field ->
+                        if (field.name == expr.name) {
+                            return field.valueType
+                        }
+                    }
+                    checker.fail(expr.line, expr.col, "unknown field '${expr.name}' on '${receiverType.name}'")
+                    return voidType()
+                }
+            }
+            if (receiverType.kind == ValueKind.StringType && (expr.name == "length" || expr.name == "len")) {
+                return intType()
+            }
+            checker.fail(expr.line, expr.col, "member access is not supported by the selfhost checker yet")
+            voidType()
+        }
+        ExprKind.Index -> {
+            checker.fail(expr.line, expr.col, "indexing is not supported by the selfhost checker yet")
+            voidType()
+        }
+        else -> {
+            checker.fail(expr.line, expr.col, "unsupported expression")
+            voidType()
+        }
+    }
+}
+
+fun checkStatements(checker: Checker, statements: List<Stmt>): Void {
+    for (statements) { stmt ->
+        checkStatement(checker, stmt)
+    }
+}
+
+fun checkStatement(checker: Checker, stmt: Stmt): Void {
+    when (stmt.kind) {
+        StmtKind.Expression -> {
+            val expr = checker.requireExpr(stmt.expr, stmt.line, stmt.col)
+            inferExpr(checker, expr)
+        }
+        StmtKind.ValDecl, StmtKind.VarDecl -> {
+            val valueExpr = checker.requireExpr(stmt.value, stmt.line, stmt.col)
+            val valueType = inferExpr(checker, valueExpr)
+            var declaredType = valueType
+            if (stmt.typeName != "") {
+                declaredType = checker.resolveType(stmt.typeName, stmt.line, stmt.col)
+                if (!checker.isAssignable(valueType, declaredType)) {
+                    checker.fail(stmt.line, stmt.col, "type mismatch for '${stmt.name}': expected ${declaredType.label()}, got ${valueType.label()}")
+                }
+            }
+            checker.declareVariable(
+                name = stmt.name,
+                valueType = declaredType,
+                mutable = stmt.kind == StmtKind.VarDecl,
+                line = stmt.line,
+                col = stmt.col
+            )
+        }
+        StmtKind.Assign -> {
+            val variable = checker.lookupVariable(stmt.name)
+            if (variable == null) {
+                checker.fail(stmt.line, stmt.col, "undeclared variable '${stmt.name}'")
+            } else if (!variable.mutable) {
+                checker.fail(stmt.line, stmt.col, "cannot assign to val '${stmt.name}'")
+            } else {
+                val valueExpr = checker.requireExpr(stmt.value, stmt.line, stmt.col)
+                val valueType = inferExpr(checker, valueExpr)
+                if (!checker.isAssignable(valueType, variable.valueType)) {
+                    checker.fail(stmt.line, stmt.col, "cannot assign ${valueType.label()} to '${stmt.name}' of type ${variable.valueType.label()}")
+                }
+            }
+        }
+        StmtKind.Return -> {
+            val valueExpr = stmt.value
+            if (checker.currentReturn == voidType()) {
+                if (valueExpr != null) {
+                    checker.fail(stmt.line, stmt.col, "cannot return a value from a Void function")
+                }
+            } else if (valueExpr == null) {
+                checker.fail(stmt.line, stmt.col, "return value of type ${checker.currentReturn.label()} required")
+            } else {
+                val actual = inferExpr(checker, valueExpr)
+                if (!checker.isAssignable(actual, checker.currentReturn)) {
+                    checker.fail(stmt.line, stmt.col, "return type mismatch: expected ${checker.currentReturn.label()}, got ${actual.label()}")
+                }
+            }
+        }
+        StmtKind.If -> {
+            val condition = checker.requireExpr(stmt.expr, stmt.line, stmt.col)
+            val conditionType = inferExpr(checker, condition)
+            if (conditionType != boolType()) {
+                checker.fail(condition.line, condition.col, "if condition must be Bool, got ${conditionType.label()}")
+            }
+            checker.pushScope()
+            checkStatements(checker, stmt.statements)
+            checker.popScope()
+            val elseBranch = stmt.elseBranch
+            if (elseBranch != null) {
+                checkStatement(checker, elseBranch)
+            }
+        }
+        StmtKind.For -> checker.fail(stmt.line, stmt.col, "for loops are not supported by the selfhost checker yet")
+        StmtKind.Try -> checker.fail(stmt.line, stmt.col, "try statements are not supported by the selfhost checker yet")
+        StmtKind.Throw -> checker.fail(stmt.line, stmt.col, "throw statements are not supported by the selfhost checker yet")
+        StmtKind.When -> checkWhenStatement(checker, stmt)
+        StmtKind.While -> {
+            val condition = checker.requireExpr(stmt.expr, stmt.line, stmt.col)
+            val conditionType = inferExpr(checker, condition)
+            if (conditionType != boolType()) {
+                checker.fail(condition.line, condition.col, "while condition must be Bool, got ${conditionType.label()}")
+            }
+            checker.loopDepth = checker.loopDepth + 1
+            checker.pushScope()
+            checkStatements(checker, stmt.statements)
+            checker.popScope()
+            checker.loopDepth = checker.loopDepth - 1
+        }
+        StmtKind.Leave -> {
+            if (checker.loopDepth <= 0) {
+                checker.fail(stmt.line, stmt.col, "'leave' outside loop")
+            }
+            val valueExpr = stmt.value
+            if (valueExpr != null) {
+                inferExpr(checker, valueExpr)
+            }
+        }
+        StmtKind.Block -> {
+            checker.pushScope()
+            checkStatements(checker, stmt.statements)
+            checker.popScope()
+        }
+        else -> checker.fail(stmt.line, stmt.col, "unsupported statement")
+    }
+}

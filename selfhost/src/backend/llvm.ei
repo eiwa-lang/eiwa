@@ -1,0 +1,559 @@
+import { NativeLLVM } from ".backend.llvm_native"
+import { LlvmAttrs } from ".backend.llvm.attrs"
+import { LlvmOutput } from ".backend.llvm.output"
+import { LlvmSupport } from ".backend.llvm.support"
+import { LlvmTarget } from ".backend.llvm.target"
+
+enum IntPredicate: Int {
+    EQ = 32,
+    NE = 33,
+    UGT = 34,
+    UGE = 35,
+    ULT = 36,
+    ULE = 37,
+    SGT = 38,
+    SGE = 39,
+    SLT = 40,
+    SLE = 41
+}
+
+enum RealPredicate: Int {
+    OEQ = 1,
+    OGT = 2,
+    OGE = 3,
+    OLT = 4,
+    OLE = 5,
+    ONE = 6
+}
+
+enum AtomicOrdering: Int {
+    NOT_ATOMIC = 0,
+    UNORDERED = 1,
+    MONOTONIC = 2,
+    ACQUIRE = 4,
+    RELEASE = 5,
+    ACQUIRE_RELEASE = 6,
+    SEQ_CST = 7
+}
+
+enum AtomicRMWOp: Int {
+    XCHG = 0,
+    ADD = 1,
+    SUB = 2,
+    AND = 3,
+    NAND = 4,
+    OR = 5,
+    XOR = 6,
+    MAX = 7,
+    MIN = 8,
+    UMAX = 9,
+    UMIN = 10,
+    FADD = 11,
+    FSUB = 12
+}
+
+enum CodeGenOptLevel: Int {
+    NONE = 0,
+    LESS = 1,
+    DEFAULT = 2,
+    AGGRESSIVE = 3
+}
+
+enum RelocMode: Int {
+    DEFAULT = 0,
+    STATIC = 1,
+    PIC = 2,
+    DYNAMIC_NO_PIC = 3,
+    ROPI = 4,
+    RWPI = 5,
+    ROPI_RWPI = 6
+}
+
+enum CodeModel: Int {
+    DEFAULT = 0,
+    JIT_DEFAULT = 1,
+    TINY = 2,
+    SMALL = 3,
+    KERNEL = 4,
+    MEDIUM = 5,
+    LARGE = 6
+}
+
+enum CodeGenFileType: Int {
+    ASSEMBLY = 0,
+    OBJECT = 1
+}
+
+object Llvm {
+    val attributeReturnIndex: Int = 0
+    val attributeFunctionIndex: Int = -1
+
+    fun contextCreate(): Pointer = NativeLLVM.contextCreate()
+
+    fun contextDispose(ctx: Pointer): Void = NativeLLVM.contextDispose(ctx)
+
+    fun moduleCreate(name: String, ctx: Pointer): Pointer = NativeLLVM.moduleCreate(name, ctx)
+
+    fun disposeModule(mod: Pointer): Void = NativeLLVM.disposeModule(mod)
+
+    fun int1Type(ctx: Pointer): Pointer = NativeLLVM.int1Type(ctx)
+
+    fun int8Type(ctx: Pointer): Pointer = NativeLLVM.int8Type(ctx)
+
+    fun voidType(ctx: Pointer): Pointer = NativeLLVM.voidTypeInContext(ctx)
+
+    fun int32Type(ctx: Pointer): Pointer = NativeLLVM.int32Type(ctx)
+
+    fun int64Type(ctx: Pointer): Pointer = NativeLLVM.int64Type(ctx)
+
+    fun doubleType(ctx: Pointer): Pointer = NativeLLVM.doubleType(ctx)
+
+    fun typeOf(value: Pointer): Pointer = NativeLLVM.typeOf(value)
+
+    fun pointerType(ctx: Pointer): Pointer = NativeLLVM.pointerTypeInContext(ctx, 0)
+
+    fun structType(
+        ctx: Pointer,
+        elements: Pointer,
+        count: Int,
+        packed: Int = 0
+    ): Pointer = NativeLLVM.structTypeInContext(ctx, elements, count, packed)
+
+    fun structCreateNamed(ctx: Pointer, name: String): Pointer = NativeLLVM.structCreateNamed(ctx, name)
+
+    fun setStructBody(
+        structTy: Pointer,
+        elements: Pointer,
+        count: Int,
+        packed: Int = 0
+    ): Void = NativeLLVM.structSetBody(structTy, elements, count, packed)
+
+    fun constNull(ty: Pointer): Pointer = NativeLLVM.constNull(ty)
+
+    fun getUndef(ty: Pointer): Pointer = NativeLLVM.getUndef(ty)
+
+    fun constStruct(
+        ctx: Pointer,
+        values: Pointer,
+        count: Int,
+        packed: Int = 0
+    ): Pointer = NativeLLVM.constStructInContext(ctx, values, count, packed)
+
+    fun arrayType(elementType: Pointer, count: Int): Pointer = NativeLLVM.arrayType2(elementType, count)
+
+    fun getNamedFunction(mod: Pointer, name: String): Pointer? = NativeLLVM.getNamedFunction(mod, name)
+
+    fun getNamedGlobal(mod: Pointer, name: String): Pointer? = NativeLLVM.getNamedGlobal(mod, name)
+
+    fun allocatedType(alloca: Pointer): Pointer = NativeLLVM.getAllocatedType(alloca)
+
+    fun getTypeByName(ctx: Pointer, name: String): Pointer? = NativeLLVM.getTypeByName(ctx, name)
+
+    fun sizeOf(ty: Pointer): Pointer = NativeLLVM.sizeOf(ty)
+
+    fun globalValueType(value: Pointer): Pointer = NativeLLVM.globalGetValueType(value)
+
+    fun functionType(
+        ret: Pointer,
+        params: Pointer?,
+        count: Int,
+        vararg: Int = 0
+    ): Pointer = NativeLLVM.functionType(ret, params, count, vararg)
+
+    fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer = NativeLLVM.addFunction(mod, name, fnTy)
+
+    fun getParam(fn: Pointer, index: Int): Pointer = NativeLLVM.getParam(fn, index)
+
+    fun appendBlock(ctx: Pointer, fn: Pointer, name: String): Pointer = NativeLLVM.appendBlock(ctx, fn, name)
+
+    fun createBuilder(ctx: Pointer): Pointer = NativeLLVM.createBuilder(ctx)
+
+    fun disposeBuilder(builder: Pointer): Void = NativeLLVM.disposeBuilder(builder)
+
+    fun positionAtEnd(builder: Pointer, block: Pointer): Void = NativeLLVM.positionAtEnd(builder, block)
+
+    fun constInt(ty: Pointer, value: Int, signExtend: Int = 0): Pointer = NativeLLVM.constInt(ty, value, signExtend)
+
+    fun constReal(ty: Pointer, value: Double): Pointer = NativeLLVM.constReal(ty, value)
+
+    fun constString(ctx: Pointer, value: String): Pointer = NativeLLVM.constStringInContext(ctx, value, value.length, 0)
+
+    fun addGlobal(mod: Pointer, ty: Pointer, name: String): Pointer = NativeLLVM.addGlobal(mod, ty, name)
+
+    fun setInitializer(global: Pointer, value: Pointer): Void = NativeLLVM.setInitializer(global, value)
+
+    fun setGlobalConstant(global: Pointer, isConstant: Int): Void = NativeLLVM.setGlobalConstant(global, isConstant)
+
+    fun setLinkage(global: Pointer, linkage: Int): Void = NativeLLVM.setLinkage(global, linkage)
+
+    fun buildAlloca(
+        builder: Pointer,
+        ty: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAlloca(builder, ty, name)
+
+    fun buildLoad(
+        builder: Pointer,
+        ty: Pointer,
+        ptr: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildLoad2(builder, ty, ptr, name)
+
+    fun buildStore(builder: Pointer, value: Pointer, ptr: Pointer): Pointer = NativeLLVM.buildStore(builder, value, ptr)
+
+    fun buildIsNull(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildIsNull(builder, value, name)
+
+    fun buildSelect(
+        builder: Pointer,
+        cond: Pointer,
+        thenVal: Pointer,
+        elseVal: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSelect(builder, cond, thenVal, elseVal, name)
+
+    fun buildCall(
+        builder: Pointer,
+        fnTy: Pointer,
+        fn: Pointer,
+        args: Pointer?,
+        count: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildCall2(builder, fnTy, fn, args, count, name)
+
+    fun buildStructGEP(
+        builder: Pointer,
+        ty: Pointer,
+        ptr: Pointer,
+        index: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildStructGEP2(builder, ty, ptr, index, name)
+
+    fun buildGEP(
+        builder: Pointer,
+        ty: Pointer,
+        ptr: Pointer,
+        indices: Pointer,
+        count: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildGEP2(builder, ty, ptr, indices, count, name)
+
+    fun buildExtract(
+        builder: Pointer,
+        agg: Pointer,
+        index: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildExtractValue(builder, agg, index, name)
+
+    fun buildInsert(
+        builder: Pointer,
+        agg: Pointer,
+        value: Pointer,
+        index: Int,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildInsertValue(builder, agg, value, index, name)
+
+    fun buildAdd(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAdd(builder, lhs, rhs, name)
+
+    fun buildSub(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSub(builder, lhs, rhs, name)
+
+    fun buildMul(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildMul(builder, lhs, rhs, name)
+
+    fun buildSRem(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSRem(builder, lhs, rhs, name)
+
+    fun buildSDiv(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSDiv(builder, lhs, rhs, name)
+
+    fun buildFAdd(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFAdd(builder, lhs, rhs, name)
+
+    fun buildFSub(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFSub(builder, lhs, rhs, name)
+
+    fun buildFMul(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFMul(builder, lhs, rhs, name)
+
+    fun buildFDiv(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFDiv(builder, lhs, rhs, name)
+
+    fun buildFRem(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFRem(builder, lhs, rhs, name)
+
+    fun buildFNeg(builder: Pointer, value: Pointer, name: String = ""): Pointer = NativeLLVM.buildFNeg(builder, value, name)
+
+    fun getInsertBlock(builder: Pointer): Pointer? = NativeLLVM.getInsertBlock(builder)
+
+    fun hasTerminator(builder: Pointer): Bool = LlvmSupport.hasTerminator(builder)
+
+    fun allocInEntryBlock(ctx: Pointer, builder: Pointer, ty: Pointer, name: String): Pointer = LlvmSupport.allocInEntryBlock(ctx, builder, ty, name)
+
+    fun buildPtrToInt(
+        builder: Pointer,
+        value: Pointer,
+        destTy: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildPtrToInt(
+        builder = builder,
+        value = value,
+        destTy = destTy,
+        name = name
+    )
+
+    fun buildNot(
+        builder: Pointer,
+        value: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildNot(builder, value, name)
+
+    fun buildAnd(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAnd(builder, lhs, rhs, name)
+
+    fun buildOr(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildOr(builder, lhs, rhs, name)
+
+    fun buildXor(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildXor(builder, lhs, rhs, name)
+
+    fun buildShl(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildShl(builder, lhs, rhs, name)
+
+    fun buildAShr(
+        builder: Pointer,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildAShr(builder, lhs, rhs, name)
+
+    fun buildICmp(
+        builder: Pointer,
+        predicate: IntPredicate,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildICmp(builder, predicate.value, lhs, rhs, name)
+
+    fun buildFCmp(
+        builder: Pointer,
+        predicate: RealPredicate,
+        lhs: Pointer,
+        rhs: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildFCmp(builder, predicate.value, lhs, rhs, name)
+
+    fun buildSIToFP(
+        builder: Pointer,
+        value: Pointer,
+        destTy: Pointer,
+        name: String = ""
+    ): Pointer = NativeLLVM.buildSIToFP(builder, value, destTy, name)
+
+    fun buildBr(builder: Pointer, dest: Pointer): Pointer = NativeLLVM.buildBr(builder, dest)
+
+    fun buildCondBr(
+        builder: Pointer,
+        cond: Pointer,
+        thenBlock: Pointer,
+        elseBlock: Pointer
+    ): Pointer = NativeLLVM.buildCondBr(builder, cond, thenBlock, elseBlock)
+
+    fun buildPhi(builder: Pointer, ty: Pointer, name: String = ""): Pointer = NativeLLVM.buildPhi(builder, ty, name)
+
+    fun addIncoming(
+        phi: Pointer,
+        values: Pointer,
+        blocks: Pointer,
+        count: Int
+    ): Void = NativeLLVM.addIncoming(phi, values, blocks, count)
+
+    fun buildSwitch(
+        builder: Pointer,
+        value: Pointer,
+        defaultBlock: Pointer,
+        cases: Int
+    ): Pointer = NativeLLVM.buildSwitch(builder, value, defaultBlock, cases)
+
+    fun addCase(
+        switchInst: Pointer,
+        onValue: Pointer,
+        destBlock: Pointer
+    ): Void = NativeLLVM.addCase(switchInst, onValue, destBlock)
+
+    fun buildRet(builder: Pointer, value: Pointer): Pointer = NativeLLVM.buildRet(builder, value)
+
+    fun verify(mod: Pointer): String? = LlvmOutput.verify(mod)
+
+    fun printToString(mod: Pointer): String = LlvmOutput.printToString(mod)
+
+    fun printToFile(mod: Pointer, path: String): String? = LlvmOutput.printToFile(mod, path)
+
+    fun enumAttributeKind(name: String): Int = LlvmAttrs.enumAttributeKind(name)
+
+    fun enumAttribute(ctx: Pointer, kindId: Int, value: Int = 0): Pointer = LlvmAttrs.enumAttribute(ctx, kindId, value)
+
+    fun stringAttribute(ctx: Pointer, key: String, value: String): Pointer = LlvmAttrs.stringAttribute(ctx, key, value)
+
+    fun addAttributeAtIndex(fn: Pointer, index: Int, attr: Pointer): Void = LlvmAttrs.addAttributeAtIndex(
+        fn = fn,
+        index = index,
+        attr = attr
+    )
+
+    fun addParamAttribute(fn: Pointer, paramIndex: Int, attr: Pointer): Void = LlvmAttrs.addParamAttribute(
+        fn = fn,
+        paramIndex = paramIndex,
+        attr = attr
+    )
+
+    fun addFunctionAttribute(fn: Pointer, attr: Pointer): Void = LlvmAttrs.addFunctionAttribute(fn, attr)
+
+    fun buildAtomicRMW(
+        builder: Pointer,
+        op: AtomicRMWOp,
+        ptr: Pointer,
+        value: Pointer,
+        ordering: AtomicOrdering,
+        singleThread: Bool = false
+    ): Pointer = LlvmAttrs.buildAtomicRMW(builder, op.value, ptr, value, ordering.value, if (singleThread) 1 else 0)
+
+    fun buildAtomicCmpXchg(
+        builder: Pointer,
+        ptr: Pointer,
+        cmp: Pointer,
+        newVal: Pointer,
+        successOrdering: AtomicOrdering,
+        failureOrdering: AtomicOrdering,
+        singleThread: Bool = false
+    ): Pointer = LlvmAttrs.buildAtomicCmpXchg(
+        builder,
+        ptr,
+        cmp,
+        newVal,
+        successOrdering.value,
+        failureOrdering.value,
+        if (singleThread) 1 else 0
+    )
+
+    fun initializeTargets(): Void = LlvmTarget.initializeTargets()
+
+    fun defaultTargetTriple(): String = LlvmTarget.defaultTargetTriple()
+
+    fun hostCPUName(): String = LlvmTarget.hostCPUName()
+
+    fun hostCPUFeatures(): String = LlvmTarget.hostCPUFeatures()
+
+    fun targetFromTriple(triple: String): Pointer = LlvmTarget.targetFromTriple(triple)
+
+    fun createTargetMachine(
+        target: Pointer,
+        triple: String,
+        cpu: String,
+        features: String,
+        optLevel: CodeGenOptLevel = CodeGenOptLevel.NONE,
+        relocMode: RelocMode = RelocMode.DEFAULT,
+        codeModel: CodeModel = CodeModel.DEFAULT
+    ): Pointer = LlvmTarget.createTargetMachine(
+        target = target,
+        triple = triple,
+        cpu = cpu,
+        features = features,
+        optLevel = optLevel.value,
+        relocMode = relocMode.value,
+        codeModel = codeModel.value
+    )
+
+    fun disposeTargetMachine(tm: Pointer): Void = LlvmTarget.disposeTargetMachine(tm)
+
+    fun createTargetDataLayout(tm: Pointer): Pointer = LlvmTarget.createTargetDataLayout(tm)
+
+    fun disposeTargetData(td: Pointer): Void = LlvmTarget.disposeTargetData(td)
+
+    fun copyStringRepOfTargetData(td: Pointer): String = LlvmTarget.copyStringRepOfTargetData(td)
+
+    fun setTarget(mod: Pointer, triple: String): Void = LlvmTarget.setTarget(mod, triple)
+
+    fun setDataLayout(mod: Pointer, layout: String): Void = LlvmTarget.setDataLayout(mod, layout)
+
+    fun emitToFile(tm: Pointer, mod: Pointer, path: String, fileType: CodeGenFileType): String? = LlvmTarget.emitToFile(
+        tm = tm,
+        mod = mod,
+        path = path,
+        fileType = fileType.value
+    )
+
+    fun runPasses(mod: Pointer, pipeline: String, tm: Pointer?): String? = LlvmTarget.runPasses(mod, pipeline, tm)
+
+    fun linkInMCJIT(): Void = LlvmTarget.linkInMCJIT()
+
+    fun createExecutionEngine(mod: Pointer): Pointer = LlvmTarget.createExecutionEngine(mod)
+
+    fun functionAddress(ee: Pointer, name: String): Int = LlvmTarget.functionAddress(ee, name)
+
+    fun globalValueAddress(ee: Pointer, name: String): Int = LlvmTarget.globalValueAddress(ee, name)
+
+    fun addGlobalMapping(ee: Pointer, global: Pointer, addr: Pointer): Void = LlvmTarget.addGlobalMapping(
+        ee = ee,
+        global = global,
+        addr = addr
+    )
+
+    fun disposeExecutionEngine(ee: Pointer): Void = LlvmTarget.disposeExecutionEngine(ee)
+}

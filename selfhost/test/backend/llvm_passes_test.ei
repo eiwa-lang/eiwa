@@ -1,0 +1,44 @@
+import { assert } from "std.core"
+import { Llvm } from ".src.backend.llvm"
+
+test "selfhost slice 7: mem2reg pass and invalid pipeline error" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("passes", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, i64 as Int)
+    Standard.storeInt64(params + 8, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 2)
+    val fn = Llvm.addFunction(mod, "add_slot", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+
+    val a = Llvm.getParam(fn, 0)
+    val b = Llvm.getParam(fn, 1)
+    val slot = Llvm.buildAlloca(builder, i64, "slot")
+    Llvm.buildStore(builder, a, slot)
+    val loaded = Llvm.buildLoad(builder, i64, slot, "lhs")
+    val sum = Llvm.buildAdd(builder, loaded, b, "sum")
+    Llvm.buildRet(builder, sum)
+
+    assert(Llvm.verify(mod) == null)
+    val before = Llvm.printToString(mod)
+    assert(before.indexOf("alloca i64") >= 0)
+
+    assert(Llvm.runPasses(mod, "mem2reg", null) == null)
+    assert(Llvm.verify(mod) == null)
+    val after = Llvm.printToString(mod)
+    assert(after.indexOf("alloca i64") < 0)
+    assert(after.indexOf("add i64") >= 0)
+
+    val err = Llvm.runPasses(mod, "definitely_not_a_pass", null)
+    assert(err != null)
+    assert(err!!.length > 0)
+    assert(Llvm.verify(mod) == null)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

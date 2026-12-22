@@ -1,0 +1,66 @@
+import { List } from "std.collections"
+import { compilerError } from ".support.diagnostics"
+import { NativeMemory } from "std.core"
+import { Ascii } from ".support.ascii"
+import { Token, TokenKind } from ".frontend.token"
+
+type Parser(var tokens: List<Token>, var pos: Int = 0) {
+    fun peek(): Token = peekAt(0)
+
+    fun peekNext(): Token = peekAt(1)
+
+    fun peekAt(offset: Int): Token {
+        if (pos + offset >= tokens.size()) {
+            return Token(TokenKind.Eof, "", 0, 0)
+        }
+        return tokens.get(pos + offset)
+    }
+
+    fun atEnd(): Bool = peek().kind == TokenKind.Eof
+
+    fun check(kind: TokenKind): Bool = peek().kind == kind
+
+    fun advance(): Token {
+        val token = peek()
+        if (pos < tokens.size()) {
+            pos = pos + 1
+        }
+        return token
+    }
+
+    fun match(kind: TokenKind): Bool {
+        if (check(kind)) {
+            advance()
+            return true
+        }
+        return false
+    }
+
+    fun expect(kind: TokenKind, what: String): Token {
+        if (check(kind)) {
+            return advance()
+        }
+        val token = peek()
+        throw compilerError("Expected $what, got '${token.lexeme}'", token.line, token.col)
+    }
+
+    fun parseIntLexeme(text: String): Int {
+        var result = 0
+        repeat(text.length) { i ->
+            val c = NativeMemory.readByte(text.ptr, i)
+            if (c >= Ascii.Zero && c <= Ascii.Nine) {
+                result = result * 10 + (c - Ascii.Zero)
+            }
+        }
+        return result
+    }
+}
+
+fun parseTypeName(p: Parser): String {
+    var name = p.expect(TokenKind.Identifier, "type name").lexeme
+    while (p.match(TokenKind.Pipe)) {
+        val member = p.expect(TokenKind.Identifier, "union member type").lexeme
+        name = name + " | " + member
+    }
+    return name
+}

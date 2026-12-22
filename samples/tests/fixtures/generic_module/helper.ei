@@ -1,0 +1,8 @@
+type GenericHolder<T>(val value: T) {
+    fun get(): T = value
+}
+
+fun holderScore(x: Int): Int {
+    val h = GenericHolder(x * 2)
+    return h.get() + 1
+}

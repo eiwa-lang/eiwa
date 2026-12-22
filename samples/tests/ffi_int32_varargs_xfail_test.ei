@@ -1,0 +1,7 @@
+lib NativeVarargsAnnot {
+    fun f(@Int32 xs: Int...): Void
+}
+
+test "annotations on varargs parameters are rejected" {
+    assert(true)
+}

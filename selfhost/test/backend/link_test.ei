@@ -1,0 +1,54 @@
+import { assert } from "std.core"
+import { File } from "std.fs"
+import { Env } from "std.env"
+import { Process } from "std.process"
+import { Llvm, CodeGenOptLevel, RelocMode, CodeModel, CodeGenFileType } from ".src.backend.llvm"
+import { Link } from ".src.backend.link"
+
+test "selfhost link driver links emitted object into a runnable binary" {
+    Llvm.initializeTargets()
+    val triple = Llvm.defaultTargetTriple()
+    val target = Llvm.targetFromTriple(triple)
+    val tm = Llvm.createTargetMachine(target, triple, "", "", CodeGenOptLevel.NONE, RelocMode.PIC, CodeModel.DEFAULT)
+    val td = Llvm.createTargetDataLayout(tm)
+    val layout = Llvm.copyStringRepOfTargetData(td)
+
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("linked", ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val fnTy = Llvm.functionType(i32, null, 0)
+    val fn = Llvm.addFunction(mod, "main", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    Llvm.buildRet(builder, Llvm.constInt(i32, 42))
+
+    Llvm.setTarget(mod, triple)
+    Llvm.setDataLayout(mod, layout)
+    assert(Llvm.verify(mod) == null)
+
+    val objPath = "eiwa_selfhost_link_obj.o"
+    assert(Llvm.emitToFile(tm, mod, objPath, CodeGenFileType.OBJECT) == null)
+
+    val isWindows = Env.get("OS") == "Windows_NT"
+    val binPath = if (isWindows) "eiwa_selfhost_link_bin.exe" else "eiwa_selfhost_link_bin"
+    val objects: List<String> = [objPath]
+    val flags: List<String> = []
+    assert(Link.linkObjects(objects, binPath, flags) == 0)
+    assert(File.exists(binPath))
+
+    val realBin = Process.realpath(binPath)
+    assert(realBin != null)
+    val noArgs: List<String> = []
+    val token = Process.spawn(realBin!!, noArgs)
+    assert(token >= 0)
+    assert(Process.wait(token) == 42)
+
+    assert(File.delete(binPath))
+    assert(File.delete(objPath))
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+    Llvm.disposeTargetData(td)
+    Llvm.disposeTargetMachine(tm)
+}

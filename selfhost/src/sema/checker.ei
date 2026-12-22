@@ -1,0 +1,156 @@
+import { FunBodyKind, FunDecl, Program, TypeDecl } from ".frontend.ast"
+import { Checker, createChecker } from ".sema.context"
+import { namedType, voidType } from ".sema.types"
+import { blockGuaranteesReturn } from ".sema.flow"
+import { checkStatements, inferExpr } from ".sema.infer"
+
+fun checkFunction(checker: Checker, funDecl: FunDecl): Void {
+    val sig = checker.findFunction(funDecl.name)
+    if (sig == null) {
+        checker.fail(funDecl.line, funDecl.col, "unknown function signature for '${funDecl.name}'")
+        return
+    }
+    checker.currentReturn = sig.returnType
+    checker.loopDepth = 0
+    checker.currentType = ""
+    checker.pushScope()
+    for (funDecl.params) { i, param ->
+        checker.declareVariable(
+            name = param.name,
+            valueType = sig.paramTypes.get(i),
+            mutable = false,
+            line = funDecl.line,
+            col = funDecl.col
+        )
+    }
+    val body = funDecl.body
+    if (body.kind == FunBodyKind.Expression) {
+        val expr = checker.requireExpr(body.expr, funDecl.line, funDecl.col)
+        val actual = inferExpr(checker, expr)
+        if (!checker.isAssignable(actual, sig.returnType)) {
+            checker.fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.label()}, got ${actual.label()}")
+        }
+    } else {
+        checkStatements(checker, body.statements)
+        if (sig.returnType != voidType() && !blockGuaranteesReturn(body.statements)) {
+            checker.fail(funDecl.line, funDecl.col, "function '${funDecl.name}' must return a value of type ${sig.returnType.label()} on all paths")
+        }
+    }
+    checker.popScope()
+    checker.currentReturn = voidType()
+}
+
+fun checkMethod(checker: Checker, typeDecl: TypeDecl, method: FunDecl): Void {
+    val typeSig = checker.findType(typeDecl.name)
+    if (typeSig == null) {
+        checker.fail(typeDecl.line, typeDecl.col, "unknown type signature for '${typeDecl.name}'")
+        return
+    }
+    val sig = typeSig.methods.get(method.name)
+    if (sig == null) {
+        checker.fail(method.line, method.col, "unknown method signature for '${typeDecl.name}.${method.name}'")
+        return
+    }
+    checker.currentReturn = sig.returnType
+    checker.loopDepth = 0
+    checker.currentType = typeDecl.name
+    checker.pushScope()
+    for (typeSig.fields) { field ->
+        checker.declareVariable(
+            name = field.name,
+            valueType = field.valueType,
+            mutable = field.mutable,
+            line = typeDecl.line,
+            col = typeDecl.col
+        )
+    }
+    checker.pushScope()
+    checker.declareVariable(
+        name = "this",
+        valueType = namedType(typeDecl.name),
+        mutable = false,
+        line = typeDecl.line,
+        col = typeDecl.col
+    )
+    for (method.params) { i, param ->
+        checker.declareVariable(
+            name = param.name,
+            valueType = sig.paramTypes.get(i),
+            mutable = false,
+            line = method.line,
+            col = method.col
+        )
+    }
+    val body = method.body
+    if (body.kind == FunBodyKind.Expression) {
+        val expr = checker.requireExpr(body.expr, method.line, method.col)
+        val actual = inferExpr(checker, expr)
+        if (!checker.isAssignable(actual, sig.returnType)) {
+            checker.fail(expr.line, expr.col, "return type mismatch: expected ${sig.returnType.label()}, got ${actual.label()}")
+        }
+    } else {
+        checkStatements(checker, body.statements)
+        if (sig.returnType != voidType() && !blockGuaranteesReturn(body.statements)) {
+            checker.fail(method.line, method.col, "method '${typeDecl.name}.${method.name}' must return a value of type ${sig.returnType.label()} on all paths")
+        }
+    }
+    checker.popScope()
+    checker.popScope()
+    checker.currentReturn = voidType()
+    checker.currentType = ""
+}
+
+fun checkProgram(checker: Checker, program: Program): Void {
+    if (program.imports.size() > 0) {
+        val importDecl = program.imports.get(0)
+        checker.fail(importDecl.line, importDecl.col, "imports are not supported by the selfhost checker yet")
+    }
+    for (program.enums) { enumDecl ->
+        checker.declareEnum(enumDecl)
+    }
+    for (program.contracts) { contractDecl ->
+        checker.declareContractName(contractDecl)
+    }
+    for (program.types) { typeDecl ->
+        checker.declareTypeName(typeDecl)
+    }
+    for (program.contracts) { contractDecl ->
+        checker.declareContract(contractDecl)
+    }
+    for (program.types) { typeDecl ->
+        checker.declareType(typeDecl)
+    }
+    for (program.functions) { funDecl ->
+        checker.declareFunction(funDecl)
+    }
+    for (program.types) { typeDecl ->
+        for (typeDecl.methods) { method ->
+            checkMethod(checker, typeDecl, method)
+        }
+    }
+    for (program.functions) { funDecl ->
+        checkFunction(checker, funDecl)
+    }
+    val initBlock = program.init
+    if (initBlock != null) {
+        checker.currentReturn = voidType()
+        checker.loopDepth = 0
+        checker.currentType = ""
+        checker.pushScope()
+        checkStatements(checker, initBlock.statements)
+        checker.popScope()
+    }
+    for (program.tests) { testDecl ->
+        checker.currentReturn = voidType()
+        checker.loopDepth = 0
+        checker.currentType = ""
+        checker.pushScope()
+        checkStatements(checker, testDecl.statements)
+        checker.popScope()
+    }
+}
+
+fun check(program: Program): Void {
+    val checker = createChecker()
+    checkProgram(checker, program)
+}

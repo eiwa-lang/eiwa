@@ -288,10 +288,13 @@ zig build
 # 3. Build the developer CLI (written in Eiwa itself)
 ./bin/eiwac build -o bin/eiwa cli/src/main.ei
 
-# 4. Run compiler unit tests
+# 4. Build the language server (written in Eiwa; needed by lsp/test/e2e_test.ei)
+mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei
+
+# 5. Run compiler unit tests
 zig build test
 
-# 5. Run the native Eiwa test suite
+# 6. Run the native Eiwa test suite
 ./bin/eiwac test
 ```
 

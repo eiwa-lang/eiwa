@@ -1262,6 +1262,7 @@ fn emitExpressionRaw(
                     }
                     return llvm.LLVMBuildNeg(builder, operand_val, "negtmp");
                 },
+                .tilde => return llvm.LLVMBuildNot(builder, operand_val, "bittmp"),
                 .bang => {
                     const val_type = llvm.LLVMTypeOf(operand_val);
                     const val_kind = llvm.LLVMGetTypeKind(val_type);
@@ -1637,6 +1638,17 @@ fn emitExpressionRaw(
                 .percent => {
                     if (is_double) return llvm.LLVMBuildFRem(builder, left_val, right_val, "fremtmp");
                     return llvm.LLVMBuildSRem(builder, left_val, right_val, "remtmp");
+                },
+                .amp => return llvm.LLVMBuildAnd(builder, left_val, right_val, "bitandtmp"),
+                .pipe => return llvm.LLVMBuildOr(builder, left_val, right_val, "bitortmp"),
+                .caret => return llvm.LLVMBuildXor(builder, left_val, right_val, "bitxortmp"),
+                .shift_left => {
+                    const count = llvm.LLVMBuildAnd(builder, right_val, llvm.LLVMConstInt(llvm.LLVMInt64TypeInContext(ctx), 63, 0), "shlmask");
+                    return llvm.LLVMBuildShl(builder, left_val, count, "shltmp");
+                },
+                .shift_right => {
+                    const count = llvm.LLVMBuildAnd(builder, right_val, llvm.LLVMConstInt(llvm.LLVMInt64TypeInContext(ctx), 63, 0), "ashrmask");
+                    return llvm.LLVMBuildAShr(builder, left_val, count, "ashrtmp");
                 },
                 .less => {
                     if (is_double) return llvm.LLVMBuildFCmp(builder, llvm.LLVMRealOLT, left_val, right_val, "flttmp");

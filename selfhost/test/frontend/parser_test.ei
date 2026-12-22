@@ -1,0 +1,1104 @@
+import { CompilerError } from ".src.support.diagnostics"
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { Expr, ExprKind, FunDecl, FunBodyKind, StmtKind } from ".src.frontend.ast"
+import { TokenKind } from ".src.frontend.token"
+
+fun exprBodyOf(fn: FunDecl): Expr {
+    val body = fn.body.expr
+    if (body != null) {
+        return body
+    }
+    throw CompilerError("expected expression body")
+}
+
+test "selfhost parser: simple function declaration and body" {
+    val program = parse("fun add(a: Int, b: Int): Int = a + b")
+    assert(program.functions.size() == 1)
+    val fn = program.functions.get(0)
+    assert(fn.name == "add")
+    assert(fn.params.size() == 2)
+    assert(fn.params.get(0).name == "a")
+    assert(fn.params.get(0).typeName == "Int")
+    assert(fn.params.get(1).name == "b")
+    assert(fn.returnType == "Int")
+    assert(fn.body.kind == FunBodyKind.Expression)
+    val body = exprBodyOf(fn)
+    assert(body.kind == ExprKind.Binary)
+    assert(body.op == TokenKind.Plus)
+    val left = body.left
+    val right = body.right
+    if (left != null) {
+        assert(left.kind == ExprKind.Identifier)
+        assert(left.name == "a")
+    } else {
+        assert(false)
+    }
+    if (right != null) {
+        assert(right.kind == ExprKind.Identifier)
+        assert(right.name == "b")
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost parser: precedence and parentheses" {
+    val program = parse("fun calc(a: Int, b: Int, c: Int): Int = a + b * c\nfun paren(a: Int, b: Int, c: Int): Int = (a + b) * c")
+    assert(program.functions.size() == 2)
+    val calc = exprBodyOf(program.functions.get(0))
+    assert(calc.op == TokenKind.Plus)
+    val mul = calc.right
+    if (mul != null) {
+        assert(mul.kind == ExprKind.Binary)
+        assert(mul.op == TokenKind.Star)
+        val left = mul.left
+        val right = mul.right
+        if (left != null) {
+            assert(left.kind == ExprKind.Identifier)
+            assert(left.name == "b")
+        } else {
+            assert(false)
+        }
+        if (right != null) {
+            assert(right.kind == ExprKind.Identifier)
+            assert(right.name == "c")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val paren = exprBodyOf(program.functions.get(1))
+    assert(paren.op == TokenKind.Star)
+    val sum = paren.left
+    if (sum != null) {
+        assert(sum.kind == ExprKind.Binary)
+        assert(sum.op == TokenKind.Plus)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost parser: integer literal and syntax error" {
+    val program = parse("fun one(): Int = 42")
+    val body = exprBodyOf(program.functions.get(0))
+    assert(body.kind == ExprKind.IntLiteral)
+    assert(body.intValue == 42)
+
+    var threw = false
+    try {
+        parse("fun bad(a: Int = a")
+    } catch {
+        threw = true
+    }
+    assert(threw)
+}
+
+test "selfhost parser: unary, comparison and logical precedence" {
+    val program = parse("fun neg(): Int = -1\nfun cmp(a: Int, b: Int): Bool = a + b * 2 >= 10\nfun logic(a: Bool, b: Bool): Bool = a && b || a == b")
+    assert(program.functions.size() == 3)
+
+    val neg = exprBodyOf(program.functions.get(0))
+    assert(neg.kind == ExprKind.Unary)
+    assert(neg.op == TokenKind.Minus)
+    val operand = neg.operand
+    if (operand != null) {
+        assert(operand.kind == ExprKind.IntLiteral)
+        assert(operand.intValue == 1)
+    } else {
+        assert(false)
+    }
+
+    val cmp = exprBodyOf(program.functions.get(1))
+    assert(cmp.kind == ExprKind.Binary)
+    assert(cmp.op == TokenKind.GreaterEq)
+    val cmpLeft = cmp.left
+    if (cmpLeft != null) {
+        assert(cmpLeft.kind == ExprKind.Binary)
+        assert(cmpLeft.op == TokenKind.Plus)
+        val factor = cmpLeft.right
+        if (factor != null) {
+            assert(factor.kind == ExprKind.Binary)
+            assert(factor.op == TokenKind.Star)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val cmpRight = cmp.right
+    if (cmpRight != null) {
+        assert(cmpRight.kind == ExprKind.IntLiteral)
+        assert(cmpRight.intValue == 10)
+    } else {
+        assert(false)
+    }
+
+    val logic = exprBodyOf(program.functions.get(2))
+    assert(logic.kind == ExprKind.Binary)
+    assert(logic.op == TokenKind.OrOr)
+    val andExpr = logic.left
+    if (andExpr != null) {
+        assert(andExpr.kind == ExprKind.Binary)
+        assert(andExpr.op == TokenKind.AndAnd)
+    } else {
+        assert(false)
+    }
+    val eqExpr = logic.right
+    if (eqExpr != null) {
+        assert(eqExpr.kind == ExprKind.Binary)
+        assert(eqExpr.op == TokenKind.EqEq)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost parser: calls and literals" {
+    val program = parse("fun call(a: Int): Int = foo(a, bar())\nfun flags(): Bool = true\nfun ratio(): Double = 3.5\nfun label(): String = \"hi\"")
+    assert(program.functions.size() == 4)
+
+    val call = exprBodyOf(program.functions.get(0))
+    assert(call.kind == ExprKind.Call)
+    assert(call.name == "foo")
+    assert(call.args.size() == 2)
+    assert(call.args.get(0).kind == ExprKind.Identifier)
+    assert(call.args.get(0).name == "a")
+    assert(call.args.get(1).kind == ExprKind.Call)
+    assert(call.args.get(1).name == "bar")
+    assert(call.args.get(1).args.size() == 0)
+
+    val flags = exprBodyOf(program.functions.get(1))
+    assert(flags.kind == ExprKind.BoolLiteral)
+    assert(flags.boolValue)
+
+    val ratio = exprBodyOf(program.functions.get(2))
+    assert(ratio.kind == ExprKind.DoubleLiteral)
+    assert(ratio.text == "3.5")
+
+    val label = exprBodyOf(program.functions.get(3))
+    assert(label.kind == ExprKind.StringLiteral)
+    assert(label.text == "hi")
+}
+
+test "selfhost parser: block body with variables, loops and control flow" {
+    val program = parse("fun sum(n: Int): Int {\n    var total = 0\n    var i: Int = 0\n    while (i < n) {\n        total = total + i\n        i = i + 1\n    }\n    if (total > 10) {\n        return total\n    } else {\n        return 0\n    }\n}")
+    val fn = program.functions.get(0)
+    assert(fn.body.kind == FunBodyKind.Block)
+    val statements = fn.body.statements
+    assert(statements.size() == 4)
+
+    assert(statements.get(0).kind == StmtKind.VarDecl)
+    assert(statements.get(0).name == "total")
+    assert(statements.get(0).typeName == "")
+    val totalValue = statements.get(0).value
+    if (totalValue != null) {
+        assert(totalValue.kind == ExprKind.IntLiteral)
+        assert(totalValue.intValue == 0)
+    } else {
+        assert(false)
+    }
+
+    assert(statements.get(1).kind == StmtKind.VarDecl)
+    assert(statements.get(1).name == "i")
+    assert(statements.get(1).typeName == "Int")
+
+    val loop = statements.get(2)
+    assert(loop.kind == StmtKind.While)
+    val cond = loop.expr
+    if (cond != null) {
+        assert(cond.kind == ExprKind.Binary)
+        assert(cond.op == TokenKind.Less)
+    } else {
+        assert(false)
+    }
+    assert(loop.statements.size() == 2)
+    assert(loop.statements.get(0).kind == StmtKind.Assign)
+    assert(loop.statements.get(0).name == "total")
+    assert(loop.statements.get(1).kind == StmtKind.Assign)
+    assert(loop.statements.get(1).name == "i")
+
+    val branch = statements.get(3)
+    assert(branch.kind == StmtKind.If)
+    assert(branch.statements.size() == 1)
+    assert(branch.statements.get(0).kind == StmtKind.Return)
+    assert(branch.elseBranch != null)
+}
+
+test "selfhost parser: typed val, else-if chain and invalid statements" {
+    val program = parse("fun classify(n: Int): Int {\n    val label: String = \"x\"\n    if (n < 0) {\n        return -1\n    } else if (n == 0) {\n        return 0\n    } else {\n        return 1\n    }\n}")
+    val statements = program.functions.get(0).body.statements
+    assert(statements.size() == 2)
+    assert(statements.get(0).kind == StmtKind.ValDecl)
+    assert(statements.get(0).name == "label")
+    assert(statements.get(0).typeName == "String")
+    val labelValue = statements.get(0).value
+    if (labelValue != null) {
+        assert(labelValue.kind == ExprKind.StringLiteral)
+        assert(labelValue.text == "x")
+    } else {
+        assert(false)
+    }
+
+    val firstIf = statements.get(1)
+    assert(firstIf.kind == StmtKind.If)
+    assert(firstIf.statements.get(0).kind == StmtKind.Return)
+    val firstReturn = firstIf.statements.get(0).value
+    if (firstReturn != null) {
+        assert(firstReturn.kind == ExprKind.Unary)
+        assert(firstReturn.op == TokenKind.Minus)
+    } else {
+        assert(false)
+    }
+    val elseIf = firstIf.elseBranch
+    if (elseIf != null) {
+        assert(elseIf.kind == StmtKind.If)
+        val lastBranch = elseIf.elseBranch
+        if (lastBranch != null) {
+            assert(lastBranch.kind == StmtKind.Block)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    var invalidAssign = false
+    var invalidMessage = ""
+    var invalidLine = 0
+    var invalidCol = 0
+    try {
+        parse("fun bad(): Int { 1 = 2 }")
+    } catch (e: CompilerError) {
+        invalidAssign = true
+        invalidMessage = e.message()
+        invalidLine = e.line
+        invalidCol = e.col
+    }
+    assert(invalidAssign)
+    assert(invalidMessage == "Invalid assignment target")
+    assert(invalidLine == 1)
+    assert(invalidCol == 18)
+
+    var missingBrace = false
+    try {
+        parse("fun bad(): Int { val x = 1")
+    } catch {
+        missingBrace = true
+    }
+    assert(missingBrace)
+}
+
+test "selfhost parser: bare return stops at end of line" {
+    val program = parse("fun early(n: Int): Int {\nif (n < 0) {\nreturn\n}\nreturn\nval after = 2\n}")
+    val statements = program.functions.get(0).body.statements
+    assert(statements.size() == 3)
+    val branch = statements.get(0)
+    assert(branch.kind == StmtKind.If)
+    assert(branch.statements.size() == 1)
+    assert(branch.statements.get(0).kind == StmtKind.Return)
+    assert(branch.statements.get(0).value == null)
+    assert(statements.get(1).kind == StmtKind.Return)
+    assert(statements.get(1).value == null)
+    assert(statements.get(2).kind == StmtKind.ValDecl)
+    assert(statements.get(2).name == "after")
+}
+
+test "selfhost parser: leave keeps values and stops at end of line" {
+    val program = parse("fun loop(): Int {\nwhile (true) {\nleave 42\n}\nwhile (true) {\nleave\nreturn 1\n}\nreturn 0\n}")
+    val statements = program.functions.get(0).body.statements
+    assert(statements.size() == 3)
+
+    val valuedLoop = statements.get(0)
+    assert(valuedLoop.kind == StmtKind.While)
+    assert(valuedLoop.statements.size() == 1)
+    val valuedLeave = valuedLoop.statements.get(0)
+    assert(valuedLeave.kind == StmtKind.Leave)
+    val leaveValue = valuedLeave.value
+    if (leaveValue != null) {
+        assert(leaveValue.kind == ExprKind.IntLiteral)
+        assert(leaveValue.intValue == 42)
+    } else {
+        assert(false)
+    }
+
+    val bareLoop = statements.get(1)
+    assert(bareLoop.kind == StmtKind.While)
+    assert(bareLoop.statements.size() == 2)
+    assert(bareLoop.statements.get(0).kind == StmtKind.Leave)
+    assert(bareLoop.statements.get(0).value == null)
+    assert(bareLoop.statements.get(1).kind == StmtKind.Return)
+    assert(statements.get(2).kind == StmtKind.Return)
+}
+
+test "selfhost parser: bitwise and shift precedence" {
+    val program = parse("fun bits(a: Int, b: Int, c: Int): Int = a & b | c ^ 1 << 2\nfun shr(x: Int): Int = x >> 2\nfun shl(x: Int): Int = x << 2")
+    assert(program.functions.size() == 3)
+
+    val bits = exprBodyOf(program.functions.get(0))
+    assert(bits.kind == ExprKind.Binary)
+    assert(bits.op == TokenKind.Pipe)
+    val andExpr = bits.left
+    if (andExpr != null) {
+        assert(andExpr.kind == ExprKind.Binary)
+        assert(andExpr.op == TokenKind.Amp)
+    } else {
+        assert(false)
+    }
+    val xorExpr = bits.right
+    if (xorExpr != null) {
+        assert(xorExpr.kind == ExprKind.Binary)
+        assert(xorExpr.op == TokenKind.Caret)
+        val shiftExpr = xorExpr.right
+        if (shiftExpr != null) {
+            assert(shiftExpr.kind == ExprKind.Binary)
+            assert(shiftExpr.op == TokenKind.ShiftLeft)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val shr = exprBodyOf(program.functions.get(1))
+    assert(shr.kind == ExprKind.Binary)
+    assert(shr.op == TokenKind.ShiftRight)
+    val shl = exprBodyOf(program.functions.get(2))
+    assert(shl.kind == ExprKind.Binary)
+    assert(shl.op == TokenKind.ShiftLeft)
+}
+
+test "selfhost parser: AST nodes carry source positions" {
+    val program = parse("fun pos(n: Int): Int {\nval x = 1\nif (n > 0) {\nreturn x + 2\n}\nreturn 0\n}")
+    val fn = program.functions.get(0)
+    assert(fn.line == 1)
+    assert(fn.col == 1)
+    assert(fn.body.line == 1)
+    val statements = fn.body.statements
+    assert(statements.size() == 3)
+
+    val decl = statements.get(0)
+    assert(decl.kind == StmtKind.ValDecl)
+    assert(decl.line == 2)
+    assert(decl.col == 1)
+    val declValue = decl.value
+    if (declValue != null) {
+        assert(declValue.line == 2)
+        assert(declValue.col == 9)
+    } else {
+        assert(false)
+    }
+
+    val branch = statements.get(1)
+    assert(branch.kind == StmtKind.If)
+    assert(branch.line == 3)
+    assert(branch.col == 1)
+    val condition = branch.expr
+    if (condition != null) {
+        assert(condition.line == 3)
+        assert(condition.col == 7)
+    } else {
+        assert(false)
+    }
+    val firstReturn = branch.statements.get(0)
+    assert(firstReturn.kind == StmtKind.Return)
+    assert(firstReturn.line == 4)
+    assert(firstReturn.col == 1)
+    val returnValue = firstReturn.value
+    if (returnValue != null) {
+        assert(returnValue.line == 4)
+        assert(returnValue.col == 10)
+    } else {
+        assert(false)
+    }
+    assert(statements.get(2).line == 6)
+}
+
+test "selfhost parser: top-level imports, init and test blocks" {
+    val program = parse("import { Foo, Bar } from \"std.core\"\nimport {} from \".local\"\ninit {\nval x = 1\n}\ntest \"adds\" {\nassert(x)\n}\nfun helper(): Int = 1")
+    assert(program.imports.size() == 2)
+    assert(program.imports.get(0).symbols.size() == 2)
+    assert(program.imports.get(0).symbols.get(0) == "Foo")
+    assert(program.imports.get(0).symbols.get(1) == "Bar")
+    assert(program.imports.get(0).modulePath == "std.core")
+    assert(program.imports.get(0).line == 1)
+    assert(program.imports.get(1).symbols.size() == 0)
+    assert(program.imports.get(1).modulePath == ".local")
+
+    assert(program.init != null)
+    val initBlock = program.init
+    if (initBlock != null) {
+        assert(initBlock.line == 3)
+        assert(initBlock.statements.size() == 1)
+        assert(initBlock.statements.get(0).kind == StmtKind.ValDecl)
+        assert(initBlock.statements.get(0).name == "x")
+    } else {
+        assert(false)
+    }
+
+    assert(program.tests.size() == 1)
+    assert(program.tests.get(0).name == "adds")
+    assert(program.tests.get(0).line == 6)
+    assert(program.tests.get(0).statements.size() == 1)
+    assert(program.tests.get(0).statements.get(0).kind == StmtKind.Expression)
+    assert(program.functions.size() == 1)
+    assert(program.functions.get(0).name == "helper")
+}
+
+test "selfhost parser: duplicate init and unknown top-level declaration are rejected" {
+    var duplicateInit = false
+    try {
+        parse("init {}\ninit {}")
+    } catch {
+        duplicateInit = true
+    }
+    assert(duplicateInit)
+
+    var unknownTopLevel = false
+    try {
+        parse("whatever")
+    } catch {
+        unknownTopLevel = true
+    }
+    assert(unknownTopLevel)
+}
+
+test "selfhost parser: type declarations with fields and methods" {
+    val program = parse("type GoldenPoint(val x: Int, var y: Int) {\nfun sum(): Int = x + y\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}")
+    assert(program.types.size() == 1)
+    val decl = program.types.get(0)
+    assert(decl.name == "GoldenPoint")
+    assert(decl.fields.size() == 2)
+    assert(decl.fields.get(0).name == "x")
+    assert(decl.fields.get(0).typeName == "Int")
+    assert(decl.fields.get(0).mutable == false)
+    assert(decl.fields.get(1).name == "y")
+    assert(decl.fields.get(1).mutable == true)
+    assert(decl.methods.size() == 2)
+    assert(decl.methods.get(0).name == "sum")
+    assert(decl.methods.get(0).returnType == "Int")
+    assert(decl.methods.get(1).name == "scaled")
+    assert(decl.methods.get(1).returnType == "GoldenPoint")
+    assert(decl.methods.get(1).params.size() == 1)
+    assert(decl.methods.get(1).params.get(0).name == "k")
+
+    val noBody = parse("type Foo(val x: Int)")
+    assert(noBody.types.size() == 1)
+    assert(noBody.types.get(0).methods.size() == 0)
+
+    var badField = false
+    try {
+        parse("type Bad(x: Int)")
+    } catch {
+        badField = true
+    }
+    assert(badField)
+}
+
+test "selfhost parser: postfix member, method calls and indexing" {
+    val program = parse("fun f(): Int = items.get(0).value[1]")
+    val body = program.functions.get(0).body
+    val expr = body.expr
+    if (expr != null) {
+        assert(expr.kind == ExprKind.Index)
+        val index = expr.index
+        if (index != null) {
+            assert(index.kind == ExprKind.IntLiteral)
+            assert(index.intValue == 1)
+        } else {
+            assert(false)
+        }
+        val target = expr.receiver
+        if (target != null) {
+            assert(target.kind == ExprKind.Member)
+            assert(target.name == "value")
+            val call = target.receiver
+            if (call != null) {
+                assert(call.kind == ExprKind.Call)
+                assert(call.name == "get")
+                assert(call.args.size() == 1)
+                assert(call.args.get(0).kind == ExprKind.IntLiteral)
+                val receiver = call.receiver
+                if (receiver != null) {
+                    assert(receiver.kind == ExprKind.Identifier)
+                    assert(receiver.name == "items")
+                    assert(receiver.line == 1)
+                    assert(receiver.col == 16)
+                } else {
+                    assert(false)
+                }
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    var missingIndex = false
+    try {
+        parse("fun f(): Int = xs[1")
+    } catch {
+        missingIndex = true
+    }
+    assert(missingIndex)
+
+    var badCallTarget = false
+    try {
+        parse("fun f(): Int = (1)(2)")
+    } catch {
+        badCallTarget = true
+    }
+    assert(badCallTarget)
+}
+
+test "selfhost parser: array literals and for loops" {
+    val program = parse("fun f(): Int = [1, 2 + 3, g()]")
+    val body = exprBodyOf(program.functions.get(0))
+    assert(body.kind == ExprKind.ArrayLiteral)
+    assert(body.elements.size() == 3)
+    assert(body.elements.get(0).kind == ExprKind.IntLiteral)
+    assert(body.elements.get(1).kind == ExprKind.Binary)
+    assert(body.elements.get(2).kind == ExprKind.Call)
+
+    val empty = parse("fun f(): Int = []")
+    val emptyBody = exprBodyOf(empty.functions.get(0))
+    assert(emptyBody.kind == ExprKind.ArrayLiteral)
+    assert(emptyBody.elements.size() == 0)
+
+    val loops = parse("fun f(): Void {\nfor (items) {\nit\n}\nfor (items) { x ->\nx\n}\nfor (items) { i, x: Int ->\nrepeat(2)\n}\n}\n")
+    val stmts = loops.functions.get(0).body.statements
+    assert(stmts.size() == 3)
+    val implicitLoop = stmts.get(0)
+    assert(implicitLoop.kind == StmtKind.For)
+    assert(implicitLoop.indexName == "")
+    assert(implicitLoop.itemName == "it")
+    assert(implicitLoop.statements.size() == 1)
+    val iterable = implicitLoop.expr
+    if (iterable != null) {
+        assert(iterable.kind == ExprKind.Identifier)
+        assert(iterable.name == "items")
+    } else {
+        assert(false)
+    }
+
+    val namedLoop = stmts.get(1)
+    assert(namedLoop.kind == StmtKind.For)
+    assert(namedLoop.indexName == "")
+    assert(namedLoop.itemName == "x")
+
+    val indexedLoop = stmts.get(2)
+    assert(indexedLoop.kind == StmtKind.For)
+    assert(indexedLoop.indexName == "i")
+    assert(indexedLoop.itemName == "x")
+    assert(indexedLoop.statements.size() == 1)
+    val nested = indexedLoop.statements.get(0)
+    assert(nested.kind == StmtKind.Expression)
+    val nestedExpr = nested.expr
+    if (nestedExpr != null) {
+        assert(nestedExpr.kind == ExprKind.Call)
+        assert(nestedExpr.args.size() == 1)
+    } else {
+        assert(false)
+    }
+
+    val valueProgram = parse("fun f(): Int {\nval first = for (items) { x -> x }\nvar second = for (items) { it }\nsecond = for (items) { i: Int, x -> x }\nreturn for (items) { x: Int -> x }\n}\n")
+    val valueStmts = valueProgram.functions.get(0).body.statements
+    assert(valueStmts.size() == 4)
+    val firstInit = valueStmts.get(0).value
+    if (firstInit != null) {
+        assert(firstInit.kind == ExprKind.For)
+        assert(firstInit.itemName == "x")
+        assert(firstInit.indexName == "")
+        assert(firstInit.statements.size() == 1)
+    } else {
+        assert(false)
+    }
+    val secondInit = valueStmts.get(1).value
+    if (secondInit != null) {
+        assert(secondInit.kind == ExprKind.For)
+        assert(secondInit.itemName == "it")
+    } else {
+        assert(false)
+    }
+    val assigned = valueStmts.get(2).value
+    if (assigned != null) {
+        assert(assigned.kind == ExprKind.For)
+        assert(assigned.indexName == "i")
+        assert(assigned.itemName == "x")
+    } else {
+        assert(false)
+    }
+    val returned = valueStmts.get(3).value
+    if (returned != null) {
+        assert(returned.kind == ExprKind.For)
+        assert(returned.itemName == "x")
+    } else {
+        assert(false)
+    }
+
+    var leaveValueFor = false
+    try {
+        parse("fun f(): Int { for (items) { leave for (items) { it } } return 0 }")
+    } catch {
+        leaveValueFor = true
+    }
+    assert(leaveValueFor)
+
+    var malformedHeader = false
+    try {
+        parse("fun f(): Void { for (items) { i, -> x } }")
+    } catch {
+        malformedHeader = true
+    }
+    assert(malformedHeader)
+}
+
+test "selfhost parser: map literals and of operator" {
+    val program = parse("fun f(): Int = [\"a\" of 1, \"b\" of 2 + 3]")
+    val body = exprBodyOf(program.functions.get(0))
+    assert(body.kind == ExprKind.MapLiteral)
+    assert(body.elements.size() == 2)
+    val first = body.elements.get(0)
+    assert(first.kind == ExprKind.Binary)
+    assert(first.op == TokenKind.Of)
+    val key = first.left
+    val value = first.right
+    if (key != null && value != null) {
+        assert(key.kind == ExprKind.StringLiteral)
+        assert(value.kind == ExprKind.IntLiteral)
+    } else {
+        assert(false)
+    }
+    val second = body.elements.get(1)
+    assert(second.kind == ExprKind.Binary)
+    assert(second.op == TokenKind.Of)
+    val secondValue = second.right
+    if (secondValue != null) {
+        assert(secondValue.kind == ExprKind.Binary)
+        assert(secondValue.op == TokenKind.Plus)
+    } else {
+        assert(false)
+    }
+
+    val precedence = parse("fun f(a: Int, b: Int): Bool = a of b == b")
+    val precedenceBody = exprBodyOf(precedence.functions.get(0))
+    assert(precedenceBody.kind == ExprKind.Binary)
+    assert(precedenceBody.op == TokenKind.EqEq)
+    val lhs = precedenceBody.left
+    if (lhs != null) {
+        assert(lhs.kind == ExprKind.Binary)
+        assert(lhs.op == TokenKind.Of)
+    } else {
+        assert(false)
+    }
+
+    val empty = parse("fun f(): Int = []")
+    val emptyBody = exprBodyOf(empty.functions.get(0))
+    assert(emptyBody.kind == ExprKind.ArrayLiteral)
+
+    val mixed = parse("fun f(): Int = [\"a\" of 1, 2]")
+    val mixedBody = exprBodyOf(mixed.functions.get(0))
+    assert(mixedBody.kind == ExprKind.MapLiteral)
+    assert(mixedBody.elements.size() == 2)
+    assert(mixedBody.elements.get(1).kind == ExprKind.IntLiteral)
+
+    val nested = parse("fun f(): Int = [[\"a\" of 1]]")
+    val nestedBody = exprBodyOf(nested.functions.get(0))
+    assert(nestedBody.kind == ExprKind.ArrayLiteral)
+    assert(nestedBody.elements.size() == 1)
+    assert(nestedBody.elements.get(0).kind == ExprKind.MapLiteral)
+}
+
+test "selfhost parser: try, catch and throw statements" {
+    val program = parse("fun f(flag: Bool): Void {\ntry {\nif (flag) {\nthrow boom()\n}\n} catch (e: Failure | OtherFail) {\nreport(e)\n} catch (e) {\nreport(e)\n} catch {\nreport(flag)\n}\ntry {\nreport(flag)\n}\n}\n")
+    val stmts = program.functions.get(0).body.statements
+    assert(stmts.size() == 2)
+
+    val firstTry = stmts.get(0)
+    assert(firstTry.kind == StmtKind.Try)
+    assert(firstTry.statements.size() == 1)
+    val firstCatch = firstTry.catches.get(0)
+    assert(firstCatch.name == "e")
+    assert(firstCatch.typeNames.size() == 2)
+    assert(firstCatch.typeNames.get(0) == "Failure")
+    assert(firstCatch.typeNames.get(1) == "OtherFail")
+    assert(firstCatch.statements.size() == 1)
+    assert(firstCatch.statements.get(0).kind == StmtKind.Expression)
+    val secondCatch = firstTry.catches.get(1)
+    assert(secondCatch.name == "e")
+    assert(secondCatch.typeNames.size() == 1)
+    assert(secondCatch.typeNames.get(0) == "Throwable")
+    val thirdCatch = firstTry.catches.get(2)
+    assert(thirdCatch.name == "")
+    assert(thirdCatch.typeNames.size() == 0)
+    assert(thirdCatch.statements.size() == 1)
+
+    val tryBody = firstTry.statements.get(0)
+    assert(tryBody.kind == StmtKind.If)
+    val thrown = tryBody.statements.get(0)
+    assert(thrown.kind == StmtKind.Throw)
+    val thrownValue = thrown.value
+    if (thrownValue != null) {
+        assert(thrownValue.kind == ExprKind.Call)
+        assert(thrownValue.name == "boom")
+    } else {
+        assert(false)
+    }
+
+    val bareTry = stmts.get(1)
+    assert(bareTry.kind == StmtKind.Try)
+    assert(bareTry.statements.size() == 1)
+    assert(bareTry.catches.size() == 0)
+
+    val valueProgram = parse("fun g(): Int {\nval x = try {\n1\n} catch (e: E) {\n2\n}\nx = try {\n2\n} catch {\n3\n}\nreturn throw boom()\n}\n")
+    val valueStmts = valueProgram.functions.get(0).body.statements
+    assert(valueStmts.size() == 3)
+    val valueInit = valueStmts.get(0).value
+    if (valueInit != null) {
+        assert(valueInit.kind == ExprKind.Try)
+        assert(valueInit.statements.size() == 1)
+        assert(valueInit.catches.size() == 1)
+        assert(valueInit.catches.get(0).name == "e")
+        assert(valueInit.catches.get(0).typeNames.size() == 1)
+        assert(valueInit.catches.get(0).typeNames.get(0) == "E")
+    } else {
+        assert(false)
+    }
+    val assignedTry = valueStmts.get(1).value
+    if (assignedTry != null) {
+        assert(assignedTry.kind == ExprKind.Try)
+        assert(assignedTry.catches.size() == 1)
+        assert(assignedTry.catches.get(0).name == "")
+    } else {
+        assert(false)
+    }
+    val returnedThrow = valueStmts.get(2).value
+    if (returnedThrow != null) {
+        assert(returnedThrow.kind == ExprKind.Throw)
+        val thrownCall = returnedThrow.operand
+        if (thrownCall != null) {
+            assert(thrownCall.kind == ExprKind.Call)
+            assert(thrownCall.name == "boom")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val returnedTry = parse("fun h(): Int {\nreturn try {\n1\n} catch {\n2\n}\n}")
+    val returnedTryValue = returnedTry.functions.get(0).body.statements.get(0).value
+    if (returnedTryValue != null) {
+        assert(returnedTryValue.kind == ExprKind.Try)
+    } else {
+        assert(false)
+    }
+
+    val leaveThrow = parse("fun k(): Void {\nfor (xs) {\nleave throw boom()\n}\n}")
+    val leaveValue = leaveThrow.functions.get(0).body.statements.get(0).statements.get(0).value
+    if (leaveValue != null) {
+        assert(leaveValue.kind == ExprKind.Throw)
+    } else {
+        assert(false)
+    }
+
+    var malformedCatch = false
+    try {
+        parse("fun f(): Void {\ntry {\n1\n} catch (e: ) {\n2\n}\n}")
+    } catch {
+        malformedCatch = true
+    }
+    assert(malformedCatch)
+}
+
+test "selfhost parser: when expressions and statements" {
+    val program = parse("fun f(x: Int): String {\nreturn when (x) {\n1, 2 -> \"small\"\nelse -> {\nval label = \"other\"\nlabel\n}\n}\n}\nfun g(flag: Bool, x: Int): Void {\nwhen {\nflag -> {\nval y = when (x) {\nKind.A -> 1\nelse -> 0\n}\n}\nelse -> 2\n}\n}\n")
+
+    val fReturn = program.functions.get(0).body.statements.get(0).value
+    if (fReturn != null) {
+        assert(fReturn.kind == ExprKind.When)
+        val subject = fReturn.subject
+        if (subject != null) {
+            assert(subject.kind == ExprKind.Identifier)
+            assert(subject.name == "x")
+        } else {
+            assert(false)
+        }
+        assert(fReturn.arms.size() == 2)
+        val firstArm = fReturn.arms.get(0)
+        assert(firstArm.isElse == false)
+        assert(firstArm.conditions.size() == 2)
+        assert(firstArm.conditions.get(0).kind == ExprKind.IntLiteral)
+        assert(firstArm.conditions.get(1).kind == ExprKind.IntLiteral)
+        val firstExpr = firstArm.expr
+        if (firstExpr != null) {
+            assert(firstExpr.kind == ExprKind.StringLiteral)
+        } else {
+            assert(false)
+        }
+        assert(firstArm.statements.size() == 0)
+        val elseArm = fReturn.arms.get(1)
+        assert(elseArm.isElse == true)
+        assert(elseArm.conditions.size() == 0)
+        assert(elseArm.expr == null)
+        assert(elseArm.statements.size() == 2)
+    } else {
+        assert(false)
+    }
+
+    val gWhen = program.functions.get(1).body.statements.get(0)
+    assert(gWhen.kind == StmtKind.When)
+    assert(gWhen.expr == null)
+    assert(gWhen.arms.size() == 2)
+    val flagArm = gWhen.arms.get(0)
+    assert(flagArm.conditions.size() == 1)
+    assert(flagArm.conditions.get(0).kind == ExprKind.Identifier)
+    assert(flagArm.conditions.get(0).name == "flag")
+    assert(flagArm.statements.size() == 1)
+    val nestedVal = flagArm.statements.get(0)
+    assert(nestedVal.kind == StmtKind.ValDecl)
+    val nestedWhen = nestedVal.value
+    if (nestedWhen != null) {
+        assert(nestedWhen.kind == ExprKind.When)
+        assert(nestedWhen.arms.size() == 2)
+        val enumArm = nestedWhen.arms.get(0)
+        assert(enumArm.conditions.size() == 1)
+        assert(enumArm.conditions.get(0).kind == ExprKind.Member)
+        assert(enumArm.conditions.get(0).name == "A")
+    } else {
+        assert(false)
+    }
+    val elseArm2 = gWhen.arms.get(1)
+    assert(elseArm2.isElse == true)
+    val elseExpr = elseArm2.expr
+    if (elseExpr != null) {
+        assert(elseExpr.kind == ExprKind.IntLiteral)
+    } else {
+        assert(false)
+    }
+
+    val expressionBody = parse("fun h(x: Int): Int = when (x) {\n1 -> 1\nelse -> 0\n}")
+    val bodyExpr = expressionBody.functions.get(0).body.expr
+    if (bodyExpr != null) {
+        assert(bodyExpr.kind == ExprKind.When)
+        assert(bodyExpr.arms.size() == 2)
+    } else {
+        assert(false)
+    }
+
+    var missingArrow = false
+    try {
+        parse("fun f(x: Int): Int {\nreturn when (x) {\nelse 1\n}\n}")
+    } catch {
+        missingArrow = true
+    }
+    assert(missingArrow)
+
+    var missingArm = false
+    try {
+        parse("fun f(x: Int): Int {\nreturn when (x) {\n1 ->\n}\n}")
+    } catch {
+        missingArm = true
+    }
+    assert(missingArm)
+}
+
+test "selfhost parser: enum declarations" {
+    val program = parse("enum Mode { FAST, SAFE, OFF }\nenum Status: Int { OK, ERR, }\nfun f(): Int = 1")
+    assert(program.enums.size() == 2)
+    val mode = program.enums.get(0)
+    assert(mode.name == "Mode")
+    assert(mode.valueType == "")
+    assert(mode.variants.size() == 3)
+    assert(mode.variants.get(0) == "FAST")
+    assert(mode.variants.get(1) == "SAFE")
+    assert(mode.variants.get(2) == "OFF")
+    assert(mode.line == 1)
+    val status = program.enums.get(1)
+    assert(status.name == "Status")
+    assert(status.valueType == "Int")
+    assert(status.variants.size() == 2)
+    assert(status.variants.get(0) == "OK")
+    assert(status.variants.get(1) == "ERR")
+    assert(program.functions.size() == 1)
+
+    var missingBrace = false
+    try {
+        parse("enum E { A")
+    } catch {
+        missingBrace = true
+    }
+    assert(missingBrace)
+
+    var badVariant = false
+    try {
+        parse("enum E { 1 }")
+    } catch {
+        badVariant = true
+    }
+    assert(badVariant)
+
+    var variantValue = false
+    try {
+        parse("enum E { A = 1 }")
+    } catch (e: CompilerError) {
+        variantValue = e.message().indexOf("variant values are not supported") >= 0
+    }
+    assert(variantValue)
+}
+
+test "selfhost parser: contract declarations, type contracts and implement methods" {
+    val program = parse("contract GoldenShape {\nfun goldenArea(): Int\nfun scaled(k: Int): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\nfun own(): Int = 1\n}\ntype Plain(val x: Int) : GoldenShape, Other")
+    assert(program.contracts.size() == 1)
+    val contractDecl = program.contracts.get(0)
+    assert(contractDecl.name == "GoldenShape")
+    assert(contractDecl.line == 1)
+    assert(contractDecl.methods.size() == 2)
+    assert(contractDecl.methods.get(0).name == "goldenArea")
+    assert(contractDecl.methods.get(0).returnType == "Int")
+    assert(contractDecl.methods.get(0).params.size() == 0)
+    assert(contractDecl.methods.get(1).name == "scaled")
+    assert(contractDecl.methods.get(1).params.size() == 1)
+    assert(contractDecl.methods.get(1).params.get(0).name == "k")
+
+    assert(program.types.size() == 2)
+    val rect = program.types.get(0)
+    assert(rect.contracts.size() == 1)
+    assert(rect.contracts.get(0) == "GoldenShape")
+    assert(rect.methods.size() == 2)
+    assert(rect.methods.get(0).name == "goldenArea")
+    assert(rect.methods.get(0).implemented == true)
+    assert(rect.methods.get(1).name == "own")
+    assert(rect.methods.get(1).implemented == false)
+
+    val plain = program.types.get(1)
+    assert(plain.contracts.size() == 2)
+    assert(plain.contracts.get(0) == "GoldenShape")
+    assert(plain.contracts.get(1) == "Other")
+    assert(plain.methods.size() == 0)
+
+    var contractBody = false
+    try {
+        parse("contract Bad {\nfun f(): Int = 1\n}")
+    } catch (e: CompilerError) {
+        contractBody = e.message().indexOf("cannot have a body") >= 0
+    }
+    assert(contractBody)
+
+    var missingMethod = false
+    try {
+        parse("contract Bad {\nfun f(): Int\nfun g(): Int\n}")
+    } catch {
+        missingMethod = true
+    }
+    assert(!missingMethod)
+}
+
+
+test "selfhost parser: union types, as casts and is patterns" {
+    val program = parse("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int {\nreturn when (v) {\nis A -> (v as A).x\nis B -> (v as B).y\n}\n}")
+    assert(program.types.size() == 2)
+    assert(program.functions.size() == 1)
+    val fn = program.functions.get(0)
+    assert(fn.params.size() == 1)
+    assert(fn.params.get(0).typeName == "A | B")
+    val ret = fn.body.statements.get(0)
+    assert(ret.kind == StmtKind.Return)
+    val whenValue = ret.value
+    if (whenValue != null) {
+        assert(whenValue.kind == ExprKind.When)
+        assert(whenValue.arms.size() == 2)
+        val firstArm = whenValue.arms.get(0)
+        assert(firstArm.isElse == false)
+        assert(firstArm.conditions.size() == 1)
+        assert(firstArm.conditions.get(0).kind == ExprKind.IsType)
+        assert(firstArm.conditions.get(0).name == "A")
+        val firstExpr = firstArm.expr
+        if (firstExpr != null) {
+            assert(firstExpr.kind == ExprKind.Member)
+            assert(firstExpr.name == "x")
+            val receiver = firstExpr.receiver
+            if (receiver != null) {
+                assert(receiver.kind == ExprKind.Cast)
+                assert(receiver.name == "A")
+                val operand = receiver.operand
+                if (operand != null) {
+                    assert(operand.kind == ExprKind.Identifier)
+                    assert(operand.name == "v")
+                } else {
+                    assert(false)
+                }
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val negProgram = parse("fun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}")
+    val negWhen = exprBodyOf(negProgram.functions.get(0))
+    assert(negWhen.kind == ExprKind.When)
+    assert(negWhen.arms.get(0).conditions.get(0).kind == ExprKind.IsType)
+    assert(negWhen.arms.get(0).conditions.get(0).negated)
+    assert(negWhen.arms.get(0).conditions.get(0).name == "A")
+}
+
+test "selfhost parser: string literal and template interpolation" {
+    val program = parse("fun greet(name: String): String {\nval plain = \"hi\\n\"\nreturn \"\$plain-\${name}!\"\n}")
+    val fn = program.functions.get(0)
+    val statements = fn.body.statements
+    val plainValue = statements.get(0).value
+    if (plainValue != null) {
+        assert(plainValue.kind == ExprKind.StringLiteral)
+        assert(plainValue.text == "hi\\n")
+    } else {
+        assert(false)
+    }
+    val ret = statements.get(1).value
+    if (ret != null) {
+        assert(ret.kind == ExprKind.StringTemplate)
+        assert(ret.parts.size() == 4)
+        assert(ret.parts.get(0).kind == ExprKind.Identifier)
+        assert(ret.parts.get(0).name == "plain")
+        assert(ret.parts.get(1).kind == ExprKind.StringLiteral)
+        assert(ret.parts.get(1).text == "-")
+        assert(ret.parts.get(2).kind == ExprKind.Identifier)
+        assert(ret.parts.get(2).name == "name")
+        assert(ret.parts.get(3).kind == ExprKind.StringLiteral)
+        assert(ret.parts.get(3).text == "!")
+    } else {
+        assert(false)
+    }
+    val plainProgram = parse("fun literal(): String = \"cost $5\"")
+    val literal = exprBodyOf(plainProgram.functions.get(0))
+    assert(literal.kind == ExprKind.StringLiteral)
+    assert(literal.text == "cost $5")
+    val multiline = parse("fun multi(): String = \"a\n\$x\"")
+    val multiExpr = exprBodyOf(multiline.functions.get(0))
+    assert(multiExpr.kind == ExprKind.StringTemplate)
+    assert(multiExpr.parts.size() == 2)
+    assert(multiExpr.parts.get(0).kind == ExprKind.StringLiteral)
+    assert(multiExpr.parts.get(0).text == "a\n")
+    assert(multiExpr.parts.get(1).kind == ExprKind.Identifier)
+    assert(multiExpr.parts.get(1).name == "x")
+    assert(multiExpr.parts.get(1).line == 2)
+    assert(multiExpr.parts.get(1).col == 2)
+    val exprProgram = parse("fun plus(): String = \"\${x + 1}\"")
+    val exprPart = exprBodyOf(exprProgram.functions.get(0)).parts.get(0)
+    assert(exprPart.kind == ExprKind.Binary)
+    assert(exprPart.op == TokenKind.Plus)
+    val escapedProgram = parse("fun esc(): String = \"a \\\$name\"")
+    val escapedLiteral = exprBodyOf(escapedProgram.functions.get(0))
+    assert(escapedLiteral.kind == ExprKind.StringLiteral)
+    assert(escapedLiteral.text == "a \\\$name")
+    val braceProgram = parse("fun brace(): String = \"\${\"}\"}\"")
+    val braceExpr = exprBodyOf(braceProgram.functions.get(0))
+    assert(braceExpr.kind == ExprKind.StringTemplate)
+    assert(braceExpr.parts.size() == 1)
+    assert(braceExpr.parts.get(0).kind == ExprKind.StringLiteral)
+    assert(braceExpr.parts.get(0).text == "}")
+}

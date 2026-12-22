@@ -1,0 +1,310 @@
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { lowerProgram } from ".src.ir.lower"
+import { IrExpr, IrExprKind, IrFunction, IrModule, IrOperator, intIrType, irInt, irReturn } from ".src.ir.module"
+import { LlvmCodegen } from ".src.backend.llvm_codegen"
+
+fun countOccurrences(text: String, needle: String): Int {
+    var count = 0
+    var start = 0
+    var found = text.indexOf(needle, start)
+    while (found >= 0) {
+        count = count + 1
+        start = found + needle.length
+        found = text.indexOf(needle, start)
+    }
+    return count
+}
+
+test "selfhost codegen: arith golden parity" {
+    val module = lowerProgram(parse("fun GoldenAdd(a: Int, b: Int): Int = a + b\n\nfun GoldenBits(a: Int, b: Int): Int {\n    return ((a & b) | (a << 2)) ^ (b >> 1)\n}\n\nfun GoldenNot(a: Int): Int = ~a"))
+    val ir = LlvmCodegen.emit(module)
+
+    val addIr = "define i64 @GoldenAdd_Int_Int(i64 %0, i64 %1) {\nentry:\n  %addtmp = add i64 %0, %1\n  ret i64 %addtmp\n}"
+    val bitsIr = "define i64 @GoldenBits_Int_Int(i64 %0, i64 %1) {\nentry:\n  %bitandtmp = and i64 %0, %1\n  %shltmp = shl i64 %0, 2\n  %bitortmp = or i64 %bitandtmp, %shltmp\n  %ashrtmp = ashr i64 %1, 1\n  %bitxortmp = xor i64 %bitortmp, %ashrtmp\n  ret i64 %bitxortmp\n}"
+    val notIr = "define i64 @GoldenNot_Int(i64 %0) {\nentry:\n  %bittmp = xor i64 %0, -1\n  ret i64 %bittmp\n}"
+    assert(countOccurrences(ir, "define ") == 3)
+    assert(countOccurrences(ir, addIr) == 1)
+    assert(countOccurrences(ir, bitsIr) == 1)
+    assert(countOccurrences(ir, notIr) == 1)
+}
+
+test "selfhost codegen: control flow golden parity" {
+    val module = lowerProgram(parse("fun GoldenSumTo(n: Int): Int {\n    var total = 0\n    var i = 0\n    while (i < n) {\n        if (i % 2 == 0) {\n            total = total + i\n        } else {\n            total = total - 1\n        }\n        i = i + 1\n    }\n    return total\n}"))
+    val ir = LlvmCodegen.emit(module)
+
+    val expected = "define i64 @GoldenSumTo_Int(i64 %0) {\nentry:\n  br label %while.cond\n\nwhile.cond:                                       ; preds = %if.merge, %entry\n  %total.0 = phi i64 [ 0, %entry ], [ %total.1, %if.merge ]\n  %i.0 = phi i64 [ 0, %entry ], [ %addtmp5, %if.merge ]\n  %lttmp = icmp slt i64 %i.0, %0\n  br i1 %lttmp, label %while.body, label %while.after\n\nwhile.body:                                       ; preds = %while.cond\n  %remtmp = srem i64 %i.0, 2\n  %eqtmp = icmp eq i64 %remtmp, 0\n  br i1 %eqtmp, label %if.then, label %if.else\n\nwhile.after:                                      ; preds = %while.cond\n  ret i64 %total.0\n\nif.then:                                          ; preds = %while.body\n  %addtmp = add i64 %total.0, %i.0\n  br label %if.merge\n\nif.else:                                          ; preds = %while.body\n  %subtmp = sub i64 %total.0, 1\n  br label %if.merge\n\nif.merge:                                         ; preds = %if.else, %if.then\n  %total.1 = phi i64 [ %addtmp, %if.then ], [ %subtmp, %if.else ]\n  %addtmp5 = add i64 %i.0, 1\n  br label %while.cond\n}"
+    assert(countOccurrences(ir, "define ") == 1)
+    assert(countOccurrences(ir, expected) == 1)
+
+    val branchIr = LlvmCodegen.emit(lowerProgram(parse("fun BothReturn(x: Int): Int {\nif (x < 1) {\nreturn 1\n} else {\nreturn 2\n}\n}")))
+    assert(countOccurrences(branchIr, "define ") == 1)
+    assert(branchIr.indexOf("if.merge:                                         ; No predecessors!\n  ret i64 0") >= 0)
+}
+
+test "selfhost codegen: emits same-module calls" {
+    val module = lowerProgram(parse("fun caller(x: Int): Int = helper(x)\nfun helper(x: Int): Int = x + 1\nfun loop(x: Int): Int = loop(x)\nfun zero(): Int = 7\nfun callZero(): Int = zero()\nfun add(a: Int, b: Int): Int = a + b\nfun inc(x: Int): Int = add(x, 1)"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 7)
+    val expectedCall = "define i64 @inc_Int(i64 %0) {\nentry:\n  %calltmp = call i64 @add_Int_Int(i64 %0, i64 1)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedCall) == 1)
+    val expectedForward = "define i64 @caller_Int(i64 %0) {\nentry:\n  %calltmp = call i64 @helper_Int(i64 %0)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedForward) == 1)
+    val expectedRecursive = "define i64 @loop_Int(i64 %0) {\nentry:\n  %calltmp = call i64 @loop_Int(i64 %0)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedRecursive) == 1)
+    val expectedZero = "define i64 @callZero() {\nentry:\n  %calltmp = call i64 @zero()\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, expectedZero) == 1)
+}
+
+test "selfhost codegen: emits when expressions and statements" {
+    val module = lowerProgram(parse("fun choose(x: Int): Int {\nreturn when (x) {\n1, 2 -> x + 1\nelse -> {\nval y = x - 1\ny\n}\n}\n}\nfun classify(n: Int): Int {\nvar out = 0\nwhen {\nn < 0 -> {\nout = n - 1\n}\nelse -> {\nout = n\n}\n}\nreturn out\n}\nfun bump(x: Int): Int = x + 1\nfun pick(x: Int): Int {\nreturn when (bump(x)) {\n10 -> 100\nelse -> 200\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 4)
+
+    val chooseStart = ir.indexOf("define i64 @choose_Int")
+    assert(chooseStart >= 0)
+    val chooseEnd = ir.indexOf("\n}\n", chooseStart)
+    assert(chooseEnd > chooseStart)
+    val chooseIr = ir.substring(chooseStart, chooseEnd + 3)
+    assert(chooseIr.indexOf("when.merge") >= 0)
+    assert(chooseIr.indexOf("when.body") >= 0)
+    assert(chooseIr.indexOf("when.next") >= 0)
+    assert(chooseIr.indexOf("icmp eq i64 ") >= 0)
+    assert(chooseIr.indexOf("or i1 ") >= 0)
+    assert(chooseIr.indexOf("phi i64 ") >= 0)
+    assert(chooseIr.indexOf("add i64 ") >= 0)
+    assert(chooseIr.indexOf("sub i64 ") >= 0)
+
+    val classifyStart = ir.indexOf("define i64 @classify_Int")
+    assert(classifyStart >= 0)
+    val classifyEnd = ir.indexOf("\n}\n", classifyStart)
+    val classifyIr = ir.substring(classifyStart, classifyEnd + 3)
+    assert(classifyIr.indexOf("when.merge") >= 0)
+    assert(classifyIr.indexOf("when.body") >= 0)
+    assert(classifyIr.indexOf("icmp slt i64 ") >= 0)
+    assert(classifyIr.indexOf("sub i64 ") >= 0)
+    assert(classifyIr.indexOf("phi i64 ") >= 0)
+
+    val pickStart = ir.indexOf("define i64 @pick_Int")
+    assert(pickStart >= 0)
+    val pickEnd = ir.indexOf("\n}\n", pickStart)
+    val pickIr = ir.substring(pickStart, pickEnd + 3)
+    assert(pickIr.indexOf("call i64 @bump_Int") >= 0)
+    assert(pickIr.indexOf("icmp eq i64 ") >= 0)
+    assert(pickIr.indexOf("when.merge") >= 0)
+    assert(countOccurrences(ir, "call i64 @bump_Int") == 1)
+}
+
+test "selfhost codegen: when_enum golden parity" {
+    val module = lowerProgram(parse("enum GoldenMode { FAST, SAFE, OFF }\nfun GoldenModeBonus(mode: GoldenMode): Int {\nreturn when (mode) {\nGoldenMode.FAST -> 3\nGoldenMode.SAFE -> 2\nGoldenMode.OFF -> 0\nelse -> 1\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 1)
+    assert(countOccurrences(ir, "%GoldenMode = type { ptr, i64, ptr }") == 1)
+    assert(countOccurrences(ir, "@GoldenMode_FAST = global ptr null") == 1)
+    assert(countOccurrences(ir, "@GoldenMode_SAFE = global ptr null") == 1)
+    assert(countOccurrences(ir, "@GoldenMode_OFF = global ptr null") == 1)
+    val expected = "define i64 @GoldenModeBonus_GoldenMode(ptr %0) {\nentry:\n  %obj_var_load = load ptr, ptr @GoldenMode_FAST, align 8\n  %when_val_eq = icmp eq ptr %0, %obj_var_load\n  br i1 %when_val_eq, label %when.body, label %when.next\n\nwhen.merge:                                       ; preds = %when.body11, %when.body6, %when.body1, %when.body\n  %when_res.0 = phi i64 [ 3, %when.body ], [ 2, %when.body1 ], [ 0, %when.body6 ], [ 1, %when.body11 ]\n  ret i64 %when_res.0\n\nwhen.body:                                        ; preds = %entry\n  br label %when.merge\n\nwhen.next:                                        ; preds = %entry\n  %obj_var_load3 = load ptr, ptr @GoldenMode_SAFE, align 8\n  %when_val_eq5 = icmp eq ptr %0, %obj_var_load3\n  br i1 %when_val_eq5, label %when.body1, label %when.next2\n\nwhen.body1:                                       ; preds = %when.next\n  br label %when.merge\n\nwhen.next2:                                       ; preds = %when.next\n  %obj_var_load8 = load ptr, ptr @GoldenMode_OFF, align 8\n  %when_val_eq10 = icmp eq ptr %0, %obj_var_load8\n  br i1 %when_val_eq10, label %when.body6, label %when.next7\n\nwhen.body6:                                       ; preds = %when.next2\n  br label %when.merge\n\nwhen.next7:                                       ; preds = %when.next2\n  br label %when.body11\n\nwhen.body11:                                      ; preds = %when.next7\n  br label %when.merge\n}"
+    assert(countOccurrences(ir, expected) == 1)
+}
+
+test "selfhost codegen: type_methods golden parity" {
+    val module = lowerProgram(parse("type GoldenPoint(val x: Int, val y: Int) {\nfun sum(): Int = x + y\n\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 3)
+    assert(countOccurrences(ir, "declare ptr @GC_malloc(i64)") == 1)
+    val typeLine = "%GoldenPoint = type { i64, i64 }"
+    val ctorIr = "define ptr @GoldenPoint(i64 %0, i64 %1) {\nentry:\n  %raw_inst = call ptr @GC_malloc(i64 ptrtoint (ptr getelementptr (%GoldenPoint, ptr null, i32 1) to i64))\n  %field_gep = getelementptr inbounds nuw %GoldenPoint, ptr %raw_inst, i32 0, i32 0\n  store i64 %0, ptr %field_gep, align 4\n  %field_gep1 = getelementptr inbounds nuw %GoldenPoint, ptr %raw_inst, i32 0, i32 1\n  store i64 %1, ptr %field_gep1, align 4\n  ret ptr %raw_inst\n}"
+    val sumIr = "define i64 @GoldenPoint_sum(ptr %0) {\nentry:\n  %x = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 0\n  %prop_val = load i64, ptr %x, align 4\n  %y = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 1\n  %prop_val2 = load i64, ptr %y, align 4\n  %addtmp = add i64 %prop_val, %prop_val2\n  ret i64 %addtmp\n}"
+    val scaledIr = "define ptr @GoldenPoint_scaled(ptr %0, i64 %1) {\nentry:\n  %x = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 0\n  %prop_val = load i64, ptr %x, align 4\n  %multmp = mul i64 %prop_val, %1\n  %y = getelementptr inbounds nuw %GoldenPoint, ptr %0, i32 0, i32 1\n  %prop_val2 = load i64, ptr %y, align 4\n  %multmp4 = mul i64 %prop_val2, %1\n  %calltmp = call ptr @GoldenPoint(i64 %multmp, i64 %multmp4)\n  ret ptr %calltmp\n}"
+    assert(countOccurrences(ir, typeLine) == 1)
+    assert(countOccurrences(ir, ctorIr) == 1)
+    assert(countOccurrences(ir, sumIr) == 1)
+    assert(countOccurrences(ir, scaledIr) == 1)
+}
+
+test "selfhost codegen: method scope, sibling calls and field assignment" {
+    val module = lowerProgram(parse("type P(val x: Int) {\nfun get(): Int = this.x\nfun add(x: Int): Int = x + x\nfun call(): Int = get()\n}\ntype Counter(var n: Int) {\nfun inc(): Int {\nn = n + 1\nreturn n\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 6)
+    val getIr = "define i64 @P_get(ptr %0) {\nentry:\n  %x = getelementptr inbounds nuw %P, ptr %0, i32 0, i32 0\n  %prop_val = load i64, ptr %x, align 4\n  ret i64 %prop_val\n}"
+    val addIr = "define i64 @P_add(ptr %0, i64 %1) {\nentry:\n  %addtmp = add i64 %1, %1\n  ret i64 %addtmp\n}"
+    val callIr = "define i64 @P_call(ptr %0) {\nentry:\n  %calltmp = call i64 @P_get(ptr %0)\n  ret i64 %calltmp\n}"
+    assert(countOccurrences(ir, getIr) == 1)
+    assert(countOccurrences(ir, addIr) == 1)
+    assert(countOccurrences(ir, callIr) == 1)
+    assert(ir.indexOf("define i64 @Counter_inc(ptr %0)") >= 0)
+    assert(ir.indexOf("store i64 %addtmp, ptr %n, align 4") >= 0)
+}
+
+test "selfhost codegen: masks runtime shift counts" {
+    val module = lowerProgram(parse("fun Shift(a: Int, n: Int): Int = a << n\nfun Ashift(a: Int, n: Int): Int = a >> n"))
+    val ir = LlvmCodegen.emit(module)
+
+    assert(ir.indexOf("define i64 @Shift_Int_Int(i64 %0, i64 %1) {\nentry:\n  %shlmask = and i64 %1, 63\n  %shltmp = shl i64 %0, %shlmask\n  ret i64 %shltmp\n}") >= 0)
+    assert(ir.indexOf("define i64 @Ashift_Int_Int(i64 %0, i64 %1) {\nentry:\n  %ashrmask = and i64 %1, 63\n  %ashrtmp = ashr i64 %0, %ashrmask\n  ret i64 %ashrtmp\n}") >= 0)
+}
+
+test "selfhost codegen: disposes LLVM handles when emission fails" {
+    val bad = IrModule([IrFunction("bad", [], intIrType(), [irReturn(IrExpr(kind = IrExprKind.Binary, op = IrOperator.BitNot, left = irInt(1), right = irInt(2)))])])
+    var caught = false
+    try {
+        LlvmCodegen.emit(bad)
+    } catch {
+        caught = true
+    }
+    assert(caught)
+
+    val good = LlvmCodegen.emit(lowerProgram(parse("fun f(): Int = 1")))
+    assert(good.indexOf("define i64 @f()") >= 0)
+}
+
+
+test "selfhost codegen: contract_dispatch golden parity" {
+    val module = lowerProgram(parse("contract GoldenShape {\nfun goldenArea(): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\n}\ntype GoldenTri(val b: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = (b * h) / 2\n}\nfun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 5)
+    assert(countOccurrences(ir, "@GoldenRect_GoldenShape_vtable = constant { ptr } { ptr @GoldenRect_goldenArea }") == 1)
+    assert(countOccurrences(ir, "@GoldenTri_GoldenShape_vtable = constant { ptr } { ptr @GoldenTri_goldenArea }") == 1)
+    val expected = "define i64 @GoldenTotal_GoldenShape_GoldenShape({ ptr, ptr } %0, { ptr, ptr } %1) {\nentry:\n  %fat_data = extractvalue { ptr, ptr } %0, 0\n  %fat_vtable = extractvalue { ptr, ptr } %0, 1\n  %fat_data1 = extractvalue { ptr, ptr } %0, 0\n  %is_vt_null = icmp eq ptr %fat_vtable, null\n  br i1 %is_vt_null, label %vt_null, label %vt_ok\n\nvt_ok:                                            ; preds = %entry\n  %vtable_slot_gep = getelementptr { ptr }, ptr %fat_vtable, i32 0, i32 0\n  %vtable_fn_ptr = load ptr, ptr %vtable_slot_gep, align 8\n  %is_fn_null = icmp eq ptr %vtable_fn_ptr, null\n  br i1 %is_fn_null, label %vt_null, label %vt_call\n\nvt_call:                                          ; preds = %vt_ok\n  %vcall_tmp = call i64 %vtable_fn_ptr(ptr %fat_data1)\n  br label %vt_merge\n\nvt_null:                                          ; preds = %vt_ok, %entry\n  br label %vt_merge\n\nvt_merge:                                         ; preds = %vt_null, %vt_call\n  %vcall_res = phi i64 [ %vcall_tmp, %vt_call ], [ 0, %vt_null ]\n  %fat_data2 = extractvalue { ptr, ptr } %1, 0\n  %fat_vtable3 = extractvalue { ptr, ptr } %1, 1\n  %fat_data4 = extractvalue { ptr, ptr } %1, 0\n  %is_vt_null9 = icmp eq ptr %fat_vtable3, null\n  br i1 %is_vt_null9, label %vt_null7, label %vt_ok5\n\nvt_ok5:                                           ; preds = %vt_merge\n  %vtable_slot_gep10 = getelementptr { ptr }, ptr %fat_vtable3, i32 0, i32 0\n  %vtable_fn_ptr11 = load ptr, ptr %vtable_slot_gep10, align 8\n  %is_fn_null12 = icmp eq ptr %vtable_fn_ptr11, null\n  br i1 %is_fn_null12, label %vt_null7, label %vt_call6\n\nvt_call6:                                         ; preds = %vt_ok5\n  %vcall_tmp13 = call i64 %vtable_fn_ptr11(ptr %fat_data4)\n  br label %vt_merge8\n\nvt_null7:                                         ; preds = %vt_ok5, %vt_merge\n  br label %vt_merge8\n\nvt_merge8:                                        ; preds = %vt_null7, %vt_call6\n  %vcall_res14 = phi i64 [ %vcall_tmp13, %vt_call6 ], [ 0, %vt_null7 ]\n  %addtmp = add i64 %vcall_res, %vcall_res14\n  ret i64 %addtmp\n}\n"
+    assert(countOccurrences(ir, expected) == 1)
+
+    val callIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int, val h: Int) : Shape {\nimplement fun area(): Int = w * h\n}\nfun total(s: Shape): Int = s.area()\nfun call(): Int = total(Rect(2, 3))")))
+    val expectedCall = "define i64 @call() {\nentry:\n  %calltmp = call ptr @Rect(i64 2, i64 3)\n  %fat_data = insertvalue { ptr, ptr } undef, ptr %calltmp, 0\n  %fat_vtable = insertvalue { ptr, ptr } %fat_data, ptr @Rect_Shape_vtable, 1\n  %calltmp1 = call i64 @total_Shape({ ptr, ptr } %fat_vtable)\n  ret i64 %calltmp1\n}"
+    assert(countOccurrences(callIr, expectedCall) == 1)
+
+    val multiIr = LlvmCodegen.emit(lowerProgram(parse("contract Pair {\nfun first(): Int\nfun second(): Int\n}\ntype Box(val a: Int, val b: Int) : Pair {\nimplement fun first(): Int = a\nimplement fun second(): Int = b\n}\nfun use(p: Pair): Int = p.second()")))
+    assert(countOccurrences(multiIr, "@Box_Pair_vtable = constant { ptr, ptr } { ptr @Box_first, ptr @Box_second }") == 1)
+    assert(multiIr.indexOf("getelementptr { ptr, ptr }, ptr %fat_vtable, i32 0, i32 1") >= 0)
+    assert(multiIr.indexOf("call i64 %vtable_fn_ptr(ptr %fat_data1)") >= 0)
+
+    val fieldIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\n}\ntype Holder(var s: Shape) {\nfun set(r: Rect): Int {\ns = r\nreturn s.area()\n}\n}")))
+    assert(fieldIr.indexOf("define i64 @Holder_set(ptr %0, ptr %1)") >= 0)
+    assert(fieldIr.indexOf("store { ptr, ptr } %fat_vtable, ptr %s, align 8") >= 0)
+
+    val nestedIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\nfun add(x: Int): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\nimplement fun add(x: Int): Int = w + x\n}\nfun total(s: Shape): Int = s.add(s.area())")))
+    assert(nestedIr.indexOf("define i64 @total_Shape({ ptr, ptr } %0)") >= 0)
+
+    val whenIr = LlvmCodegen.emit(lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\n}\nfun make(x: Int): Shape = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}")))
+    assert(whenIr.indexOf("define { ptr, ptr } @make_Int(i64 %0)") >= 0)
+    assert(whenIr.indexOf("phi { ptr, ptr }") >= 0)
+
+    val namedWhenIr = LlvmCodegen.emit(lowerProgram(parse("type Rect(val w: Int)\nfun make(x: Int): Rect = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}")))
+    assert(namedWhenIr.indexOf("define ptr @make_Int(i64 %0)") >= 0)
+    assert(namedWhenIr.indexOf("phi ptr") >= 0)
+}
+
+
+test "selfhost codegen: union_anon golden parity" {
+    val module = lowerProgram(parse("type GoldenCircle(val r: Int)\ntype GoldenSquare(val s: Int)\nfun GoldenArea(v: GoldenCircle | GoldenSquare): Int {\nreturn when (v) {\nis GoldenCircle -> (v as GoldenCircle).r * 3\nis GoldenSquare -> (v as GoldenSquare).s * 4\n}\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 3)
+    assert(countOccurrences(ir, "@GoldenCircle_descriptor = linkonce_odr constant { i64 } { i64 76607514051630556 }") == 1)
+    assert(countOccurrences(ir, "@GoldenSquare_descriptor = linkonce_odr constant { i64 } { i64 -6575724488685379832 }") == 1)
+    val expected = "define i64 @GoldenArea_GoldenCircle_or_GoldenSquare({ ptr, ptr } %0) {\nentry:\n  %when_subj_data = extractvalue { ptr, ptr } %0, 0\n  %when_subj_vtable = extractvalue { ptr, ptr } %0, 1\n  %when_subj_int = ptrtoint ptr %when_subj_data to i64\n  %is_heap = icmp uge i64 %when_subj_int, 4096\n  %is_non_null = icmp ne ptr %when_subj_data, null\n  %not_heap = xor i1 %is_heap, true\n  %is_small = and i1 %is_non_null, %not_heap\n  %when_is_vt_eq = icmp eq ptr %when_subj_vtable, @GoldenCircle_descriptor\n  %fat_data_not_null = icmp ne ptr %when_subj_data, null\n  %is_match_fat = and i1 %fat_data_not_null, %when_is_vt_eq\n  br i1 %is_match_fat, label %when.body, label %when.next\n\nwhen.merge:                                       ; preds = %when.body2, %when.next, %when.body\n  %when_res.0 = phi i64 [ %multmp, %when.body ], [ %multmp17, %when.body2 ], [ undef, %when.next ]\n  ret i64 %when_res.0\n\nwhen.body:                                        ; preds = %entry\n  %fat_data = extractvalue { ptr, ptr } %0, 0\n  %r = getelementptr inbounds nuw %GoldenCircle, ptr %fat_data, i32 0, i32 0\n  %get_val = load i64, ptr %r, align 4\n  %multmp = mul i64 %get_val, 3\n  br label %when.merge\n\nwhen.next:                                        ; preds = %entry\n  %when_subj_data4 = extractvalue { ptr, ptr } %0, 0\n  %when_subj_vtable5 = extractvalue { ptr, ptr } %0, 1\n  %when_subj_int6 = ptrtoint ptr %when_subj_data4 to i64\n  %is_heap7 = icmp uge i64 %when_subj_int6, 4096\n  %is_non_null8 = icmp ne ptr %when_subj_data4, null\n  %not_heap9 = xor i1 %is_heap7, true\n  %is_small10 = and i1 %is_non_null8, %not_heap9\n  %when_is_vt_eq11 = icmp eq ptr %when_subj_vtable5, @GoldenSquare_descriptor\n  %fat_data_not_null12 = icmp ne ptr %when_subj_data4, null\n  %is_match_fat13 = and i1 %fat_data_not_null12, %when_is_vt_eq11\n  br i1 %is_match_fat13, label %when.body2, label %when.merge\n\nwhen.body2:                                       ; preds = %when.next\n  %fat_data15 = extractvalue { ptr, ptr } %0, 0\n  %s = getelementptr inbounds nuw %GoldenSquare, ptr %fat_data15, i32 0, i32 0\n  %get_val16 = load i64, ptr %s, align 4\n  %multmp17 = mul i64 %get_val16, 4\n  br label %when.merge\n}\n"
+    assert(countOccurrences(ir, expected) == 1)
+
+    val callIr = LlvmCodegen.emit(lowerProgram(parse("type GoldenCircle(val r: Int)\ntype GoldenSquare(val s: Int)\nfun GoldenArea(v: GoldenCircle | GoldenSquare): Int = 1\nfun call(): Int = GoldenArea(GoldenSquare(4))")))
+    assert(callIr.indexOf("%fat_data = insertvalue { ptr, ptr } undef, ptr %calltmp, 0") >= 0)
+    assert(callIr.indexOf("%fat_identity = insertvalue { ptr, ptr } %fat_data, ptr @GoldenSquare_descriptor, 1") >= 0)
+    assert(callIr.indexOf("call i64 @GoldenArea_GoldenCircle_or_GoldenSquare({ ptr, ptr } %fat_identity)") >= 0)
+
+    val enumIr = LlvmCodegen.emit(lowerProgram(parse("enum E { A }\ntype T(val x: Int)\nfun f(v: E | T): Int = 1\nfun g(): Int = f(E.A)")))
+    assert(enumIr.indexOf("@E_descriptor = linkonce_odr constant { i64 }") >= 0)
+    assert(enumIr.indexOf("%fat_identity = insertvalue { ptr, ptr } %fat_data, ptr @E_descriptor, 1") >= 0)
+
+    val negIr = LlvmCodegen.emit(lowerProgram(parse("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}")))
+    assert(negIr.indexOf("when_not_is") >= 0)
+    assert(negIr.indexOf("define i64 @f_A_or_B({ ptr, ptr } %0)") >= 0)
+}
+
+test "selfhost codegen: string_ops golden parity" {
+    val module = lowerProgram(parse("fun GoldenGreet(name: String): String {\n    val prefix = \"hi \"\n    return \"\$prefix\${name}!\"\n}\nfun GoldenLength(s: String): Int = s.length"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 2)
+    val expectedGreet = "define ptr @GoldenGreet_String(ptr %0) {\nentry:\n  %str_buf = call ptr @GC_malloc_atomic(i64 4)\n  %b_ptr = getelementptr i8, ptr %str_buf, i64 0\n  store i8 104, ptr %b_ptr, align 1\n  %b_ptr1 = getelementptr i8, ptr %str_buf, i64 1\n  store i8 105, ptr %b_ptr1, align 1\n  %b_ptr2 = getelementptr i8, ptr %str_buf, i64 2\n  store i8 32, ptr %b_ptr2, align 1\n  %nul_ptr = getelementptr i8, ptr %str_buf, i64 3\n  store i8 0, ptr %nul_ptr, align 1\n  %str_lit = call ptr @GC_malloc(i64 16)\n  %f0_ptr = getelementptr inbounds nuw { ptr, i64 }, ptr %str_lit, i32 0, i32 0\n  store ptr %str_buf, ptr %f0_ptr, align 8\n  %lit_len = call i64 @strlen(ptr %str_buf)\n  %f1_ptr = getelementptr inbounds nuw { ptr, i64 }, ptr %str_lit, i32 0, i32 1\n  store i64 %lit_len, ptr %f1_ptr, align 4\n  %str_buf3 = call ptr @GC_malloc_atomic(i64 5)\n  %b_ptr4 = getelementptr i8, ptr %str_buf3, i64 0\n  store i8 110, ptr %b_ptr4, align 1\n  %b_ptr5 = getelementptr i8, ptr %str_buf3, i64 1\n  store i8 117, ptr %b_ptr5, align 1\n  %b_ptr6 = getelementptr i8, ptr %str_buf3, i64 2\n  store i8 108, ptr %b_ptr6, align 1\n  %b_ptr7 = getelementptr i8, ptr %str_buf3, i64 3\n  store i8 108, ptr %b_ptr7, align 1\n  %nul_ptr8 = getelementptr i8, ptr %str_buf3, i64 4\n  store i8 0, ptr %nul_ptr8, align 1\n  %str_lit9 = call ptr @GC_malloc(i64 16)\n  %f0_ptr10 = getelementptr inbounds nuw { ptr, i64 }, ptr %str_lit9, i32 0, i32 0\n  store ptr %str_buf3, ptr %f0_ptr10, align 8\n  %lit_len11 = call i64 @strlen(ptr %str_buf3)\n  %f1_ptr12 = getelementptr inbounds nuw { ptr, i64 }, ptr %str_lit9, i32 0, i32 1\n  store i64 %lit_len11, ptr %f1_ptr12, align 4\n  %is_null = icmp eq ptr %str_lit, null\n  %safe_part = select i1 %is_null, ptr %str_lit9, ptr %str_lit\n  %p_data_ptr = getelementptr inbounds nuw { ptr, i64 }, ptr %safe_part, i32 0, i32 0\n  %p_data = load ptr, ptr %p_data_ptr, align 8\n  %p_len_ptr = getelementptr inbounds nuw { ptr, i64 }, ptr %safe_part, i32 0, i32 1\n  %p_len = load i64, ptr %p_len_ptr, align 4\n  %accum_len = add i64 0, %p_len\n  %str_buf13 = call ptr @GC_malloc_atomic(i64 5)\n  %b_ptr14 = getelementptr i8, ptr %str_buf13, i64 0\n  store i8 110, ptr %b_ptr14, align 1\n  %b_ptr15 = getelementptr i8, ptr %str_buf13, i64 1\n  store i8 117, ptr %b_ptr15, align 1\n  %b_ptr16 = getelementptr i8, ptr %str_buf13, i64 2\n  store i8 108, ptr %b_ptr16, align 1\n  %b_ptr17 = getelementptr i8, ptr %str_buf13, i64 3\n  store i8 108, ptr %b_ptr17, align 1\n  %nul_ptr18 = getelementptr i8, ptr %str_buf13, i64 4\n  store i8 0, ptr %nul_ptr18, align 1\n  %str_lit19 = call ptr @GC_malloc(i64 16)\n  %f0_ptr20 = getelementptr inbounds nuw { ptr, i64 }, ptr %str_lit19, i32 0, i32 0\n  store ptr %str_buf13, ptr %f0_ptr20, align 8\n  %lit_len21 = call i64 @strlen(ptr %str_buf13)\n  %f1_ptr22 = getelementptr inbounds nuw { ptr, i64 }, ptr %str_lit19, i32 0, i32 1\n  store i64 %lit_len21, ptr %f1_ptr22, align 4\n  %is_null23 = icmp eq ptr %0, null\n  %safe_part24 = select i1 %is_null23, ptr %str_lit19, ptr %0\n  %p_data_ptr25 = getelementptr inbounds nuw { ptr, i64 }, ptr %safe_part24, i32 0, i32 0\n  %p_data26 = load ptr, ptr %p_data_ptr25, align 8\n  %p_len_ptr27 = getelementptr inbounds nuw { ptr, i64 }, ptr %safe_part24, i32 0, i32 1\n  %p_len28 = load i64, ptr %p_len_ptr27, align 4\n  %accum_len29 = add i64 %accum_len, %p_len28\n  %str_buf30 = call ptr @GC_malloc_atomic(i64 2)\n  %b_ptr31 = getelementptr i8, ptr %str_buf30, i64 0\n  store i8 33, ptr %b_ptr31, align 1\n  %nul_ptr32 = getelementptr i8, ptr %str_buf30, i64 1\n  store i8 0, ptr %nul_ptr32, align 1\n  %lit_len33 = call i64 @strlen(ptr %str_buf30)\n  %accum_len34 = add i64 %accum_len29, %lit_len33\n  %total_alloc = add i64 %accum_len34, 1\n  %template_buf = call ptr @GC_malloc_atomic(i64 %total_alloc)\n  %dest_ptr = getelementptr i8, ptr %template_buf, i64 0\n  %mc = call ptr @memcpy(ptr %dest_ptr, ptr %p_data, i64 %p_len)\n  %next_offset = add i64 0, %p_len\n  %dest_ptr35 = getelementptr i8, ptr %template_buf, i64 %next_offset\n  %mc36 = call ptr @memcpy(ptr %dest_ptr35, ptr %p_data26, i64 %p_len28)\n  %next_offset37 = add i64 %next_offset, %p_len28\n  %dest_ptr38 = getelementptr i8, ptr %template_buf, i64 %next_offset37\n  %mc39 = call ptr @memcpy(ptr %dest_ptr38, ptr %str_buf30, i64 %lit_len33)\n  %next_offset40 = add i64 %next_offset37, %lit_len33\n  %nul_ptr41 = getelementptr i8, ptr %template_buf, i64 %accum_len34\n  store i8 0, ptr %nul_ptr41, align 1\n  %str_inst_alloc = call ptr @GC_malloc(i64 16)\n  %f0_ptr42 = getelementptr inbounds nuw { ptr, i64 }, ptr %str_inst_alloc, i32 0, i32 0\n  store ptr %template_buf, ptr %f0_ptr42, align 8\n  %f1_ptr43 = getelementptr inbounds nuw { ptr, i64 }, ptr %str_inst_alloc, i32 0, i32 1\n  store i64 %accum_len34, ptr %f1_ptr43, align 4\n  ret ptr %str_inst_alloc\n}"
+    assert(countOccurrences(ir, expectedGreet) == 1)
+    val expectedLength = "define i64 @GoldenLength_String(ptr %0) {\nentry:\n  %str_len_ptr = getelementptr inbounds nuw { ptr, i64 }, ptr %0, i32 0, i32 1\n  %str_len = load i64, ptr %str_len_ptr, align 4\n  ret i64 %str_len\n}"
+    assert(countOccurrences(ir, expectedLength) == 1)
+    assert(ir.indexOf("declare ptr @GC_malloc_atomic(i64)") >= 0)
+    assert(ir.indexOf("declare i64 @strlen(ptr)") >= 0)
+    assert(ir.indexOf("declare ptr @memcpy(ptr, ptr, i64)") >= 0)
+
+    val escaped = LlvmCodegen.emit(lowerProgram(parse("fun GoldenLine(): String = \"a\\n\\x21\"")))
+    assert(escaped.indexOf("store i8 10, ptr %b_ptr1, align 1") >= 0)
+    assert(escaped.indexOf("store i8 33, ptr %b_ptr2, align 1") >= 0)
+}
+
+test "selfhost codegen: String concat and Int interpolation" {
+    val module = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(s: String, n: Int): String = s + n"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 2)
+    assert(ir.indexOf("declare i32 @sprintf(ptr, ptr, ...)") >= 0)
+    assert(ir.indexOf("int_str_buf") >= 0)
+    assert(ir.indexOf("call i32 (ptr, ptr, ...) @sprintf") >= 0)
+    assert(ir.indexOf("%wrap_len = call i64 @strlen") >= 0)
+    assert(ir.indexOf("define ptr @show_Int(i64 %0)") >= 0)
+    assert(ir.indexOf("define ptr @join_String_Int(ptr %0, i64 %1)") >= 0)
+}
+
+test "selfhost codegen: Bool literals, comparisons and logical operators" {
+    val module = lowerProgram(parse("fun isPos(n: Int): Bool = n > 0\nfun both(a: Bool, b: Bool): Bool = a && !b\nfun either(a: Bool, b: Bool): Bool = a || b\nfun same(a: Bool, b: Bool): Bool = a == b\nfun pick(flag: Bool): String = \"flag=\$flag\""))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 5)
+    assert(ir.indexOf("define i1 @isPos_Int(i64 %0)") >= 0)
+    assert(ir.indexOf("icmp sgt i64") >= 0)
+    assert(ir.indexOf("define i1 @both_Bool_Bool(i1 %0, i1 %1)") >= 0)
+    assert(ir.indexOf("land.rhs") >= 0)
+    assert(ir.indexOf("phi i1") >= 0)
+    assert(ir.indexOf("define i1 @either_Bool_Bool(i1 %0, i1 %1)") >= 0)
+    assert(ir.indexOf("lor.rhs") >= 0)
+    assert(ir.indexOf("lor.merge") >= 0)
+    assert(ir.indexOf("define i1 @same_Bool_Bool(i1 %0, i1 %1)") >= 0)
+    assert(ir.indexOf("icmp eq i1") >= 0)
+    assert(ir.indexOf("define ptr @pick_Bool(i1 %0)") >= 0)
+    assert(ir.indexOf("bool_str") >= 0)
+    assert(ir.indexOf("select i1") >= 0)
+}
+
+test "selfhost codegen: Double literals, arithmetic and string conversion" {
+    val module = lowerProgram(parse("fun neg(x: Double): Double = -x\nfun mix(x: Int, y: Double): Double = x + y\nfun ops(a: Double, b: Double): Double = (a - b) * a / b % a\nfun lt(x: Double, y: Double): Bool = x < y\nfun eq(x: Double, y: Double): Bool = x == y\nfun show(d: Double): String = \"d=\$d\""))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 6)
+    assert(ir.indexOf("define double @neg_Double(double %0)") >= 0)
+    assert(ir.indexOf("fneg double") >= 0)
+    assert(ir.indexOf("define double @mix_Int_Double(i64 %0, double %1)") >= 0)
+    assert(ir.indexOf("sitofp i64") >= 0)
+    assert(ir.indexOf("fadd double") >= 0)
+    assert(ir.indexOf("define double @ops_Double_Double(double %0, double %1)") >= 0)
+    assert(ir.indexOf("fsub double") >= 0)
+    assert(ir.indexOf("fmul double") >= 0)
+    assert(ir.indexOf("fdiv double") >= 0)
+    assert(ir.indexOf("frem double") >= 0)
+    assert(ir.indexOf("define i1 @lt_Double_Double(double %0, double %1)") >= 0)
+    assert(ir.indexOf("fcmp olt double") >= 0)
+    assert(ir.indexOf("define i1 @eq_Double_Double(double %0, double %1)") >= 0)
+    assert(ir.indexOf("fcmp oeq double") >= 0)
+    assert(ir.indexOf("define ptr @show_Double(double %0)") >= 0)
+    assert(ir.indexOf("declare i32 @sprintf(ptr, ptr, ...)") >= 0)
+    assert(ir.indexOf("double_str_buf") >= 0)
+}
+
+test "selfhost codegen: bare leave branches to loop exit" {
+    val module = lowerProgram(parse("fun stop(n: Int): Int {\nvar i = 0\nwhile (i < n) {\nif (i == 2) {\nleave\n}\ni = i + 1\n}\nreturn i\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(countOccurrences(ir, "define ") == 1)
+    assert(ir.indexOf("define i64 @stop_Int(i64 %0)") >= 0)
+    assert(ir.indexOf("br label %while.after") >= 0)
+    assert(ir.indexOf("while.cond") >= 0)
+}
+
+test "selfhost codegen: String equality" {
+    val module = lowerProgram(parse("fun same(a: String, b: String): Bool = a == b\nfun diff(a: String, b: String): Bool = a != b\nfun pick(s: String): Int = when (s) {\n\"a\" -> 1\nelse -> 2\n}"))
+    val ir = LlvmCodegen.emit(module)
+    assert(ir.indexOf("define i1 @eiwa_string_equals(ptr %0, ptr %1)") >= 0)
+    assert(countOccurrences(ir, "call i1 @eiwa_string_equals") == 3)
+    assert(ir.indexOf("define i1 @same_String_String(ptr %0, ptr %1)") >= 0)
+    assert(ir.indexOf("define i1 @diff_String_String(ptr %0, ptr %1)") >= 0)
+    assert(ir.indexOf("define i64 @pick_String(ptr %0)") >= 0)
+    assert(ir.indexOf("strnetmp") >= 0)
+    assert(ir.indexOf("declare i32 @strcmp(ptr, ptr)") >= 0)
+}

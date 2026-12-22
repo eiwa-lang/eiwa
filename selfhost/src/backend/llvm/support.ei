@@ -1,0 +1,64 @@
+import { NativeLLVM } from ".backend.llvm_native"
+import { NativeMemory, NativeString, Standard } from "std.core"
+
+fun copyCString(raw: Pointer?): String {
+    if (raw == null) {
+        return ""
+    }
+    val len = NativeString.strlen(raw)
+    val copy = Standard.gcMalloc(len + 1)
+    Standard.memcpy(copy, raw, len)
+    NativeMemory.writeByte(copy, len, 0)
+    return String(copy, len)
+}
+
+fun copyAndDisposeMessage(raw: Pointer?): String {
+    val s = copyCString(raw)
+    if (raw != null) {
+        NativeLLVM.disposeMessage(raw)
+    }
+    return s
+}
+
+fun copyAndDisposeErrorMessage(raw: Pointer?): String {
+    val s = copyCString(raw)
+    if (raw != null) {
+        NativeLLVM.disposeErrorMessage(raw)
+    }
+    return s
+}
+
+object LlvmSupport {
+    fun hasTerminator(builder: Pointer): Bool {
+        val block = NativeLLVM.getInsertBlock(builder)
+        if (block == null) {
+            return false
+        }
+        return NativeLLVM.getBasicBlockTerminator(block) != null
+    }
+
+    fun allocInEntryBlock(ctx: Pointer, builder: Pointer, ty: Pointer, name: String): Pointer {
+        val curBlock = NativeLLVM.getInsertBlock(builder)
+        if (curBlock == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val fn = NativeLLVM.getBasicBlockParent(curBlock)
+        if (fn == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val entryBlock = NativeLLVM.getEntryBasicBlock(fn)
+        if (entryBlock == null) {
+            return NativeLLVM.buildAlloca(builder, ty, name)
+        }
+        val tmp = NativeLLVM.createBuilder(ctx)
+        val first = NativeLLVM.getFirstInstruction(entryBlock)
+        if (first != null) {
+            NativeLLVM.positionBuilderBefore(tmp, first)
+        } else {
+            NativeLLVM.positionAtEnd(tmp, entryBlock)
+        }
+        val slot = NativeLLVM.buildAlloca(tmp, ty, name)
+        NativeLLVM.disposeBuilder(tmp)
+        return slot
+    }
+}

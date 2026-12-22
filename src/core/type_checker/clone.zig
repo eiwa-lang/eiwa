@@ -189,6 +189,7 @@ pub fn cloneNodeWith(self: *TypeChecker, node: *ASTNode, preserve_types: bool) a
                 .iterable = try self.cloneNodeWith(f.iterable, preserve_types),
                 .body = try self.cloneNodeWith(f.body, preserve_types),
                 .collect = f.collect,
+                .reverse = f.reverse,
             }};
         },
         .ternary_expr => |t| {

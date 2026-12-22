@@ -1,0 +1,4 @@
+test "tilde rejects Double operand" {
+    val x = ~1.5
+    assert(x == 0)
+}

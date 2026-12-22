@@ -1,0 +1,11 @@
+fun GoldenAdd(a: Int, b: Int): Int = a + b
+
+fun GoldenBits(a: Int, b: Int): Int {
+    return ((a & b) | (a << 2)) ^ (b >> 1)
+}
+
+fun GoldenNot(a: Int): Int = ~a
+
+init {
+    println(GoldenAdd(GoldenBits(7, 3), GoldenNot(0)).toString())
+}

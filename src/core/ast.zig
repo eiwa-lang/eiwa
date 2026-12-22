@@ -61,6 +61,11 @@ pub const TokenType = enum {
     star,       // *
     slash,      // /
     percent,    // %
+    amp,        // &
+    caret,      // ^
+    tilde,      // ~
+    shift_left, // <<
+    shift_right, // >>
     eq_eq,      // ==
     bang,       // !
     bang_eq,    // !=
@@ -116,8 +121,6 @@ pub const Param = struct {
     /// Varargs parameter (`name: T...`): accepts N trailing call arguments,
     /// exposed as `List<T>` inside the body (Phase 66).
     is_varargs: bool = false,
-    /// Parameter annotations (all currently rejected by the checker;
-    /// kept as a generic extension point).
     annotations: []const Annotation = &.{},
 };
 
@@ -422,6 +425,8 @@ pub const ASTNodeType = union(enum) {
         body: *ASTNode,
         /// True when the `for` is used as a value and collects a `List<T>`.
         collect: bool = false,
+        /// True when iterating a ReversedList view from the end to the start.
+        reverse: bool = false,
     },
     return_stmt: struct {
         value: ?*ASTNode,

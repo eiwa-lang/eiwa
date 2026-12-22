@@ -1,0 +1,10 @@
+@Header("<stdlib.h>")
+lib NativeNullableProbe {
+    fun getenv(name: String): Pointer?
+}
+
+fun uncheckedEnvLength(name: String): Int = NativeString.strlen(NativeNullableProbe.getenv(name))
+
+test "ffi nullable pointer: unchecked return is rejected" {
+    assert(uncheckedEnvLength("PATH") > 0)
+}

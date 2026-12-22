@@ -2,7 +2,7 @@ import { List, MutableList } from "std.collections"
 
 @Header("<stdio.h>")
 lib NativeFS {
-    fun fopen(path: String, mode: String): Pointer
+    fun fopen(path: String, mode: String): Pointer?
     fun fread(buffer: Pointer, size: Int, count: Int, stream: Pointer): Int
     fun fwrite(buffer: Pointer, size: Int, count: Int, stream: Pointer): Int
     fun fclose(stream: Pointer): Int
@@ -13,12 +13,11 @@ lib NativeFS {
 
 type File(val path: String) {
 
-    fun read(): String {
+    fun readOrNull(): String? {
         val file = NativeFS.fopen(path, "rb")
 
         if (file == null) {
-            print("Error opening file")
-            return ""
+            return null
         }
 
         NativeFS.fseek(file, 0, 2)
@@ -29,7 +28,19 @@ type File(val path: String) {
         val read = NativeFS.fread(buffer, 1, size, file)
 
         NativeFS.fclose(file)
+        if (size < 0 || read != size) {
+            return null
+        }
         return String(buffer, size)
+    }
+
+    fun read(): String {
+        val content = readOrNull()
+        if (content == null) {
+            print("Error opening file")
+            return ""
+        }
+        return content
     }
 
     fun write(content: String): Bool {
@@ -59,6 +70,8 @@ type File(val path: String) {
     
     fun read(path: String) = File(path).read()
 
+    fun readOrNull(path: String) = File(path).readOrNull()
+
     fun write(path: String, content: String) = File(path).write(content)
 
     fun delete(path: String) = File(path).delete()
@@ -70,10 +83,10 @@ type File(val path: String) {
 @Source("src/runtime/third_party/eiwa_dir/dir_helpers.c")
 lib NativeDir {
     @Alias("eiwa_opendir")
-    fun opendir(path: String): Pointer
+    fun opendir(path: String): Pointer?
 
     @Alias("eiwa_readdir_name")
-    fun readdirName(dir: Pointer): Pointer
+    fun readdirName(dir: Pointer): Pointer?
 
     @Alias("eiwa_closedir")
     fun closedir(dir: Pointer): Int

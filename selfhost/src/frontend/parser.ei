@@ -1,0 +1,9 @@
+import { Program } from ".frontend.ast"
+import { lex } from ".frontend.lexer"
+import { Parser } from ".frontend.parser.core"
+import { parseProgram } from ".frontend.parser.declaration"
+
+fun parse(source: String): Program {
+    val parser = Parser(lex(source))
+    return parseProgram(parser)
+}

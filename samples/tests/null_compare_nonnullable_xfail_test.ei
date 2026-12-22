@@ -1,0 +1,4 @@
+test "non-nullable String == null is a compile error" {
+    val s = "hi"
+    assert(s == null)
+}

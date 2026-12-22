@@ -1,0 +1,493 @@
+import { List, MutableList } from "std.collections"
+import { IntPredicate, Llvm } from ".backend.llvm"
+import { EmitCtx } from ".backend.llvm_codegen.context"
+import { ensureGcMalloc } from ".backend.llvm_codegen.declarations"
+import { IrExpr, IrExprKind } from ".ir.module"
+import { NativeMemory, Standard } from "std.core"
+import { Ascii } from ".support.ascii"
+
+fun stringStructType(ctx: Pointer): Pointer {
+    val ptrTy = Llvm.pointerType(ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val fields = Standard.gcMalloc(16)
+    Standard.storeInt64(fields, ptrTy as Int)
+    Standard.storeInt64(fields + 8, i64 as Int)
+    return Llvm.structType(ctx, fields, 2)
+}
+
+fun ensureGcMallocAtomic(ctx: Pointer, mod: Pointer, i64: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "GC_malloc_atomic")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, i64 as Int)
+    val fnTy = Llvm.functionType(ptrTy, params, 1)
+    return Llvm.addFunction(mod, "GC_malloc_atomic", fnTy)
+}
+
+fun ensureStrlen(ctx: Pointer, mod: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "strlen")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, ptrTy as Int)
+    val fnTy = Llvm.functionType(i64, params, 1)
+    return Llvm.addFunction(mod, "strlen", fnTy)
+}
+
+fun ensureMemcpy(ctx: Pointer, mod: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "memcpy")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val params = Standard.gcMalloc(24)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    Standard.storeInt64(params + 16, i64 as Int)
+    val fnTy = Llvm.functionType(ptrTy, params, 3)
+    return Llvm.addFunction(mod, "memcpy", fnTy)
+}
+
+fun ensureStrcmp(ctx: Pointer, mod: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "strcmp")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    val fnTy = Llvm.functionType(i32, params, 2)
+    return Llvm.addFunction(mod, "strcmp", fnTy)
+}
+
+fun ensureStringEqualsHelper(ctx: Pointer, mod: Pointer, i64: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "eiwa_string_equals")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i1 = Llvm.int1Type(ctx)
+    val strTy = stringStructType(ctx)
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    val fnTy = Llvm.functionType(i1, params, 2)
+    val fn = Llvm.addFunction(mod, "eiwa_string_equals", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val ptrDiff = Llvm.appendBlock(ctx, fn, "ptr_diff")
+    val checkLen = Llvm.appendBlock(ctx, fn, "check_len")
+    val doStrcmp = Llvm.appendBlock(ctx, fn, "do_strcmp")
+    val retFalse = Llvm.appendBlock(ctx, fn, "ret_false")
+    val retTrue = Llvm.appendBlock(ctx, fn, "ret_true")
+    val builder = Llvm.createBuilder(ctx)
+
+    Llvm.positionAtEnd(builder, entry)
+    val a = Llvm.getParam(fn, 0)
+    val b = Llvm.getParam(fn, 1)
+    val isSame = Llvm.buildICmp(builder, IntPredicate.EQ, a, b, "seq_same")
+    Llvm.buildCondBr(builder, isSame, retTrue, ptrDiff)
+
+    Llvm.positionAtEnd(builder, ptrDiff)
+    val aNull = Llvm.buildIsNull(builder, a, "a_null")
+    val bNull = Llvm.buildIsNull(builder, b, "b_null")
+    val anyNull = Llvm.buildOr(builder, aNull, bNull, "any_null")
+    Llvm.buildCondBr(builder, anyNull, retFalse, checkLen)
+
+    Llvm.positionAtEnd(builder, checkLen)
+    val aLenPtr = Llvm.buildStructGEP(builder, strTy, a, 1, "a_len_ptr")
+    val bLenPtr = Llvm.buildStructGEP(builder, strTy, b, 1, "b_len_ptr")
+    val aLen = Llvm.buildLoad(builder, i64, aLenPtr, "a_len")
+    val bLen = Llvm.buildLoad(builder, i64, bLenPtr, "b_len")
+    val lenEq = Llvm.buildICmp(builder, IntPredicate.EQ, aLen, bLen, "len_eq")
+    Llvm.buildCondBr(builder, lenEq, doStrcmp, retFalse)
+
+    Llvm.positionAtEnd(builder, doStrcmp)
+    val aDataPtr = Llvm.buildStructGEP(builder, strTy, a, 0, "a_data_ptr")
+    val bDataPtr = Llvm.buildStructGEP(builder, strTy, b, 0, "b_data_ptr")
+    val aData = Llvm.buildLoad(builder, ptrTy, aDataPtr, "a_data")
+    val bData = Llvm.buildLoad(builder, ptrTy, bDataPtr, "b_data")
+    val strcmpFn = ensureStrcmp(ctx, mod)
+    val strcmpArgs = Standard.gcMalloc(16)
+    Standard.storeInt64(strcmpArgs, aData as Int)
+    Standard.storeInt64(strcmpArgs + 8, bData as Int)
+    val cmp = Llvm.buildCall(builder, Llvm.globalValueType(strcmpFn), strcmpFn, strcmpArgs, 2, "seq_cmp")
+    val zero = Llvm.constInt(Llvm.int32Type(ctx), 0)
+    val isEq = Llvm.buildICmp(builder, IntPredicate.EQ, cmp, zero, "seq_eq")
+    Llvm.buildCondBr(builder, isEq, retTrue, retFalse)
+
+    Llvm.positionAtEnd(builder, retTrue)
+    Llvm.buildRet(builder, Llvm.constInt(i1, 1))
+    Llvm.positionAtEnd(builder, retFalse)
+    Llvm.buildRet(builder, Llvm.constInt(i1, 0))
+    Llvm.disposeBuilder(builder)
+    return fn
+}
+
+fun emitStringEquals(emit: EmitCtx, lhs: Pointer, rhs: Pointer): Pointer {
+    val fn = ensureStringEqualsHelper(emit.ctx, emit.mod, emit.i64)
+    val args = Standard.gcMalloc(16)
+    Standard.storeInt64(args, lhs as Int)
+    Standard.storeInt64(args + 8, rhs as Int)
+    return Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(fn),
+        fn,
+        args,
+        2,
+        "streq_tmp"
+    )
+}
+
+fun ensureSprintf(ctx: Pointer, mod: Pointer): Pointer {
+    val existing = Llvm.getNamedFunction(mod, "sprintf")
+    if (existing != null) {
+        return existing
+    }
+    val ptrTy = Llvm.pointerType(ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, ptrTy as Int)
+    Standard.storeInt64(params + 8, ptrTy as Int)
+    val fnTy = Llvm.functionType(i32, params, 2, 1)
+    return Llvm.addFunction(mod, "sprintf", fnTy)
+}
+
+fun hexDigit(c: Int): Int {
+    if (c >= Ascii.Zero && c <= Ascii.Nine) {
+        return c - Ascii.Zero
+    }
+    if (c >= Ascii.LowerA && c <= Ascii.LowerF) {
+        return c - Ascii.LowerA + 10
+    }
+    if (c >= Ascii.UpperA && c <= Ascii.UpperF) {
+        return c - Ascii.UpperA + 10
+    }
+    return -1
+}
+
+fun byteAt(text: String, index: Int): Int = NativeMemory.readByte(text.ptr, index)
+
+fun unescapeString(text: String): List<Int> {
+    val bytes = MutableList<Int>()
+    var i = 0
+    while (i < text.length) {
+        val c = byteAt(text, i)
+        if (c == Ascii.Backslash && i + 1 < text.length) {
+            val esc = byteAt(text, i + 1)
+            if (esc == Ascii.LowerN) {
+                bytes.add(Ascii.LineFeed)
+                i = i + 2
+            } else if (esc == Ascii.LowerT) {
+                bytes.add(Ascii.Tab)
+                i = i + 2
+            } else if (esc == Ascii.LowerR) {
+                bytes.add(Ascii.CarriageReturn)
+                i = i + 2
+            } else if (esc == Ascii.LowerB) {
+                bytes.add(Ascii.Backspace)
+                i = i + 2
+            } else if (esc == Ascii.LowerX && i + 3 < text.length) {
+                val hi = hexDigit(byteAt(text, i + 2))
+                val lo = hexDigit(byteAt(text, i + 3))
+                if (hi >= 0 && lo >= 0) {
+                    bytes.add(hi * 16 + lo)
+                    i = i + 4
+                } else {
+                    bytes.add(esc)
+                    i = i + 2
+                }
+            } else {
+                bytes.add(esc)
+                i = i + 2
+            }
+        } else if (c == Ascii.CarriageReturn) {
+            bytes.add(Ascii.LineFeed)
+            if (i + 1 < text.length && byteAt(text, i + 1) == Ascii.LineFeed) {
+                i = i + 2
+            } else {
+                i = i + 1
+            }
+        } else {
+            bytes.add(c)
+            i = i + 1
+        }
+    }
+    return bytes.freeze()
+}
+
+fun emitRawCharBuffer(emit: EmitCtx, text: String): Pointer {
+    val bytes = unescapeString(text)
+    val ctx = emit.ctx
+    val i64 = emit.i64
+    val i8 = Llvm.int8Type(ctx)
+    val gcFn = ensureGcMallocAtomic(ctx, emit.mod, i64)
+    val gcArg = Standard.gcMalloc(8)
+    Standard.storeInt64(gcArg, Llvm.constInt(i64, bytes.size() + 1) as Int)
+    val buf = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcFn),
+        gcFn,
+        gcArg,
+        1,
+        "str_buf"
+    )
+    for (bytes) { i, byte ->
+        val indexPtr = Standard.gcMalloc(8)
+        Standard.storeInt64(indexPtr, Llvm.constInt(i64, i) as Int)
+        val bytePtr = Llvm.buildGEP(emit.builder, i8, buf, indexPtr, 1, "b_ptr")
+        Llvm.buildStore(emit.builder, Llvm.constInt(i8, byte), bytePtr)
+    }
+    val nulIndex = Standard.gcMalloc(8)
+    Standard.storeInt64(nulIndex, Llvm.constInt(i64, bytes.size()) as Int)
+    val nulPtr = Llvm.buildGEP(emit.builder, i8, buf, nulIndex, 1, "nul_ptr")
+    Llvm.buildStore(emit.builder, Llvm.constInt(i8, 0), nulPtr)
+    return buf
+}
+
+fun emitStringLiteral(emit: EmitCtx, text: String): Pointer {
+    val buf = emitRawCharBuffer(emit, text)
+    val ptrTy = Llvm.pointerType(emit.ctx)
+    val strTy = stringStructType(emit.ctx)
+    val gcFn = ensureGcMalloc(emit.ctx, emit.mod, emit.i64)
+    val gcArg = Standard.gcMalloc(8)
+    Standard.storeInt64(gcArg, Llvm.constInt(emit.i64, 16) as Int)
+    val inst = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcFn),
+        gcFn,
+        gcArg,
+        1,
+        "str_lit"
+    )
+    val f0 = Llvm.buildStructGEP(emit.builder, strTy, inst, 0, "f0_ptr")
+    Llvm.buildStore(emit.builder, buf, f0)
+
+    val strlenFn = ensureStrlen(emit.ctx, emit.mod)
+    val strlenArgs = Standard.gcMalloc(8)
+    Standard.storeInt64(strlenArgs, buf as Int)
+    val len = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(strlenFn),
+        strlenFn,
+        strlenArgs,
+        1,
+        "lit_len"
+    )
+    val f1 = Llvm.buildStructGEP(emit.builder, strTy, inst, 1, "f1_ptr")
+    Llvm.buildStore(emit.builder, len, f1)
+    return inst
+}
+
+fun makeOneArg(value: Pointer): Pointer {
+    val args = Standard.gcMalloc(8)
+    Standard.storeInt64(args, value as Int)
+    return args
+}
+
+fun makeThreeArgs(a: Pointer, b: Pointer, c: Pointer): Pointer {
+    val args = Standard.gcMalloc(24)
+    Standard.storeInt64(args, a as Int)
+    Standard.storeInt64(args + 8, b as Int)
+    Standard.storeInt64(args + 16, c as Int)
+    return args
+}
+
+fun wrapStringBuffer(emit: EmitCtx, buf: Pointer, allocName: String): Pointer {
+    val strTy = stringStructType(emit.ctx)
+    val gcFn = ensureGcMalloc(emit.ctx, emit.mod, emit.i64)
+    val gcArg = Standard.gcMalloc(8)
+    Standard.storeInt64(gcArg, Llvm.constInt(emit.i64, 16) as Int)
+    val inst = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcFn),
+        gcFn,
+        gcArg,
+        1,
+        allocName
+    )
+    val f0 = Llvm.buildStructGEP(emit.builder, strTy, inst, 0, "f0_ptr")
+    Llvm.buildStore(emit.builder, buf, f0)
+    val strlenFn = ensureStrlen(emit.ctx, emit.mod)
+    val len = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(strlenFn),
+        strlenFn,
+        makeOneArg(buf),
+        1,
+        "wrap_len"
+    )
+    val f1 = Llvm.buildStructGEP(emit.builder, strTy, inst, 1, "f1_ptr")
+    Llvm.buildStore(emit.builder, len, f1)
+    return inst
+}
+
+fun emitSprintfToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    fmtText: String,
+    bufSize: Int,
+    bufName: String,
+    allocName: String,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer {
+    val value = emitExpr(emit, operand)
+    val gcAtomic = ensureGcMallocAtomic(emit.ctx, emit.mod, emit.i64)
+    val buf = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcAtomic),
+        gcAtomic,
+        makeOneArg(Llvm.constInt(emit.i64, bufSize)),
+        1,
+        bufName
+    )
+    val fmt = emitRawCharBuffer(emit, fmtText)
+    val sprintfFn = ensureSprintf(emit.ctx, emit.mod)
+    Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(sprintfFn),
+        sprintfFn,
+        makeThreeArgs(buf, fmt, value),
+        3,
+        "sprintf_res"
+    )
+    return wrapStringBuffer(emit, buf, allocName)
+}
+
+fun emitIrIntToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer = emitSprintfToString(emit, operand, "%lld", 32, "int_str_buf", "int_str", emitExpr)
+
+fun emitIrDoubleToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer = emitSprintfToString(emit, operand, "%g", 64, "double_str_buf", "double_str", emitExpr)
+
+fun emitIrBoolToString(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer {
+    val value = emitExpr(emit, operand)
+    val trueStr = emitStringLiteral(emit, "true")
+    val falseStr = emitStringLiteral(emit, "false")
+    return Llvm.buildSelect(emit.builder, value, trueStr, falseStr, "bool_str")
+}
+
+fun emitIrStringTemplate(
+    emit: EmitCtx,
+    expr: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer {
+    val parts = expr.args
+    if (parts.size() == 0) {
+        return emitStringLiteral(emit, "")
+    }
+    val ptrTy = Llvm.pointerType(emit.ctx)
+    val strTy = stringStructType(emit.ctx)
+    val i8 = Llvm.int8Type(emit.ctx)
+    val i64 = emit.i64
+    val datas = MutableList<Pointer>()
+    val lens = MutableList<Pointer>()
+    var totalLen: Pointer = Llvm.constInt(i64, 0)
+    val strlenFn = ensureStrlen(emit.ctx, emit.mod)
+    val strlenTy = Llvm.globalValueType(strlenFn)
+
+    for (parts) { part ->
+        if (part.kind == IrExprKind.StringLiteral) {
+            val rawBuf = emitRawCharBuffer(emit, part.text)
+            val len = Llvm.buildCall(
+                emit.builder,
+                strlenTy,
+                strlenFn,
+                makeOneArg(rawBuf),
+                1,
+                "lit_len"
+            )
+            datas.add(rawBuf)
+            lens.add(len)
+            totalLen = Llvm.buildAdd(emit.builder, totalLen, len, "accum_len")
+        } else {
+            val partVal = emitExpr(emit, part)
+            val nullStr = emitStringLiteral(emit, "null")
+            val isNull = Llvm.buildIsNull(emit.builder, partVal, "is_null")
+            val safePart = Llvm.buildSelect(emit.builder, isNull, nullStr, partVal, "safe_part")
+            val dataPtr = Llvm.buildStructGEP(emit.builder, strTy, safePart, 0, "p_data_ptr")
+            val data = Llvm.buildLoad(emit.builder, ptrTy, dataPtr, "p_data")
+            val lenPtr = Llvm.buildStructGEP(emit.builder, strTy, safePart, 1, "p_len_ptr")
+            val len = Llvm.buildLoad(emit.builder, i64, lenPtr, "p_len")
+            datas.add(data)
+            lens.add(len)
+            totalLen = Llvm.buildAdd(emit.builder, totalLen, len, "accum_len")
+        }
+    }
+
+    val totalAlloc = Llvm.buildAdd(emit.builder, totalLen, Llvm.constInt(i64, 1), "total_alloc")
+    val gcAtomic = ensureGcMallocAtomic(emit.ctx, emit.mod, i64)
+    val templateBuf = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcAtomic),
+        gcAtomic,
+        makeOneArg(totalAlloc),
+        1,
+        "template_buf"
+    )
+    val memcpyFn = ensureMemcpy(emit.ctx, emit.mod)
+    val memcpyTy = Llvm.globalValueType(memcpyFn)
+    var currentOffset = Llvm.constInt(i64, 0)
+    for (parts) { i, _ ->
+        val destPtr = Llvm.buildGEP(emit.builder, i8, templateBuf, makeOneArg(currentOffset), 1, "dest_ptr")
+        val data = datas.get(i)
+        val len = lens.get(i)
+        Llvm.buildCall(
+            emit.builder,
+            memcpyTy,
+            memcpyFn,
+            makeThreeArgs(destPtr, data, len),
+            3,
+            "mc"
+        )
+        currentOffset = Llvm.buildAdd(emit.builder, currentOffset, len, "next_offset")
+    }
+    val nulPtr = Llvm.buildGEP(emit.builder, i8, templateBuf, makeOneArg(totalLen), 1, "nul_ptr")
+    Llvm.buildStore(emit.builder, Llvm.constInt(i8, 0), nulPtr)
+
+    val gcFn = ensureGcMalloc(emit.ctx, emit.mod, i64)
+    val gcArg = Standard.gcMalloc(8)
+    Standard.storeInt64(gcArg, Llvm.constInt(i64, 16) as Int)
+    val inst = Llvm.buildCall(
+        emit.builder,
+        Llvm.globalValueType(gcFn),
+        gcFn,
+        gcArg,
+        1,
+        "str_inst_alloc"
+    )
+    val f0 = Llvm.buildStructGEP(emit.builder, strTy, inst, 0, "f0_ptr")
+    Llvm.buildStore(emit.builder, templateBuf, f0)
+    val f1 = Llvm.buildStructGEP(emit.builder, strTy, inst, 1, "f1_ptr")
+    Llvm.buildStore(emit.builder, totalLen, f1)
+    return inst
+}
+
+fun emitIrStringLength(
+    emit: EmitCtx,
+    operand: IrExpr,
+    emitExpr: (EmitCtx, IrExpr) -> Pointer
+): Pointer {
+    val value = emitExpr(emit, operand)
+    val strTy = stringStructType(emit.ctx)
+    val lenPtr = Llvm.buildStructGEP(emit.builder, strTy, value, 1, "str_len_ptr")
+    return Llvm.buildLoad(emit.builder, emit.i64, lenPtr, "str_len")
+}

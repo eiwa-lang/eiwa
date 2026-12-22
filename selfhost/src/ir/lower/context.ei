@@ -1,0 +1,460 @@
+import { List, MutableList, MutableMap } from "std.collections"
+import { compilerError } from ".support.diagnostics"
+import { Expr, ExprKind, Param, Stmt } from ".frontend.ast"
+import { TokenKind } from ".frontend.token"
+import {
+    IrContract,
+    IrContractMethod,
+    IrEnum,
+    IrExpr,
+    IrField,
+    IrStmt,
+    IrStruct,
+    IrType,
+    IrTypeKind,
+    IrVtable,
+    boolIrType,
+    contractIrType,
+    doubleIrType,
+    enumIrType,
+    intIrType,
+    irFieldAccess,
+    irLocal,
+    irParam,
+    namedIrType,
+    stringIrType,
+    unionIrType
+} from ".ir.module"
+import { isUnionTypeName, unionMembers } from ".support.type_names"
+
+type IrLocal(val name: String, val index: Int, val depth: Int, val typeName: String = "")
+
+type LowerFunctionSig(val name: String, val paramTypes: List<IrType>, val returnType: IrType, val mangle: Bool)
+
+type IrLowerer(
+    val params: List<Param>,
+    val functions: MutableMap<String, LowerFunctionSig>,
+    val enums: List<IrEnum>,
+    val structs: List<IrStruct>,
+    val typeNames: List<String>,
+    val currentType: String,
+    var locals: MutableList<IrLocal>,
+    var depth: Int,
+    var nextIndex: Int,
+    val lowerBlock: (List<Stmt>, IrLowerer, MutableList<IrStmt>) -> Void,
+    val contracts: List<IrContract> = [],
+    val vtables: List<IrVtable> = [],
+    val currentReturnType: String = "",
+    var loopDepth: Int = 0
+) {
+    fun pushScope(): Void {
+        depth = depth + 1
+    }
+
+    fun popScope(): Void {
+        loop {
+            if (locals.size() == 0) {
+                leave
+            }
+            val last = locals.get(locals.size() - 1)
+            if (last.depth != depth) {
+                leave
+            }
+            locals.remove(locals.size() - 1)
+        }
+        depth = depth - 1
+    }
+
+    fun declare(name: String, typeName: String = ""): Int {
+        val index = nextIndex
+        nextIndex = nextIndex + 1
+        locals.add(
+            IrLocal(
+                name = name,
+                index = index,
+                depth = depth,
+                typeName = typeName
+            )
+        )
+        return index
+    }
+
+    fun findLocal(name: String): Int {
+        var found = -1
+        for (locals) { local ->
+            if (local.name == name) {
+                found = local.index
+            }
+        }
+        return found
+    }
+
+    fun findLocalType(name: String): String {
+        var found = ""
+        for (locals) { local ->
+            if (local.name == name) {
+                found = local.typeName
+            }
+        }
+        return found
+    }
+
+    fun findParamType(name: String): String {
+        for (params) { param ->
+            if (param.name == name) {
+                return param.typeName
+            }
+        }
+        return ""
+    }
+
+    fun resolve(name: String, line: Int, col: Int): IrExpr {
+        val localIndex = findLocal(name)
+        if (localIndex >= 0) {
+            return irLocal(localIndex)
+        }
+        if (name == "this" && currentType != "") {
+            return irParam(0)
+        }
+        val paramIndex = findParam(name, params)
+        if (paramIndex >= 0) {
+            return irParam(paramIndex)
+        }
+        if (currentType != "") {
+            val structDecl = findStruct(currentType, structs)
+            if (structDecl != null) {
+                for (structDecl.fields) { i, field ->
+                    if (field.name == name) {
+                        return irFieldAccess(
+                            receiver = irParam(0),
+                            structName = currentType,
+                            fieldName = field.name,
+                            fieldIndex = i,
+                            fieldType = field.ty
+                        )
+                    }
+                }
+                throw compilerError("IR lowering: unknown local, parameter or field '${name}'", line, col)
+            }
+        }
+        throw compilerError("IR lowering: unknown local or parameter '${name}'", line, col)
+    }
+}
+
+fun findStruct(name: String, structs: List<IrStruct>): IrStruct? {
+    for (structs) { structDecl ->
+        if (structDecl.name == name) {
+            return structDecl
+        }
+    }
+    return null
+}
+
+fun findField(structDecl: IrStruct, name: String): IrField? {
+    for (structDecl.fields) { field ->
+        if (field.name == name) {
+            return field
+        }
+    }
+    return null
+}
+
+fun findFieldIndex(structDecl: IrStruct, name: String): Int {
+    for (structDecl.fields) { i, field ->
+        if (field.name == name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fun isDeclaredEnum(name: String, enums: List<IrEnum>): Bool {
+    for (enums) { enumDecl ->
+        if (enumDecl.name == name) {
+            return true
+        }
+    }
+    return false
+}
+
+fun resolveIrType(typeName: String, enums: List<IrEnum>, typeNames: List<String>, contracts: List<IrContract>, line: Int, col: Int): IrType {
+    if (typeName == "Int") {
+        return intIrType()
+    }
+    if (typeName == "String") {
+        return stringIrType()
+    }
+    if (typeName == "Bool") {
+        return boolIrType()
+    }
+    if (typeName == "Double") {
+        return doubleIrType()
+    }
+    if (isDeclaredEnum(typeName, enums)) {
+        return enumIrType(typeName)
+    }
+    if (isUnionTypeName(typeName)) {
+        for (unionMembers(typeName)) { member ->
+            if (!isDeclaredEnum(member, enums) && !typeNames.contains(member)) {
+                if (findContract(member, contracts) != null) {
+                    throw compilerError("IR lowering: contract '${member}' cannot be a union member in '${typeName}'", line, col)
+                }
+                throw compilerError("IR lowering: unknown union member type '${member}' in '${typeName}'", line, col)
+            }
+        }
+        return unionIrType(typeName)
+    }
+    if (findContract(typeName, contracts) != null) {
+        return contractIrType(typeName)
+    }
+    if (typeNames.contains(typeName)) {
+        return namedIrType(typeName)
+    }
+    throw compilerError("IR lowering only supports Int, Double, String, Bool, enum, type, contract or union yet: unknown type '${typeName}'", line, col)
+}
+
+fun findContract(name: String, contracts: List<IrContract>): IrContract? {
+    for (contracts) { contractDecl ->
+        if (contractDecl.name == name) {
+            return contractDecl
+        }
+    }
+    return null
+}
+
+fun findContractMethodIndex(contractDecl: IrContract, name: String): Int {
+    for (contractDecl.methods) { i, method ->
+        if (method.name == name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fun findContractMethod(contractDecl: IrContract, name: String): IrContractMethod? {
+    for (contractDecl.methods) { method ->
+        if (method.name == name) {
+            return method
+        }
+    }
+    return null
+}
+
+fun findVtable(typeName: String, contractName: String, vtables: List<IrVtable>): IrVtable? {
+    for (vtables) { vtable ->
+        if (vtable.typeName == typeName && vtable.contractName == contractName) {
+            return vtable
+        }
+    }
+    return null
+}
+
+fun findParam(name: String, params: List<Param>): Int {
+    for (params) { i, param ->
+        if (param.name == name) {
+            return i
+        }
+    }
+    return -1
+}
+
+fun isNumericTypeName(name: String): Bool = name == "Int" || name == "Double"
+
+fun exprTypeName(expr: Expr, ctx: IrLowerer): String {
+    return when (expr.kind) {
+        ExprKind.IntLiteral -> "Int"
+        ExprKind.DoubleLiteral -> "Double"
+        ExprKind.BoolLiteral -> "Bool"
+        ExprKind.StringLiteral, ExprKind.StringTemplate -> "String"
+        ExprKind.Unary -> {
+            val operand = expr.operand
+            if (operand == null) {
+                ""
+            } else {
+                val operandType = exprTypeName(operand, ctx)
+                if (expr.op == TokenKind.Minus && isNumericTypeName(operandType)) {
+                    operandType
+                } else if (expr.op == TokenKind.Tilde && operandType == "Int") {
+                    "Int"
+                } else if (expr.op == TokenKind.Bang && operandType == "Bool") {
+                    "Bool"
+                } else {
+                    ""
+                }
+            }
+        }
+        ExprKind.Binary -> {
+            val left = expr.left
+            val right = expr.right
+            if (left == null || right == null) {
+                ""
+            } else {
+                val leftType = exprTypeName(left, ctx)
+                val rightType = exprTypeName(right, ctx)
+                val bothNumeric = isNumericTypeName(leftType) && isNumericTypeName(rightType)
+                val anyDouble = leftType == "Double" || rightType == "Double"
+                when (expr.op) {
+                    TokenKind.Plus -> {
+                        if (leftType == "String" || rightType == "String") {
+                            "String"
+                        } else if (bothNumeric) {
+                            if (anyDouble) "Double" else "Int"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.Minus, TokenKind.Star, TokenKind.Slash, TokenKind.Percent -> {
+                        if (bothNumeric) {
+                            if (anyDouble) "Double" else "Int"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.Amp, TokenKind.Pipe, TokenKind.Caret, TokenKind.ShiftLeft, TokenKind.ShiftRight -> {
+                        if (leftType == "Int" && rightType == "Int") {
+                            "Int"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.Less, TokenKind.LessEq, TokenKind.Greater, TokenKind.GreaterEq -> {
+                        if (bothNumeric) {
+                            "Bool"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.EqEq, TokenKind.BangEq -> {
+                        if (bothNumeric || (leftType == "Bool" && rightType == "Bool") || (leftType == "String" && rightType == "String")) {
+                            "Bool"
+                        } else {
+                            ""
+                        }
+                    }
+                    TokenKind.AndAnd, TokenKind.OrOr -> {
+                        if (leftType == "Bool" && rightType == "Bool") {
+                            "Bool"
+                        } else {
+                            ""
+                        }
+                    }
+                    else -> ""
+                }
+            }
+        }
+        ExprKind.Identifier -> {
+            val localType = ctx.findLocalType(expr.name)
+            if (localType != "") {
+                return localType
+            }
+            if (expr.name == "this" && ctx.currentType != "") {
+                return ctx.currentType
+            }
+            val paramType = ctx.findParamType(expr.name)
+            if (paramType != "") {
+                return paramType
+            }
+            if (ctx.currentType != "") {
+                val structDecl = findStruct(ctx.currentType, ctx.structs)
+                if (structDecl != null) {
+                    val field = findField(structDecl, expr.name)
+                    if (field != null) {
+                        return field.ty.label()
+                    }
+                }
+            }
+            ""
+        }
+        ExprKind.Call -> {
+            val receiver = expr.receiver
+            if (receiver != null) {
+                val receiverType = exprTypeName(receiver, ctx)
+                if (receiverType != "") {
+                    val sig = ctx.functions.get("${receiverType}_${expr.name}")
+                    if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType || sig.returnType.kind == IrTypeKind.BoolType || sig.returnType.kind == IrTypeKind.DoubleType)) {
+                        return sig.returnType.label()
+                    }
+                    val contractDecl = findContract(receiverType, ctx.contracts)
+                    if (contractDecl != null) {
+                        val method = findContractMethod(contractDecl, expr.name)
+                        if (method != null && (method.returnType.kind == IrTypeKind.NamedType || method.returnType.kind == IrTypeKind.ContractType || method.returnType.kind == IrTypeKind.UnionType || method.returnType.kind == IrTypeKind.StringType || method.returnType.kind == IrTypeKind.IntType || method.returnType.kind == IrTypeKind.BoolType || method.returnType.kind == IrTypeKind.DoubleType)) {
+                            return method.returnType.label()
+                        }
+                    }
+                }
+                ""
+            } else {
+                val sig = ctx.functions.get(expr.name)
+                if (sig != null && (sig.returnType.kind == IrTypeKind.NamedType || sig.returnType.kind == IrTypeKind.ContractType || sig.returnType.kind == IrTypeKind.UnionType || sig.returnType.kind == IrTypeKind.StringType || sig.returnType.kind == IrTypeKind.IntType || sig.returnType.kind == IrTypeKind.BoolType || sig.returnType.kind == IrTypeKind.DoubleType)) {
+                    sig.returnType.label()
+                } else {
+                    ""
+                }
+            }
+        }
+        ExprKind.Member -> {
+            val receiver = expr.receiver
+            if (receiver == null) {
+                ""
+            } else {
+                if (receiver.kind == ExprKind.Identifier) {
+                    for (ctx.enums) { enumDecl ->
+                        if (enumDecl.name == receiver.name && enumDecl.variants.contains(expr.name)) {
+                            return enumDecl.name
+                        }
+                    }
+                }
+                val receiverType = exprTypeName(receiver, ctx)
+                if (receiverType == "") {
+                    ""
+                } else if (receiverType == "String") {
+                    if (expr.name == "length" || expr.name == "len") {
+                        "Int"
+                    } else {
+                        ""
+                    }
+                } else {
+                    val structDecl = findStruct(receiverType, ctx.structs)
+                    if (structDecl == null) {
+                        ""
+                    } else {
+                        val field = findField(structDecl, expr.name)
+                        if (field != null) {
+                            field.ty.label()
+                        } else {
+                            ""
+                        }
+                    }
+                }
+            }
+        }
+        ExprKind.Cast -> expr.name
+        ExprKind.When -> {
+            for (expr.arms) { arm ->
+                val armExpr = arm.expr
+                if (armExpr != null) {
+                    val armType = exprTypeName(armExpr, ctx)
+                    if (armType != "") {
+                        return armType
+                    }
+                } else {
+                    val statements = arm.statements
+                    if (statements.size() > 0) {
+                        val last = statements.get(statements.size() - 1)
+                        if (last.kind == StmtKind.Expression) {
+                            val lastExpr = last.expr
+                            if (lastExpr != null) {
+                                val lastType = exprTypeName(lastExpr, ctx)
+                                if (lastType != "") {
+                                    return lastType
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ""
+        }
+        else -> ""
+    }
+}

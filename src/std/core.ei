@@ -9,7 +9,7 @@ lib Standard {
     fun atof(nptr: Pointer): Double
  
     @Alias("malloc")
-    fun malloc(size: Int): Pointer
+    fun malloc(size: Int): Pointer?
 
     @Alias("free")
     fun free(ptr: Pointer): Void
@@ -41,7 +41,7 @@ lib NativeString {
     @Alias("eiwa_strcmp")
     fun strcmp(s1: Pointer, s2: Pointer): Int
 
-    fun strstr(haystack: Pointer, needle: Pointer): Pointer
+    fun strstr(haystack: Pointer, needle: Pointer): Pointer?
 
     fun strcpy(dest: Pointer, src: Pointer): Pointer
 
@@ -304,11 +304,7 @@ type StringBuilder(var cap: Int = 32, var buf: Pointer = Standard.gcMallocAtomic
             while (newCap < need) {
                 newCap = newCap * 2
             }
-            if (this.buf == null) {
-                this.buf = Standard.gcMallocAtomic(newCap)
-            } else {
-                this.buf = Standard.gcRealloc(this.buf, newCap)
-            }
+            this.buf = Standard.gcRealloc(this.buf, newCap)
             this.cap = newCap
         }
     }

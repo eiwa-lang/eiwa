@@ -1,0 +1,988 @@
+import { CompilerError } from ".src.support.diagnostics"
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { lowerProgram } from ".src.ir.lower"
+import {
+    IrExprKind,
+    IrOperator,
+    IrStmtKind,
+    boolIrType,
+    doubleIrType,
+    intIrType,
+    stringIrType
+} from ".src.ir.module"
+
+fun expectLowerError(source: String, expectedFragment: String): Void {
+    var caught = false
+    var message = ""
+    try {
+        lowerProgram(parse(source))
+    } catch (e: CompilerError) {
+        caught = true
+        message = e.message()
+    }
+    assert(caught)
+    assert(message.indexOf(expectedFragment) >= 0)
+}
+
+test "selfhost ir: lowers Int arithmetic and bitwise functions" {
+    val module = lowerProgram(parse("fun GoldenAdd(a: Int, b: Int): Int = a + b\nfun GoldenBits(a: Int, b: Int): Int {\nreturn ((a & b) | (a << 2)) ^ (b >> 1)\n}\nfun GoldenNot(a: Int): Int = ~a"))
+    assert(module.functions.size() == 3)
+
+    val add = module.functions.get(0)
+    assert(add.name == "GoldenAdd")
+    assert(add.paramTypes.size() == 2)
+    assert(add.paramTypes.get(0) == intIrType())
+    assert(add.paramTypes.get(1) == intIrType())
+    assert(add.returnType == intIrType())
+    assert(add.body.size() == 1)
+    val addReturn = add.body.get(0)
+    assert(addReturn.kind == IrStmtKind.Return)
+    val addValue = addReturn.value
+    if (addValue != null) {
+        assert(addValue.kind == IrExprKind.Binary)
+        assert(addValue.op == IrOperator.Add)
+        val left = addValue.left
+        val right = addValue.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.Param)
+            assert(left.paramIndex == 0)
+            assert(right.kind == IrExprKind.Param)
+            assert(right.paramIndex == 1)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val bits = module.functions.get(1)
+    val bitsReturn = bits.body.get(0)
+    val bitsValue = bitsReturn.value
+    if (bitsValue != null) {
+        assert(bitsValue.kind == IrExprKind.Binary)
+        assert(bitsValue.op == IrOperator.BitXor)
+    } else {
+        assert(false)
+    }
+    assert(bits.paramTypes.size() == 2)
+
+    val notFn = module.functions.get(2)
+    assert(notFn.name == "GoldenNot")
+    assert(notFn.paramTypes.size() == 1)
+    val notReturn = notFn.body.get(0)
+    val notValue = notReturn.value
+    if (notValue != null) {
+        assert(notValue.kind == IrExprKind.Unary)
+        assert(notValue.op == IrOperator.BitNot)
+        val operand = notValue.operand
+        if (operand != null) {
+            assert(operand.kind == IrExprKind.Param)
+            assert(operand.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers statements and control flow" {
+    val module = lowerProgram(parse("fun GoldenSumTo(n: Int): Int {\nvar total = 0\nvar i = 0\nwhile (i < n) {\nif (i % 2 == 0) {\ntotal = total + i\n} else {\ntotal = total - 1\n}\ni = i + 1\n}\nreturn total\n}"))
+    val fn = module.functions.get(0)
+    assert(fn.name == "GoldenSumTo")
+    assert(fn.body.size() == 4)
+
+    val totalDecl = fn.body.get(0)
+    assert(totalDecl.kind == IrStmtKind.VarDecl)
+    assert(totalDecl.name == "total")
+    assert(totalDecl.localIndex == 0)
+    val iDecl = fn.body.get(1)
+    assert(iDecl.kind == IrStmtKind.VarDecl)
+    assert(iDecl.name == "i")
+    assert(iDecl.localIndex == 1)
+
+    val loop = fn.body.get(2)
+    assert(loop.kind == IrStmtKind.While)
+    val condition = loop.condition
+    if (condition != null) {
+        assert(condition.kind == IrExprKind.Binary)
+        assert(condition.op == IrOperator.Lt)
+        val left = condition.left
+        val right = condition.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.Local)
+            assert(left.localIndex == 1)
+            assert(right.kind == IrExprKind.Param)
+            assert(right.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    assert(loop.body.size() == 2)
+    val branch = loop.body.get(0)
+    assert(branch.kind == IrStmtKind.If)
+    val branchCondition = branch.condition
+    if (branchCondition != null) {
+        assert(branchCondition.kind == IrExprKind.Binary)
+        assert(branchCondition.op == IrOperator.Eq)
+    } else {
+        assert(false)
+    }
+    assert(branch.body.size() == 1)
+    val thenAssign = branch.body.get(0)
+    assert(thenAssign.kind == IrStmtKind.Assign)
+    assert(thenAssign.localIndex == 0)
+    val thenValue = thenAssign.value
+    if (thenValue != null) {
+        assert(thenValue.kind == IrExprKind.Binary)
+        assert(thenValue.op == IrOperator.Add)
+    } else {
+        assert(false)
+    }
+    assert(branch.elseBody.size() == 1)
+    val elseAssign = branch.elseBody.get(0)
+    assert(elseAssign.kind == IrStmtKind.Assign)
+    assert(elseAssign.localIndex == 0)
+    val elseValue = elseAssign.value
+    if (elseValue != null) {
+        assert(elseValue.kind == IrExprKind.Binary)
+        assert(elseValue.op == IrOperator.Sub)
+    } else {
+        assert(false)
+    }
+
+    val step = loop.body.get(1)
+    assert(step.kind == IrStmtKind.Assign)
+    assert(step.localIndex == 1)
+    val stepValue = step.value
+    if (stepValue != null) {
+        assert(stepValue.kind == IrExprKind.Binary)
+        assert(stepValue.op == IrOperator.Add)
+    } else {
+        assert(false)
+    }
+
+    val ret = fn.body.get(3)
+    assert(ret.kind == IrStmtKind.Return)
+    val retValue = ret.value
+    if (retValue != null) {
+        assert(retValue.kind == IrExprKind.Local)
+        assert(retValue.localIndex == 0)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: resolves and lowers same-module calls" {
+    val module = lowerProgram(parse("fun add(a: Int, b: Int): Int = a + b\nfun twice(x: Int): Int = add(x, x)\nfun caller(x: Int): Int = helper(x)\nfun helper(x: Int): Int = x + 1\nfun loop(x: Int): Int = loop(x)\nfun zero(): Int = 7\nfun callZero(): Int = zero()"))
+    assert(module.functions.size() == 7)
+    val twice = module.functions.get(1)
+    val ret = twice.body.get(0)
+    assert(ret.kind == IrStmtKind.Return)
+    val call = ret.value
+    if (call != null) {
+        assert(call.kind == IrExprKind.Call)
+        assert(call.callName == "add_Int_Int")
+        assert(call.args.size() == 2)
+        val firstArg = call.args.get(0)
+        val secondArg = call.args.get(1)
+        assert(firstArg.kind == IrExprKind.Param)
+        assert(firstArg.paramIndex == 0)
+        assert(secondArg.kind == IrExprKind.Param)
+        assert(secondArg.paramIndex == 0)
+    } else {
+        assert(false)
+    }
+    val callerRet = module.functions.get(2).body.get(0)
+    val forwardCall = callerRet.value
+    if (forwardCall != null) {
+        assert(forwardCall.kind == IrExprKind.Call)
+        assert(forwardCall.callName == "helper_Int")
+        assert(forwardCall.args.size() == 1)
+        assert(forwardCall.args.get(0).kind == IrExprKind.Param)
+    } else {
+        assert(false)
+    }
+    val loopRet = module.functions.get(4).body.get(0)
+    val recursiveCall = loopRet.value
+    if (recursiveCall != null) {
+        assert(recursiveCall.kind == IrExprKind.Call)
+        assert(recursiveCall.callName == "loop_Int")
+        assert(recursiveCall.args.size() == 1)
+    } else {
+        assert(false)
+    }
+    val zeroRet = module.functions.get(5).body.get(0)
+    val zeroValue = zeroRet.value
+    if (zeroValue != null) {
+        assert(zeroValue.kind == IrExprKind.IntLiteral)
+        assert(zeroValue.intValue == 7)
+    } else {
+        assert(false)
+    }
+    val zeroCallRet = module.functions.get(6).body.get(0)
+    val zeroCall = zeroCallRet.value
+    if (zeroCall != null) {
+        assert(zeroCall.kind == IrExprKind.Call)
+        assert(zeroCall.callName == "zero")
+        assert(zeroCall.args.size() == 0)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers when expressions and statements" {
+    val module = lowerProgram(parse("fun choose(x: Int): Int {\nreturn when (x) {\n1, 2 -> x + 1\nelse -> {\nval y = x - 1\ny\n}\n}\n}\nfun classify(n: Int): Int {\nvar out = 0\nwhen {\nn < 0 -> {\nout = n - 1\n}\nelse -> {\nout = n\n}\n}\nreturn out\n}"))
+    assert(module.functions.size() == 2)
+
+    val choose = module.functions.get(0)
+    val ret = choose.body.get(0)
+    assert(ret.kind == IrStmtKind.Return)
+    val whenExpr = ret.value
+    if (whenExpr != null) {
+        assert(whenExpr.kind == IrExprKind.When)
+        val subject = whenExpr.subject
+        if (subject != null) {
+            assert(subject.kind == IrExprKind.Param)
+            assert(subject.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+        assert(whenExpr.arms.size() == 2)
+        val firstArm = whenExpr.arms.get(0)
+        assert(firstArm.isElse == false)
+        assert(firstArm.conditions.size() == 2)
+        assert(firstArm.body.size() == 0)
+        val firstResult = firstArm.result
+        if (firstResult != null) {
+            assert(firstResult.kind == IrExprKind.Binary)
+            assert(firstResult.op == IrOperator.Add)
+        } else {
+            assert(false)
+        }
+        val elseArm = whenExpr.arms.get(1)
+        assert(elseArm.isElse == true)
+        assert(elseArm.body.size() == 1)
+        assert(elseArm.body.get(0).kind == IrStmtKind.VarDecl)
+        val elseResult = elseArm.result
+        if (elseResult != null) {
+            assert(elseResult.kind == IrExprKind.Local)
+            assert(elseResult.localIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val classify = module.functions.get(1)
+    assert(classify.body.size() == 3)
+    val whenStmt = classify.body.get(1)
+    assert(whenStmt.kind == IrStmtKind.When)
+    assert(whenStmt.subject == null)
+    assert(whenStmt.arms.size() == 2)
+    val condArm = whenStmt.arms.get(0)
+    assert(condArm.conditions.size() == 1)
+    assert(condArm.conditions.get(0).kind == IrExprKind.Binary)
+    assert(condArm.conditions.get(0).op == IrOperator.Lt)
+    assert(condArm.body.size() == 1)
+    assert(condArm.body.get(0).kind == IrStmtKind.Assign)
+    assert(whenStmt.arms.get(1).isElse == true)
+    assert(whenStmt.arms.get(1).body.size() == 1)
+}
+
+test "selfhost ir: lowers enum declarations and variant matching" {
+    val module = lowerProgram(parse("enum GoldenMode { FAST, SAFE, OFF }\nfun GoldenModeBonus(mode: GoldenMode): Int {\nreturn when (mode) {\nGoldenMode.FAST -> 3\nGoldenMode.SAFE -> 2\nGoldenMode.OFF -> 0\nelse -> 1\n}\n}"))
+    assert(module.enums.size() == 1)
+    val enumDecl = module.enums.get(0)
+    assert(enumDecl.name == "GoldenMode")
+    assert(enumDecl.variants.size() == 3)
+    assert(enumDecl.variants.get(0) == "FAST")
+    assert(enumDecl.variants.get(1) == "SAFE")
+    assert(enumDecl.variants.get(2) == "OFF")
+    val fn = module.functions.get(0)
+    assert(fn.name == "GoldenModeBonus")
+    assert(fn.paramTypes.size() == 1)
+    assert(fn.paramTypes.get(0).label() == "GoldenMode")
+    assert(fn.returnType.label() == "Int")
+    val ret = fn.body.get(0)
+    assert(ret.kind == IrStmtKind.Return)
+    val whenExpr = ret.value
+    if (whenExpr != null) {
+        assert(whenExpr.kind == IrExprKind.When)
+        val subject = whenExpr.subject
+        if (subject != null) {
+            assert(subject.kind == IrExprKind.Param)
+            assert(subject.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+        assert(whenExpr.arms.size() == 4)
+        val firstArm = whenExpr.arms.get(0)
+        assert(firstArm.conditions.size() == 1)
+        val firstCond = firstArm.conditions.get(0)
+        assert(firstCond.kind == IrExprKind.EnumVariant)
+        assert(firstCond.enumName == "GoldenMode")
+        assert(firstCond.variantName == "FAST")
+        val firstResult = firstArm.result
+        if (firstResult != null) {
+            assert(firstResult.kind == IrExprKind.IntLiteral)
+            assert(firstResult.intValue == 3)
+        } else {
+            assert(false)
+        }
+        assert(whenExpr.arms.get(3).isElse == true)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers type declarations, constructors and methods" {
+    val module = lowerProgram(parse("type GoldenPoint(val x: Int, val y: Int) {\nfun sum(): Int = x + y\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}\nfun total(p: GoldenPoint): Int = p.sum()\nfun getX(p: GoldenPoint): Int = p.x"))
+    assert(module.structs.size() == 1)
+    val structDecl = module.structs.get(0)
+    assert(structDecl.name == "GoldenPoint")
+    assert(structDecl.fields.size() == 2)
+    assert(structDecl.fields.get(0).name == "x")
+    assert(structDecl.fields.get(0).ty.label() == "Int")
+    assert(structDecl.fields.get(1).name == "y")
+    assert(module.functions.size() == 4)
+
+    val sum = module.functions.get(0)
+    assert(sum.name == "GoldenPoint_sum")
+    assert(sum.mangle == false)
+    assert(sum.paramTypes.size() == 1)
+    assert(sum.paramTypes.get(0).label() == "GoldenPoint")
+    assert(sum.returnType.label() == "Int")
+    val sumRet = sum.body.get(0)
+    assert(sumRet.kind == IrStmtKind.Return)
+    val sumValue = sumRet.value
+    if (sumValue != null) {
+        assert(sumValue.kind == IrExprKind.Binary)
+        assert(sumValue.op == IrOperator.Add)
+        val left = sumValue.left
+        val right = sumValue.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.FieldAccess)
+            assert(left.fieldName == "x")
+            assert(left.fieldIndex == 0)
+            assert(left.structName == "GoldenPoint")
+            assert(right.kind == IrExprKind.FieldAccess)
+            assert(right.fieldName == "y")
+            assert(right.fieldIndex == 1)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val scaled = module.functions.get(1)
+    assert(scaled.name == "GoldenPoint_scaled")
+    assert(scaled.mangle == false)
+    assert(scaled.paramTypes.size() == 2)
+    assert(scaled.paramTypes.get(0).label() == "GoldenPoint")
+    assert(scaled.paramTypes.get(1).label() == "Int")
+    assert(scaled.returnType.label() == "GoldenPoint")
+    val scaledRet = scaled.body.get(0)
+    val scaledValue = scaledRet.value
+    if (scaledValue != null) {
+        assert(scaledValue.kind == IrExprKind.Call)
+        assert(scaledValue.callName == "GoldenPoint")
+        assert(scaledValue.args.size() == 2)
+        val firstArg = scaledValue.args.get(0)
+        assert(firstArg.kind == IrExprKind.Binary)
+        assert(firstArg.op == IrOperator.Mul)
+        val xAccess = firstArg.left
+        val kParam = firstArg.right
+        if (xAccess != null && kParam != null) {
+            assert(xAccess.kind == IrExprKind.FieldAccess)
+            assert(xAccess.fieldName == "x")
+            assert(kParam.kind == IrExprKind.Param)
+            assert(kParam.paramIndex == 1)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val total = module.functions.get(2)
+    assert(total.name == "total")
+    assert(total.paramTypes.get(0).label() == "GoldenPoint")
+    val totalRet = total.body.get(0)
+    val totalValue = totalRet.value
+    if (totalValue != null) {
+        assert(totalValue.kind == IrExprKind.Call)
+        assert(totalValue.callName == "GoldenPoint_sum")
+        assert(totalValue.args.size() == 1)
+        assert(totalValue.args.get(0).kind == IrExprKind.Param)
+    } else {
+        assert(false)
+    }
+
+    val getX = module.functions.get(3)
+    val getXRet = getX.body.get(0)
+    val getXValue = getXRet.value
+    if (getXValue != null) {
+        assert(getXValue.kind == IrExprKind.FieldAccess)
+        assert(getXValue.fieldName == "x")
+        assert(getXValue.fieldIndex == 0)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers method scope, sibling calls and field assignment" {
+    val module = lowerProgram(parse("type P(val x: Int) {\nfun a(): Int = x\nfun b(): Int = a()\n}\ntype Counter(var n: Int) {\nfun inc(): Int {\nn = n + 1\nreturn n\n}\n}"))
+    assert(module.functions.size() == 3)
+    val sibling = module.functions.get(1)
+    assert(sibling.name == "P_b")
+    val siblingRet = sibling.body.get(0)
+    val siblingCall = siblingRet.value
+    if (siblingCall != null) {
+        assert(siblingCall.kind == IrExprKind.Call)
+        assert(siblingCall.callName == "P_a")
+        assert(siblingCall.args.size() == 1)
+        assert(siblingCall.args.get(0).kind == IrExprKind.Param)
+        assert(siblingCall.args.get(0).paramIndex == 0)
+    } else {
+        assert(false)
+    }
+
+    val inc = module.functions.get(2)
+    assert(inc.name == "Counter_inc")
+    assert(inc.body.size() == 2)
+    val assign = inc.body.get(0)
+    assert(assign.kind == IrStmtKind.FieldAssign)
+    assert(assign.structName == "Counter")
+    assert(assign.fieldName == "n")
+    assert(assign.fieldIndex == 0)
+    val assignValue = assign.value
+    if (assignValue != null) {
+        assert(assignValue.kind == IrExprKind.Binary)
+        assert(assignValue.op == IrOperator.Add)
+        val left = assignValue.left
+        if (left != null) {
+            assert(left.kind == IrExprKind.FieldAccess)
+            assert(left.fieldName == "n")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val incRet = inc.body.get(1)
+    assert(incRet.kind == IrStmtKind.Return)
+    val incValue = incRet.value
+    if (incValue != null) {
+        assert(incValue.kind == IrExprKind.FieldAccess)
+        assert(incValue.fieldName == "n")
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: rejects unsupported functions and expressions" {
+    expectLowerError("fun f(a: UnknownType): Int = 1", "only supports Int")
+    expectLowerError("fun f(): Int = [1]", "unsupported expression")
+    expectLowerError("fun f(a: Bool): Bool = -a", "unsupported unary operator")
+    expectLowerError("fun f(a: Int): Int {\nfor (a) { it }\nreturn a\n}", "unsupported statement")
+    expectLowerError("fun f(a: Int): Int = missing", "unknown local or parameter")
+    expectLowerError("fun f(a: Int): Int {\nif (a) {\nreturn 1\n}\nreturn 2\n}", "if condition must be Bool")
+    expectLowerError("fun f(a: Int): Int {\nwhile (a) {\nreturn 1\n}\nreturn 2\n}", "while condition must be Bool")
+    expectLowerError("fun f(): Int = missing()", "unknown function 'missing'")
+    expectLowerError("fun add(a: Int, b: Int): Int = a + b\nfun f(): Int = add(1)", "expects 2 argument(s), got 1")
+    expectLowerError("fun f(x: Int): Int = x.abs()", "method calls are not supported")
+    expectLowerError("type P(val x: Missing)\nfun f(): Int = 1", "unknown type 'Missing'")
+    expectLowerError("type P(val x: Int)\nfun f(p: P): Int = p.y", "unknown field 'y' on 'P'")
+    expectLowerError("type P(val x: Int) {\nfun sum(): Int = x\n}\nfun f(p: P): Int = p.missing()", "unknown method 'missing' on 'P'")
+    expectLowerError("fun f(x: Int): Int = when (x) {\n1 -> 2\n}", "when expression requires an else arm")
+    expectLowerError("fun f(x: Int): Int = when (x) {\nelse -> 1\n1 -> 2\n}", "when else arm must be last")
+    expectLowerError("fun f(x: Int): Int = when (x) {\n}\n", "when requires at least one arm")
+    expectLowerError("fun f(x: Int): Int {\nwhen {\nx -> {\nreturn 1\n}\n}\nreturn 0\n}", "when condition must be Bool")
+    expectLowerError("import { Foo } from \"std.core\"\nfun f(): Int = 1", "imports")
+    expectLowerError("enum Mode { A }\nfun f(m: Mode): Int = when (m) {\nMode.B -> 1\nelse -> 2\n}", "unknown enum variant 'Mode.B'")
+    expectLowerError("fun f(): Int = 1\ninit {\nval x = 1\n}", "init blocks")
+    expectLowerError("fun f(): Int = 1\ntest \"t\" {\n1\n}", "test blocks")
+}
+
+test "selfhost ir: lowers contracts, vtables and virtual dispatch" {
+    val module = lowerProgram(parse("contract GoldenShape {\nfun goldenArea(): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\n}\ntype GoldenTri(val b: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = (b * h) / 2\n}\nfun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()\nfun call(): Int = GoldenTotal(GoldenRect(2, 3), GoldenTri(4, 5))\nfun upcast(): GoldenShape = GoldenRect(1, 2)\nfun localUpcast(): Int {\nval s: GoldenShape = GoldenRect(3, 4)\nreturn s.goldenArea()\n}"))
+    assert(module.contracts.size() == 1)
+    val contractDecl = module.contracts.get(0)
+    assert(contractDecl.name == "GoldenShape")
+    assert(contractDecl.methods.size() == 1)
+    assert(contractDecl.methods.get(0).name == "goldenArea")
+    assert(contractDecl.methods.get(0).paramTypes.size() == 0)
+    assert(contractDecl.methods.get(0).returnType.label() == "Int")
+
+    assert(module.vtables.size() == 2)
+    val rectVtable = module.vtables.get(0)
+    assert(rectVtable.typeName == "GoldenRect")
+    assert(rectVtable.contractName == "GoldenShape")
+    assert(rectVtable.methodNames.size() == 1)
+    assert(rectVtable.methodNames.get(0) == "goldenArea")
+    assert(module.vtables.get(1).typeName == "GoldenTri")
+
+    assert(module.functions.size() == 6)
+    val total = module.functions.get(2)
+    assert(total.name == "GoldenTotal")
+    assert(total.paramTypes.size() == 2)
+    assert(total.paramTypes.get(0).label() == "GoldenShape")
+    assert(total.paramTypes.get(1).label() == "GoldenShape")
+    val totalRet = total.body.get(0)
+    val totalValue = totalRet.value
+    if (totalValue != null) {
+        assert(totalValue.kind == IrExprKind.Binary)
+        val left = totalValue.left
+        val right = totalValue.right
+        if (left != null && right != null) {
+            assert(left.kind == IrExprKind.VirtualCall)
+            assert(left.contractName == "GoldenShape")
+            assert(left.methodName == "goldenArea")
+            assert(left.methodIndex == 0)
+            assert(left.returnType.label() == "Int")
+            val leftReceiver = left.receiver
+            if (leftReceiver != null) {
+                assert(leftReceiver.kind == IrExprKind.Param)
+                assert(leftReceiver.paramIndex == 0)
+            } else {
+                assert(false)
+            }
+            assert(right.kind == IrExprKind.VirtualCall)
+            val rightReceiver = right.receiver
+            if (rightReceiver != null) {
+                assert(rightReceiver.paramIndex == 1)
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val call = module.functions.get(3)
+    val callRet = call.body.get(0)
+    val callValue = callRet.value
+    if (callValue != null) {
+        assert(callValue.kind == IrExprKind.Call)
+        assert(callValue.callName == "GoldenTotal_GoldenShape_GoldenShape")
+        assert(callValue.args.size() == 2)
+        val firstArg = callValue.args.get(0)
+        assert(firstArg.kind == IrExprKind.CoerceToContract)
+        assert(firstArg.concreteTypeName == "GoldenRect")
+        assert(firstArg.contractName == "GoldenShape")
+        val firstOperand = firstArg.operand
+        if (firstOperand != null) {
+            assert(firstOperand.kind == IrExprKind.Call)
+            assert(firstOperand.callName == "GoldenRect")
+        } else {
+            assert(false)
+        }
+        val secondArg = callValue.args.get(1)
+        assert(secondArg.kind == IrExprKind.CoerceToContract)
+        assert(secondArg.concreteTypeName == "GoldenTri")
+    } else {
+        assert(false)
+    }
+
+    val upcast = module.functions.get(4)
+    val upcastRet = upcast.body.get(0)
+    val upcastValue = upcastRet.value
+    if (upcastValue != null) {
+        assert(upcastValue.kind == IrExprKind.CoerceToContract)
+        assert(upcastValue.concreteTypeName == "GoldenRect")
+        assert(upcastValue.contractName == "GoldenShape")
+    } else {
+        assert(false)
+    }
+
+    val localUpcast = module.functions.get(5)
+    val decl = localUpcast.body.get(0)
+    assert(decl.kind == IrStmtKind.VarDecl)
+    val declValue = decl.value
+    if (declValue != null) {
+        assert(declValue.kind == IrExprKind.CoerceToContract)
+    } else {
+        assert(false)
+    }
+
+    expectLowerError("type P(val x: Int) : Missing {\nimplement fun f(): Int = x\n}\nfun g(): Int = 1", "unknown contract 'Missing'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun other(): Int = x\n}\nfun g(): Int = 1", "must implement contract method 'Shape.area'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.missing()", "unknown method 'missing' on 'Shape'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\ntype Other(val x: Int)\nfun f(s: Shape): Int = s.area()\nfun g(o: Other): Int = f(o)", "does not implement contract 'Shape'")
+    expectLowerError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.area(1)", "expects 0 argument(s), got 1")
+}
+
+
+test "selfhost ir: lowers when expressions with contract and named types" {
+    val contractModule = lowerProgram(parse("contract Shape {\nfun area(): Int\n}\ntype Rect(val w: Int) : Shape {\nimplement fun area(): Int = w\n}\nfun make(x: Int): Shape = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}"))
+    assert(contractModule.functions.size() == 2)
+    val makeFn = contractModule.functions.get(1)
+    assert(makeFn.name == "make")
+    assert(makeFn.returnType.label() == "Shape")
+    val makeRet = makeFn.body.get(0)
+    val whenExpr = makeRet.value
+    if (whenExpr != null) {
+        assert(whenExpr.kind == IrExprKind.When)
+        assert(whenExpr.returnType.label() == "Shape")
+        assert(whenExpr.arms.size() == 2)
+        val firstResult = whenExpr.arms.get(0).result
+        if (firstResult != null) {
+            assert(firstResult.kind == IrExprKind.CoerceToContract)
+            assert(firstResult.concreteTypeName == "Rect")
+            assert(firstResult.contractName == "Shape")
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val namedModule = lowerProgram(parse("type Rect(val w: Int)\nfun make(x: Int): Rect = when (x) {\n1 -> Rect(1)\nelse -> Rect(2)\n}"))
+    assert(namedModule.functions.size() == 1)
+    val namedFn = namedModule.functions.get(0)
+    assert(namedFn.name == "make")
+    assert(namedFn.returnType.label() == "Rect")
+    val namedRet = namedFn.body.get(0)
+    val namedWhen = namedRet.value
+    if (namedWhen != null) {
+        assert(namedWhen.kind == IrExprKind.When)
+        assert(namedWhen.returnType.label() == "Rect")
+    } else {
+        assert(false)
+    }
+}
+
+
+test "selfhost ir: lowers union types, descriptors and is/as patterns" {
+    val module = lowerProgram(parse("type GoldenCircle(val r: Int)\ntype GoldenSquare(val s: Int)\nfun GoldenArea(v: GoldenCircle | GoldenSquare): Int {\nreturn when (v) {\nis GoldenCircle -> (v as GoldenCircle).r * 3\nis GoldenSquare -> (v as GoldenSquare).s * 4\n}\n}\nfun call(): Int = GoldenArea(GoldenSquare(4))"))
+    assert(module.descriptors.size() == 2)
+    assert(module.descriptors.get(0).typeName == "GoldenCircle")
+    assert(module.descriptors.get(0).tag == 76607514051630556)
+    assert(module.descriptors.get(1).typeName == "GoldenSquare")
+    assert(module.descriptors.get(1).tag == -6575724488685379832)
+    assert(module.functions.size() == 2)
+    val area = module.functions.get(0)
+    assert(area.name == "GoldenArea")
+    assert(area.paramTypes.size() == 1)
+    assert(area.paramTypes.get(0).label() == "GoldenCircle_or_GoldenSquare")
+    val ret = area.body.get(0)
+    val whenValue = ret.value
+    if (whenValue != null) {
+        assert(whenValue.kind == IrExprKind.When)
+        assert(whenValue.arms.size() == 2)
+        val firstArm = whenValue.arms.get(0)
+        assert(firstArm.conditions.size() == 1)
+        assert(firstArm.conditions.get(0).kind == IrExprKind.IsType)
+        assert(firstArm.conditions.get(0).typeName == "GoldenCircle")
+        val armResult = firstArm.result
+        if (armResult != null) {
+            assert(armResult.kind == IrExprKind.Binary)
+            val left = armResult.left
+            if (left != null) {
+                assert(left.kind == IrExprKind.FieldAccess)
+                assert(left.fieldName == "r")
+                val receiver = left.receiver
+                if (receiver != null) {
+                    assert(receiver.kind == IrExprKind.CastUnion)
+                    assert(receiver.typeName == "GoldenCircle")
+                    val operand = receiver.operand
+                    if (operand != null) {
+                        assert(operand.kind == IrExprKind.Param)
+                        assert(operand.paramIndex == 0)
+                    } else {
+                        assert(false)
+                    }
+                } else {
+                    assert(false)
+                }
+            } else {
+                assert(false)
+            }
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+
+    val call = module.functions.get(1)
+    val callRet = call.body.get(0)
+    val callValue = callRet.value
+    if (callValue != null) {
+        assert(callValue.kind == IrExprKind.Call)
+        assert(callValue.callName == "GoldenArea_GoldenCircle_or_GoldenSquare")
+        assert(callValue.args.size() == 1)
+        val arg = callValue.args.get(0)
+        assert(arg.kind == IrExprKind.CoerceToUnion)
+        assert(arg.concreteTypeName == "GoldenSquare")
+        assert(arg.typeName == "GoldenCircle | GoldenSquare")
+    } else {
+        assert(false)
+    }
+
+    expectLowerError("type A(val x: Int)\nfun f(v: A | Missing): Int = 1", "unknown union member type 'Missing'")
+    expectLowerError("contract C {\nfun area(): Int\n}\ntype A(val x: Int)\nfun f(v: A | C): Int = 1", "contract 'C' cannot be a union member")
+
+    val enumModule = lowerProgram(parse("enum E { A }\ntype T(val x: Int)\nfun f(v: E | T): Int = 1\nfun g(): Int = f(E.A)"))
+    assert(enumModule.functions.size() == 2)
+    val enumCall = enumModule.functions.get(1)
+    assert(enumCall.name == "g")
+    val enumCallRet = enumCall.body.get(0)
+    val enumCallValue = enumCallRet.value
+    if (enumCallValue != null) {
+        assert(enumCallValue.kind == IrExprKind.Call)
+        val enumArg = enumCallValue.args.get(0)
+        assert(enumArg.kind == IrExprKind.CoerceToUnion)
+        assert(enumArg.concreteTypeName == "E")
+    } else {
+        assert(false)
+    }
+    val negModule = lowerProgram(parse("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}"))
+    val negWhen = negModule.functions.get(0).body.get(0).value
+    if (negWhen != null) {
+        assert(negWhen.kind == IrExprKind.When)
+        assert(negWhen.arms.get(0).conditions.get(0).kind == IrExprKind.NotIsType)
+        assert(negWhen.arms.get(0).conditions.get(0).typeName == "A")
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers String literals, templates and length" {
+    val module = lowerProgram(parse("fun greet(name: String): String {\nval prefix = \"hi \"\nreturn \"\$prefix-\${name}!\"\n}\nfun size(s: String): Int = s.length"))
+    assert(module.functions.size() == 2)
+    val greet = module.functions.get(0)
+    assert(greet.paramTypes.get(0) == stringIrType())
+    assert(greet.returnType == stringIrType())
+    val retStmt = greet.body.get(1)
+    assert(retStmt.kind == IrStmtKind.Return)
+    val retValue = retStmt.value
+    if (retValue != null) {
+        assert(retValue.kind == IrExprKind.StringTemplate)
+        assert(retValue.args.size() == 4)
+        assert(retValue.args.get(0).kind == IrExprKind.Local)
+        assert(retValue.args.get(1).kind == IrExprKind.StringLiteral)
+        assert(retValue.args.get(1).text == "-")
+        assert(retValue.args.get(2).kind == IrExprKind.Param)
+        assert(retValue.args.get(3).kind == IrExprKind.StringLiteral)
+    } else {
+        assert(false)
+    }
+    val sizeFn = module.functions.get(1)
+    val sizeRet = sizeFn.body.get(0).value
+    if (sizeRet != null) {
+        assert(sizeRet.kind == IrExprKind.StringLength)
+        val operand = sizeRet.operand
+        if (operand != null) {
+            assert(operand.kind == IrExprKind.Param)
+            assert(operand.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    expectLowerError("fun bad(a: String, b: String): Int {\nif (a < b) {\nreturn 1\n}\nreturn 0\n}", "String operator is not supported yet")
+    expectLowerError("fun bad(): String = \"x\${missing}\"", "support only String, Int, Bool and Double values yet")
+
+    val extra = lowerProgram(parse("fun show(n: Int): String = \"n=\$n\"\nfun join(a: String, b: String): String = a + b\nfun joinInt(a: String, b: Int): String = a + b"))
+    assert(extra.functions.size() == 3)
+    val showRet = extra.functions.get(0).body.get(0).value
+    if (showRet != null) {
+        assert(showRet.kind == IrExprKind.StringTemplate)
+        assert(showRet.args.size() == 2)
+        assert(showRet.args.get(0).kind == IrExprKind.StringLiteral)
+        assert(showRet.args.get(0).text == "n=")
+        assert(showRet.args.get(1).kind == IrExprKind.IntToString)
+        val inner = showRet.args.get(1).operand
+        if (inner != null) {
+            assert(inner.kind == IrExprKind.Param)
+            assert(inner.paramIndex == 0)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val joinRet = extra.functions.get(1).body.get(0).value
+    if (joinRet != null) {
+        assert(joinRet.kind == IrExprKind.StringTemplate)
+        assert(joinRet.args.size() == 2)
+        assert(joinRet.args.get(0).kind == IrExprKind.Param)
+        assert(joinRet.args.get(1).kind == IrExprKind.Param)
+    } else {
+        assert(false)
+    }
+    val joinIntRet = extra.functions.get(2).body.get(0).value
+    if (joinIntRet != null) {
+        assert(joinIntRet.kind == IrExprKind.StringTemplate)
+        assert(joinIntRet.args.size() == 2)
+        assert(joinIntRet.args.get(1).kind == IrExprKind.IntToString)
+    } else {
+        assert(false)
+    }
+    val eqModule = lowerProgram(parse("fun same(a: String, b: String): Bool = a == b\nfun diff(a: String, b: String): Bool = a != b"))
+    val eqRet = eqModule.functions.get(0).body.get(0).value
+    if (eqRet != null) {
+        assert(eqRet.kind == IrExprKind.Binary)
+        assert(eqRet.op == IrOperator.StringEq)
+    } else {
+        assert(false)
+    }
+    val neRet = eqModule.functions.get(1).body.get(0).value
+    if (neRet != null) {
+        assert(neRet.kind == IrExprKind.Binary)
+        assert(neRet.op == IrOperator.StringNe)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers Bool literals, comparisons and logical operators" {
+    val module = lowerProgram(parse("fun pos(n: Int): Bool = n > 0\nfun both(a: Bool, b: Bool): Bool = a && !b\nfun pick(flag: Bool): Int {\nif (flag) {\nreturn 1\n}\nreturn 0\n}\nfun same(a: Bool, b: Bool): Int {\nif (a == b) {\nreturn 1\n}\nreturn 0\n}\nfun localSame(a: Bool, b: Bool): Int {\nval eq = a == b\nif (eq) {\nreturn 1\n}\nreturn 0\n}\nfun either(a: Bool, b: Bool): Bool = a || b"))
+    assert(module.functions.size() == 6)
+    val pos = module.functions.get(0)
+    assert(pos.returnType == boolIrType())
+    val posRet = pos.body.get(0).value
+    if (posRet != null) {
+        assert(posRet.kind == IrExprKind.Binary)
+        assert(posRet.op == IrOperator.Gt)
+    } else {
+        assert(false)
+    }
+    val both = module.functions.get(1)
+    assert(both.paramTypes.get(0) == boolIrType())
+    assert(both.paramTypes.get(1) == boolIrType())
+    assert(both.returnType == boolIrType())
+    val bothRet = both.body.get(0).value
+    if (bothRet != null) {
+        assert(bothRet.kind == IrExprKind.Binary)
+        assert(bothRet.op == IrOperator.And)
+        val right = bothRet.right
+        if (right != null) {
+            assert(right.kind == IrExprKind.Unary)
+            assert(right.op == IrOperator.BitNot)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val pickCond = module.functions.get(2).body.get(0)
+    assert(pickCond.kind == IrStmtKind.If)
+    val cond = pickCond.condition
+    if (cond != null) {
+        assert(cond.kind == IrExprKind.Param)
+        assert(cond.paramIndex == 0)
+    } else {
+        assert(false)
+    }
+    val sameCond = module.functions.get(3).body.get(0).condition
+    if (sameCond != null) {
+        assert(sameCond.kind == IrExprKind.Binary)
+        assert(sameCond.op == IrOperator.Eq)
+    } else {
+        assert(false)
+    }
+    val localSameCond = module.functions.get(4).body.get(1).condition
+    if (localSameCond != null) {
+        assert(localSameCond.kind == IrExprKind.Local)
+    } else {
+        assert(false)
+    }
+    val eitherRet = module.functions.get(5).body.get(0).value
+    if (eitherRet != null) {
+        assert(eitherRet.kind == IrExprKind.Binary)
+        assert(eitherRet.op == IrOperator.Or)
+    } else {
+        assert(false)
+    }
+    val show = lowerProgram(parse("fun show(flag: Bool): String = \"flag=\$flag\""))
+    val showRet = show.functions.get(0).body.get(0).value
+    if (showRet != null) {
+        assert(showRet.kind == IrExprKind.StringTemplate)
+        assert(showRet.args.size() == 2)
+        assert(showRet.args.get(1).kind == IrExprKind.BoolToString)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers Double literals, arithmetic and conversions" {
+    val module = lowerProgram(parse("fun lit(): Double = 3.5\nfun neg(x: Double): Double = -x\nfun mix(x: Int, y: Double): Double = x + y\nfun show(d: Double): String = \"d=\$d\"\nfun lt(x: Int, y: Double): Bool = x < y"))
+    assert(module.functions.size() == 5)
+    val litFn = module.functions.get(0)
+    assert(litFn.returnType == doubleIrType())
+    val litRet = litFn.body.get(0).value
+    if (litRet != null) {
+        assert(litRet.kind == IrExprKind.DoubleLiteral)
+        assert(litRet.text == "3.5")
+    } else {
+        assert(false)
+    }
+    val negFn = module.functions.get(1)
+    assert(negFn.paramTypes.get(0) == doubleIrType())
+    val negRet = negFn.body.get(0).value
+    if (negRet != null) {
+        assert(negRet.kind == IrExprKind.Unary)
+        assert(negRet.op == IrOperator.Neg)
+    } else {
+        assert(false)
+    }
+    val mixRet = module.functions.get(2).body.get(0).value
+    if (mixRet != null) {
+        assert(mixRet.kind == IrExprKind.Binary)
+        assert(mixRet.op == IrOperator.FAdd)
+        val left = mixRet.left
+        if (left != null) {
+            assert(left.kind == IrExprKind.IntToDouble)
+        } else {
+            assert(false)
+        }
+    } else {
+        assert(false)
+    }
+    val showRet = module.functions.get(3).body.get(0).value
+    if (showRet != null) {
+        assert(showRet.kind == IrExprKind.StringTemplate)
+        assert(showRet.args.get(1).kind == IrExprKind.DoubleToString)
+    } else {
+        assert(false)
+    }
+    val ltRet = module.functions.get(4).body.get(0).value
+    if (ltRet != null) {
+        assert(ltRet.kind == IrExprKind.Binary)
+        assert(ltRet.op == IrOperator.FLt)
+    } else {
+        assert(false)
+    }
+    val promoted = lowerProgram(parse("fun conv(): Double = 2"))
+    val convRet = promoted.functions.get(0).body.get(0).value
+    if (convRet != null) {
+        assert(convRet.kind == IrExprKind.IntToDouble)
+    } else {
+        assert(false)
+    }
+}
+
+test "selfhost ir: lowers bare leave in while loops" {
+    val module = lowerProgram(parse("fun stop(n: Int): Int {\nvar i = 0\nwhile (i < n) {\nif (i == 2) {\nleave\n}\ni = i + 1\n}\nreturn i\n}"))
+    val body = module.functions.get(0).body
+    assert(body.size() == 3)
+    val loop = body.get(1)
+    assert(loop.kind == IrStmtKind.While)
+    val branch = loop.body.get(0)
+    assert(branch.kind == IrStmtKind.If)
+    assert(branch.body.get(0).kind == IrStmtKind.Leave)
+    expectLowerError("fun bad(): Int {\nleave\nreturn 0\n}", "'leave' outside loop")
+    expectLowerError("fun bad(): Int {\nwhile (true) {\nleave 1\n}\nreturn 0\n}", "'leave' with a value")
+}

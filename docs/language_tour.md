@@ -40,6 +40,7 @@ init {
 - `.mcp.mcp_builder` = `<root>/mcp/mcp_builder.ei`; `mcp.mcp_builder` = `<file_dir>/mcp/mcp_builder.ei`.
 - Filesystem separators (`/`) and parent-relative prefixes (`./`, `../`, `..`) are **compile errors**. If you need a file in a parent directory, import it from the project root: `import { ArestBuilder } from ".arest_builder"`.
 - The project root is the directory containing the entry file passed to `eiwa run`/`build` (or the tested directory for `eiwa test`). This keeps module paths canonical, so moving a file never silently breaks imports, and circular imports resolve to the same path instead of growing `../../..` chains.
+- Inside an Eiwa package (a file under a directory tree with `eiwa.yaml`), a root-relative `.x` import also resolves against that package root and its `src/` directory. This keeps package-internal imports (e.g. `.common.ascii`, `.src.frontend.lexer`) working whether tests run inside the package or from a monorepo root.
 - The `.ei` extension is optional and inferred automatically.
 - **Strict Case Sensitivity:** Module paths are strictly **case-sensitive across all operating systems** (macOS, Linux, Windows). Even on case-insensitive filesystems like macOS APFS or Windows NTFS, `eiwac` actively verifies the exact casing on disk to prevent "works on Mac, breaks in CI" errors. File names and module paths should always be `snake_case` / `lowercase` (e.g. `import { Person } from ".samples.person"`).
 
@@ -101,6 +102,7 @@ Eiwa uses an ergonomic **lambda-style `for` block** to iterate over `List<T>`, `
 - **Implicit parameter (`it`)**: When no parameter is specified, `it` is injected into the loop scope.
 - **Explicit parameter (`name ->`)**: Define a custom parameter name.
 - **Explicit typed parameter (`name: Type ->`)**: Optionally add type annotations.
+- **Reverse iteration (`asReversed()`):** `List<T>` and `MutableList<T>` expose `.asReversed()`, a lazy zero-copy live view; `for (numbers.asReversed()) { ... }` walks from the last element to the first (see [Section 7.1](#71-list--mutablelist)).
 
 ```kotlin
 init {
@@ -126,6 +128,13 @@ init {
         formatted = formatted + idx.toString() + ":" + n.toString() + " "
     }
     assert(formatted == "0:1 1:2 2:3 3:4 4:5 ")
+
+    // Reverse iteration without copying (logical index 0 is the last element)
+    var reversed = ""
+    for (numbers.asReversed()) { idx, n ->
+        reversed = reversed + idx.toString() + ":" + n.toString() + " "
+    }
+    assert(reversed == "0:5 1:4 2:3 3:2 4:1 ")
 }
 ```
 
@@ -601,6 +610,27 @@ leaves `id` narrowed below. Member chains never narrow — bind first
 (`val v = this.values.get(k)`). A `?.`/`!!` applied after the narrowing is
 a no-op and produces a `warning` (the build still passes).
 
+`Pointer` is non-nullable like any other `T`; use `Pointer?` (or `Pointer | Null`)
+for C handles that can be `NULL`. Comparing a non-nullable value with `null` using
+`== null` is a compile error; `!= null` on a non-nullable type compiles with a
+`warning` that the check is redundant.
+
+**Nullable FFI returns (`Pointer?`):**
+Declare C functions that can return `NULL` with `Pointer?`:
+
+```kotlin
+@Header("<stdio.h>")
+lib NativeFiles {
+    fun fopen(path: String, mode: String): Pointer?
+}
+```
+
+The checker rejects passing a `Pointer?` result to a `Pointer` parameter
+(or returning it where `Pointer` is expected) until it is narrowed with
+`if (p != null)`, an early `return`/`throw`, `?:`, or `!!`. Raw `Pointer`
+values still satisfy `Pointer` parameters; mark nullable C results as
+`Pointer?` at the FFI boundary so callers must check them.
+
 ---
 
 ## 6. Exception Handling (try-catch)
@@ -782,6 +812,38 @@ val back = mutable.freeze()  // List<Int> again
 ```kotlin
 val list = MutableList([42])  // inferred: MutableList<Int>
 list.add(100)
+```
+
+#### Reverse View — `asReversed()`
+
+`List<T>` and `MutableList<T>` provide `asReversed(): ReversedList<T>`, a **lazy, zero-copy live view** over the same backing storage. `ReversedList<T>` exposes `size()`, `get(index)` / `[index]` (mapping index `i` to `size - 1 - i`), `isEmpty()`, `isNotEmpty()` and `toString()`; no elements are copied. Mutations to the underlying `MutableList` are visible through its reversed view.
+
+`for` accepts a `ReversedList<T>` directly and iterates from the end to the start; the optional index is logical (`0` is the original last element), and `leave`/`return`, nested loops and value-collecting `for` behave normally. The compiler lowers the loop to a reverse index over the backing list — it does not copy the list or allocate a reversed array.
+
+```kotlin
+val numbers = [1, 2, 3]
+val rev = numbers.asReversed()
+assert(rev.size() == 3)
+assert(rev.get(0) == 3)
+assert(rev[1] == 2)
+assert(rev.toString() == "[3, 2, 1]")
+
+var out = ""
+for (rev) { i, n ->
+    out = out + i.toString() + ":" + n.toString() + " "
+}
+assert(out == "0:3 1:2 2:1 ")
+
+val doubled = for (rev) { n -> n * 2 }
+assert(doubled.toString() == "[6, 4, 2]")
+
+val mutable = MutableList<Int>()
+mutable.add(1)
+mutable.add(2)
+val live = mutable.asReversed()
+mutable.add(3)
+assert(live.size() == 3)
+assert(live[0] == 3)
 ```
 
 ---
@@ -2044,7 +2106,8 @@ Annotated `lib` blocks instruct the compiler and linker on how to process native
 - **`@Source` (Vendored C Sources)**: Appends a C source file to the compilation, e.g. `@Source("src/runtime/third_party/mylib/mylib.c")`. Use for vendored C libraries compiled together with the program.
 - **`@Define` (Preprocessor Definitions)**: Appends a `-D<NAME>` or `-D<NAME=value>` flag when compiling vendored C sources, e.g. `@Define("MYLIB_BUFFER_SIZE=4096")`.
 - **`@Alias` (Name Mapping)**: Placed on individual functions inside `lib` blocks to map Eiwa `camelCase` function names to the corresponding C `snake_case` library functions. Also accepted on `type` primary-constructor properties to rename the serialized field (see §21.5).
-- **`@Int32` (32-bit C `int`)**: Marks a foreign function whose C signature uses 32-bit `int` in a position declared as Eiwa `Int` (Eiwa `Int` is always 64-bit). Applies to the return type and to `Int` parameters: the declaration is emitted as `i32`, arguments are truncated on the way in, and results are sign-extended back to 64-bit on the way out. Without it, a negative C `int` return arrives zero-extended (C `-1` reads as `4294967295`). Use it whenever the C header says `int`; leave it off for `long`, `size_t`, `ssize_t` and `time_t`, which are already 64-bit:
+- **Nullable C returns**: Declare `lib` functions that can return `NULL` as `Pointer?`; callers must narrow (`if (p != null)`, `?:`, `!!`) before using the value as `Pointer`.
+- **`@Int32` (32-bit C `int`, per position)**: Marks a C `int` position declared as Eiwa `Int` (Eiwa `Int` is always 64-bit). On a **parameter** it marks only that parameter; on the **function** it marks only the return. Marked positions are emitted as `i32`: arguments are truncated on the way in, and a 32-bit return is sign-extended back to 64-bit on the way out. Without it, a negative C `int` return arrives zero-extended (C `-1` reads as `4294967295`). Use it per position exactly where the C header says `int`; leave `long`, `size_t`, `ssize_t` and `time_t` unannotated (already 64-bit). Mixed-width signatures stay exact:
 
 ```kotlin
 @Source("int_sign_helpers.c")
@@ -2052,8 +2115,14 @@ lib NativeSign {
     @Alias("eiwa_neg_one")
     @Int32
     fun negOne(): Int
+
+    // C: long long eiwa_mix_int(int a, long long b, int c)
+    @Alias("eiwa_mix_int")
+    fun mixInt(@Int32 a: Int, b: Int, @Int32 c: Int): Int
 }
 ```
+
+Only `lib` parameters accept `@Int32`, and only on `Int` (see ADR 81).
 
 ### 16.1 Self-Contained Library Bindings
 
@@ -2108,7 +2177,12 @@ eiwac build main.ei -I/usr/local/include -L/usr/local/lib -l custom -DDEBUG_MODE
 eiwac test samples/tests/postgres_test.ei -I /opt/homebrew/opt/libpq/include
 ```
 
-All C flags passed on the CLI are automatically collected and forwarded to `zig cc` during compilation.
+All four flag kinds are accepted both attached (`-I/dir`, `-lfoo`) and as a pair (`-I /dir`, `-l foo`). Compilation and link flags are kept separate: `-I` and `-D` are passed to C compilation; `-L`, `-l` and `-Wl,...` go to the link step only (so they never trigger "argument unused during compilation" warnings). The build compiles `@Source` C with the system C compiler (falling back to `zig cc` when none is found) and links with the same driver. Example for a library outside pkg-config:
+
+```bash
+eiwac build main.ei -L/opt/homebrew/opt/llvm@21/lib -lLLVM-21 \
+    -Wl,-rpath,/opt/homebrew/opt/llvm@21/lib
+```
 
 ### 16.2.1 Converting C Strings
 
@@ -3273,6 +3347,7 @@ Eiwa provides two core primitive numerical types for high-performance systems pr
 
 * **Literals**: `42`, `-10`, `0`.
 * **Arithmetic**: Supports `+`, `-`, `*`, `/` and `%` (remainder, truncated sign — `17 % 5 == 2`, `(-17) % 5 == -2`). Custom types overload `%` via `operator fun rem`.
+* **Bitwise**: Supports `&` (and), `|` (or), `^` (xor), `~` (unary not), `<<` (shift left) and `>>` (arithmetic shift right, sign-preserving) on `Int` only — mixing `Double` is a `TypeError`. Shift counts are masked to 6 bits (`& 63`), so `1 << 64 == 1`. Precedence, tightest first: unary `~`, `* / %`, `+ -`, `as`/`is`, `<< >>`, `&`, `^`, `|`, comparisons, equality, `&&`, `||`.
 * **Conversions**:
   * `.toDouble()`: Converts `Int` to a 64-bit `Double`.
   * `.toInt()`: Returns `this` (`Int`).
@@ -4103,8 +4178,9 @@ init {
 `File(path)` also works as an instance (`File("/tmp/x").read()`), and the
 companion shortcuts (`File.read(path)`, `File.write(path, content)`,
 `File.delete(path)`, `File.exists(path)`) cover the same operations.
-Reading a missing file prints `Error opening file` and returns `""`;
-`write` returns `Bool`.
+`readOrNull()` / `File.readOrNull(path)` return `String?` (`null` when the file
+cannot be opened or read completely); `read()` keeps the legacy behavior:
+prints `Error opening file` and returns `""`. `write` returns `Bool`.
 
 ### 34.2 `Dir` — list directory entries
 
@@ -4137,3 +4213,34 @@ fun yamls(dir: String): List<String> {
     return out.freeze()
 }
 ```
+
+## 35. Compiler Diagnostics (`std.diagnostics`)
+
+`std.diagnostics` centralizes compiler-style diagnostic rendering in Eiwa with
+parity to Stage 0 (ADR 49/83): colored severity headers, `--> file:line:col`,
+source snippets with gutter and `^` caret, optional `help:` hints, stderr output,
+and `NO_COLOR`/`TERM=dumb`/TTY detection.
+
+```kotlin
+import { Diagnostic, ListReporter, Severity, Span, renderDiagnostic } from "std.diagnostics"
+
+init {
+    val span = Span("app.ei", 2, 3, 2)
+    val rendered = renderDiagnostic(span, Severity.ERROR, "bad value", "val y = 2\n", "check y", false)
+    assert(rendered.indexOf("  --> app.ei:2:3") >= 0)
+    assert(rendered.indexOf("   |   ^") >= 0)
+
+    val reporter = ListReporter()
+    reporter.report(Diagnostic(span, "deprecated", Severity.WARNING))
+    assert(reporter.hasErrors() == false)
+}
+```
+
+API: `Severity` (`ERROR`, `WARNING`, `NOTE`, `HELP`, `ICE`),
+`Span(file, line, col, length)` with `endCol()`/`merge(other)`,
+`Diagnostic(span, message, severity, hint)`, `Reporter` with
+`TextReporter` (writes to stderr via `printDiagnostic`) and `ListReporter`
+(`count/get/hasErrors`), plus `useColors`, `renderDiagnostic`,
+`printDiagnostic`, `renderICE`, and `printICE`. Compiler-specific positioned
+errors use the compiler's own error type; `std.exceptions.Exception` remains a
+plain single-message user exception.

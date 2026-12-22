@@ -1,0 +1,129 @@
+import { List } from "std.collections"
+import { Standard } from "std.core"
+import { IntPredicate, Llvm } from ".backend.llvm"
+import {
+    IrContract,
+    IrExpr,
+    contractIrType,
+    unionIrType
+} from ".ir.module"
+import {
+    contractVtableType,
+    llvmTypeFor
+} from ".backend.llvm_codegen.declarations"
+import { EmitCtx } from ".backend.llvm_codegen.context"
+import { compilerICE } from ".support.diagnostics"
+
+fun findIrContract(contracts: List<IrContract>, name: String): IrContract? {
+    for (contracts) { contractDecl ->
+        if (contractDecl.name == name) {
+            return contractDecl
+        }
+    }
+    return null
+}
+
+fun emitIrCoerceToContract(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
+    val operandExpr = expr.operand
+    if (operandExpr == null) {
+        throw compilerICE("IR codegen: missing contract coercion operand")
+    }
+    val data = emitExpr(emit, operandExpr)
+    val fatTy = llvmTypeFor(emit.ctx, emit.i64, contractIrType(expr.contractName))
+    val withData = Llvm.buildInsert(emit.builder, Llvm.getUndef(fatTy), data, 0, "fat_data")
+    val vtableName = "${expr.concreteTypeName}_${expr.contractName}_vtable"
+    val vtableGlobal = Llvm.getNamedGlobal(emit.mod, vtableName)
+    if (vtableGlobal == null) {
+        throw compilerICE("IR codegen: unknown vtable '${vtableName}'")
+    }
+    return Llvm.buildInsert(emit.builder, withData, vtableGlobal, 1, "fat_vtable")
+}
+
+fun emitIrVirtualCall(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
+    val receiverExpr = expr.receiver
+    if (receiverExpr == null) {
+        throw compilerICE("IR codegen: missing virtual call receiver")
+    }
+    val contractDecl = findIrContract(emit.contracts, expr.contractName)
+    if (contractDecl == null) {
+        throw compilerICE("IR codegen: unknown contract '${expr.contractName}'")
+    }
+    val ptrTy = Llvm.pointerType(emit.ctx)
+    val fatVal = emitExpr(emit, receiverExpr)
+    Llvm.buildExtract(emit.builder, fatVal, 0, "fat_data")
+    val vtablePtr = Llvm.buildExtract(emit.builder, fatVal, 1, "fat_vtable")
+    val realDataPtr = Llvm.buildExtract(emit.builder, fatVal, 0, "fat_data")
+    val vtOkBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_ok")
+    val vtCallBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_call")
+    val vtNullBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_null")
+    val vtMergeBB = Llvm.appendBlock(emit.ctx, emit.fn, "vt_merge")
+    val isVtNull = Llvm.buildICmp(emit.builder, IntPredicate.EQ, vtablePtr, Llvm.constNull(ptrTy), "is_vt_null")
+    Llvm.buildCondBr(emit.builder, isVtNull, vtNullBB, vtOkBB)
+    Llvm.positionAtEnd(emit.builder, vtOkBB)
+    val vtableTy = contractVtableType(emit.ctx, contractDecl)
+    val indices = Standard.gcMalloc(16)
+    Standard.storeInt64(indices, Llvm.constInt(Llvm.int32Type(emit.ctx), 0) as Int)
+    Standard.storeInt64(indices + 8, Llvm.constInt(Llvm.int32Type(emit.ctx), expr.methodIndex) as Int)
+    val fnSlot = Llvm.buildGEP(emit.builder, vtableTy, vtablePtr, indices, 2, "vtable_slot_gep")
+    val fnPtr = Llvm.buildLoad(emit.builder, ptrTy, fnSlot, "vtable_fn_ptr")
+    val isFnNull = Llvm.buildICmp(emit.builder, IntPredicate.EQ, fnPtr, Llvm.constNull(ptrTy), "is_fn_null")
+    Llvm.buildCondBr(emit.builder, isFnNull, vtNullBB, vtCallBB)
+    Llvm.positionAtEnd(emit.builder, vtCallBB)
+    val totalArgs = 1 + expr.args.size()
+    val argValues = Standard.gcMalloc(totalArgs * 8)
+    val paramTypes = Standard.gcMalloc(totalArgs * 8)
+    Standard.storeInt64(argValues, realDataPtr as Int)
+    Standard.storeInt64(paramTypes, ptrTy as Int)
+    for (expr.args) { i, argExpr ->
+        val argVal = emitExpr(emit, argExpr)
+        Standard.storeInt64(argValues + (i + 1) * 8, argVal as Int)
+        Standard.storeInt64(paramTypes + (i + 1) * 8, Llvm.typeOf(argVal) as Int)
+    }
+    val retTy = llvmTypeFor(emit.ctx, emit.i64, expr.returnType)
+    val fnTy = Llvm.functionType(retTy, paramTypes, totalArgs)
+    val callResult = Llvm.buildCall(emit.builder, fnTy, fnPtr, argValues, totalArgs, "vcall_tmp")
+    var okEndBB = vtCallBB
+    val inserted = Llvm.getInsertBlock(emit.builder)
+    if (inserted != null) {
+        okEndBB = inserted
+    }
+    Llvm.buildBr(emit.builder, vtMergeBB)
+    Llvm.positionAtEnd(emit.builder, vtNullBB)
+    val nullVal = Llvm.constNull(retTy)
+    Llvm.buildBr(emit.builder, vtMergeBB)
+    Llvm.positionAtEnd(emit.builder, vtMergeBB)
+    val phi = Llvm.buildPhi(emit.builder, retTy, "vcall_res")
+    val phiValues = Standard.gcMalloc(16)
+    val phiBlocks = Standard.gcMalloc(16)
+    Standard.storeInt64(phiValues, callResult as Int)
+    Standard.storeInt64(phiValues + 8, nullVal as Int)
+    Standard.storeInt64(phiBlocks, okEndBB as Int)
+    Standard.storeInt64(phiBlocks + 8, vtNullBB as Int)
+    Llvm.addIncoming(phi, phiValues, phiBlocks, 2)
+    return phi
+}
+
+fun emitIrCoerceToUnion(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
+    val operandExpr = expr.operand
+    if (operandExpr == null) {
+        throw compilerICE("IR codegen: missing union coercion operand")
+    }
+    val data = emitExpr(emit, operandExpr)
+    val fatTy = llvmTypeFor(emit.ctx, emit.i64, unionIrType(expr.typeName))
+    val withData = Llvm.buildInsert(emit.builder, Llvm.getUndef(fatTy), data, 0, "fat_data")
+    val descriptorName = "${expr.concreteTypeName}_descriptor"
+    val descriptor = Llvm.getNamedGlobal(emit.mod, descriptorName)
+    if (descriptor == null) {
+        throw compilerICE("IR codegen: unknown descriptor '${descriptorName}'")
+    }
+    return Llvm.buildInsert(emit.builder, withData, descriptor, 1, "fat_identity")
+}
+
+fun emitIrCastUnion(emit: EmitCtx, expr: IrExpr, emitExpr: (EmitCtx, IrExpr) -> Pointer): Pointer {
+    val operandExpr = expr.operand
+    if (operandExpr == null) {
+        throw compilerICE("IR codegen: missing union cast operand")
+    }
+    val value = emitExpr(emit, operandExpr)
+    return Llvm.buildExtract(emit.builder, value, 0, "fat_data")
+}

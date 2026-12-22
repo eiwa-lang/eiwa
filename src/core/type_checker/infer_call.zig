@@ -611,6 +611,94 @@ pub fn resolveCallArguments(self: *TypeChecker, node: *ASTNode, params: []const 
     c.arguments = final_args;
 }
 
+fn findLibFunction(self: *TypeChecker, lib_name: []const u8, fun_name: []const u8) ?*ASTNode {
+    const lib_node = self.libs_ast.get(lib_name) orelse return null;
+    if (lib_node.data != .lib_decl) return null;
+    for (lib_node.data.lib_decl.functions) |func| {
+        if (func.data == .fun_decl and std.mem.eql(u8, func.data.fun_decl.name, fun_name)) return func;
+    }
+    return null;
+}
+
+/// Lib functions with a C-variadic tail keep their positional tail as raw C
+/// arguments; named arguments only reorder the fixed prefix.
+fn resolveLibVarargsCallArguments(self: *TypeChecker, node: *ASTNode, params: []const ast.Param, scope: *Scope) anyerror!void {
+    var c = &node.data.call_expr;
+    const fixed_count = params.len - 1;
+    var new_fixed = try self.allocator.alloc(?*ASTNode, fixed_count);
+    for (new_fixed) |*slot| {
+        slot.* = null;
+    }
+    var tail = ArrayList(*ASTNode).init(self.allocator);
+    var pos_i: usize = 0;
+    for (c.arguments) |arg| {
+        if (arg.data == .named_arg) {
+            const name = arg.data.named_arg.name;
+            const val = arg.data.named_arg.value;
+            var param_match: ?usize = null;
+            for (params, 0..) |p, pi| {
+                if (std.mem.eql(u8, p.name, name)) {
+                    param_match = pi;
+                    break;
+                }
+            }
+            if (param_match) |pi| {
+                if (pi >= fixed_count) {
+                    self.reportError(arg.line, arg.column, "TypeError: Cannot pass variadic parameter '{s}' by name to a lib function.", .{name});
+                    return error.TypeError;
+                }
+                if (new_fixed[pi] != null) {
+                    self.reportError(arg.line, arg.column, "TypeError: Duplicate argument provided for parameter '{s}'.", .{name});
+                    return error.TypeError;
+                }
+                new_fixed[pi] = val;
+            } else {
+                self.reportError(arg.line, arg.column, "TypeError: Unknown parameter '{s}' in function call.", .{name});
+                return error.TypeError;
+            }
+        } else {
+            while (pos_i < fixed_count and new_fixed[pos_i] != null) : (pos_i += 1) {}
+            if (pos_i < fixed_count) {
+                new_fixed[pos_i] = arg;
+                pos_i += 1;
+            } else {
+                try tail.append(arg);
+            }
+        }
+    }
+    for (params[0..fixed_count], 0..) |p, pi| {
+        if (new_fixed[pi] == null) {
+            if (p.initializer) |init_node| {
+                const cloned = try self.cloneNode(init_node);
+                for (params[0..pi], 0..) |prev_p, prev_i| {
+                    if (new_fixed[prev_i]) |prev_arg| {
+                        try self.substituteParam(cloned, prev_p.name, prev_arg);
+                    }
+                }
+                if (c.callee.data == .get_expr) {
+                    try self.substituteParam(cloned, "this", c.callee.data.get_expr.object);
+                }
+                if (p.type_ref) |tr| {
+                    cloned.expected_type = self.resolveHintTypeRef(tr);
+                }
+                _ = try self.inferNode(cloned, scope);
+                new_fixed[pi] = cloned;
+            } else {
+                self.reportError(node.line, node.column, "TypeError: Missing argument for parameter '{s}'.", .{p.name});
+                return error.TypeError;
+            }
+        }
+    }
+    var final_args = try self.allocator.alloc(*ASTNode, fixed_count + tail.items.len);
+    for (new_fixed, 0..) |opt_arg, i| {
+        final_args[i] = opt_arg.?;
+    }
+    for (tail.items, 0..) |arg, i| {
+        final_args[fixed_count + i] = arg;
+    }
+    c.arguments = final_args;
+}
+
 pub fn getArgForProp(arguments: []const *ASTNode, props: []const ast.ClassProp, prop_i: usize) ?*ASTNode {
     if (prop_i >= props.len) return null;
     const target_prop = props[prop_i];
@@ -1388,6 +1476,109 @@ fn convertValuedEnter(ctx: ConvertValuedCtx, node: *ASTNode) anyerror!core.Visit
     }
 }
 
+const DeliveryWalkCtx = struct {
+    tc: *TypeChecker,
+    deliver_t: *?*const EiwaType,
+};
+
+fn walkDeliveryStatements(ctx: DeliveryWalkCtx, statements: []const *ASTNode, scope: *Scope) anyerror!void {
+    for (statements) |stmt| {
+        try walkDeliveryNode(ctx, stmt, scope);
+    }
+}
+
+fn walkDeliveryBranch(ctx: DeliveryWalkCtx, branch: *ASTNode, scope: *Scope) anyerror!void {
+    var branch_scope = Scope.init(ctx.tc.allocator, scope);
+    defer branch_scope.deinit();
+    try walkDeliveryNode(ctx, branch, &branch_scope);
+}
+
+fn walkDeliveryNode(ctx: DeliveryWalkCtx, node: *ASTNode, scope: *Scope) anyerror!void {
+    switch (node.data) {
+        .block => |b| {
+            var block_scope = Scope.init(ctx.tc.allocator, scope);
+            defer block_scope.deinit();
+            try walkDeliveryStatements(ctx, b.statements, &block_scope);
+        },
+        .var_decl => {
+            const cloned = try ctx.tc.cloneNode(node);
+            _ = try ctx.tc.inferNode(cloned, scope);
+        },
+        .if_expr => |i| {
+            var then_names = ArrayList([]const u8).init(ctx.tc.allocator);
+            defer then_names.deinit();
+            var else_names = ArrayList([]const u8).init(ctx.tc.allocator);
+            defer else_names.deinit();
+            var then_scope = Scope.init(ctx.tc.allocator, scope);
+            defer then_scope.deinit();
+            var else_scope = Scope.init(ctx.tc.allocator, scope);
+            defer else_scope.deinit();
+            var has_then_narrow = false;
+            var has_else_narrow = false;
+            if (i.condition.data == .is_expr) {
+                const is_e = i.condition.data.is_expr;
+                if (!is_e.is_not and is_e.value.data == .identifier) {
+                    const var_name = is_e.value.data.identifier.name;
+                    const target_t = try ctx.tc.resolveTypeRef(is_e.type_ref);
+                    try then_scope.define(var_name, target_t, false, false);
+                    has_then_narrow = true;
+                }
+            } else {
+                try core.collectThenNarrowings(i.condition, &then_names);
+                try core.collectElseNarrowings(i.condition, &else_names);
+                if (then_names.items.len > 0) has_then_narrow = try ctx.tc.applyNarrowings(scope, &then_scope, then_names.items);
+                if (else_names.items.len > 0) has_else_narrow = try ctx.tc.applyNarrowings(scope, &else_scope, else_names.items);
+            }
+            if (has_then_narrow) {
+                try walkDeliveryNode(ctx, i.then_branch, &then_scope);
+            } else {
+                try walkDeliveryBranch(ctx, i.then_branch, scope);
+            }
+            if (i.else_branch) |e| {
+                if (has_else_narrow) {
+                    try walkDeliveryNode(ctx, e, &else_scope);
+                } else {
+                    try walkDeliveryBranch(ctx, e, scope);
+                }
+            }
+        },
+        .try_stmt => |ts| {
+            try walkDeliveryBranch(ctx, ts.body, scope);
+            for (ts.catches) |c| {
+                var catch_scope = Scope.init(ctx.tc.allocator, scope);
+                defer catch_scope.deinit();
+                try infer_stmt_mod.prepareCatchScope(ctx.tc, node, c, &catch_scope);
+                try walkDeliveryBranch(ctx, c.body, &catch_scope);
+            }
+        },
+        .when_expr => |w| {
+            for (w.cases) |case| {
+                try walkDeliveryBranch(ctx, case.body, scope);
+            }
+        },
+        .while_stmt, .for_stmt, .lambda_expr, .fun_decl => {},
+        .break_stmt => |b| {
+            if (b.value) |v| {
+                if (v.data == .throw_stmt) return;
+                const vt = try ctx.tc.inferNode(v, scope);
+                if (vt.* == .Void) {
+                    ctx.tc.reportError(v.line, v.column, "TypeError: 'leave' value cannot be Void. Use bare 'leave' to exit.", .{});
+                    return error.TypeError;
+                }
+                if (ctx.deliver_t.*) |dt| {
+                    if (!ctx.tc.isCompatible(dt, vt) and !ctx.tc.isCompatible(vt, dt)) {
+                        ctx.tc.reportError(v.line, v.column, "TypeError: 'leave' values have incompatible types {f} and {f}.", .{ dt.*, vt.* });
+                        return error.TypeError;
+                    }
+                } else {
+                    ctx.deliver_t.* = vt;
+                }
+            }
+        },
+        else => {},
+    }
+}
+
 /// Value delivery setup for inlined (`@Embed`) calls: unifies delivered types
 /// across blocks (temp scopes bind each block's params), converts `leave v`
 /// to `throw LeaveValue(v)`. Null when no valued leaves. The caller
@@ -1435,21 +1626,8 @@ fn prepareValueDelivery(self: *TypeChecker, scope: *Scope, blocks: []const Block
                 }
             }
         }
-        for (bleaves.items) |v| {
-            const vt = try self.inferNode(v, &tmp);
-            if (vt.* == .Void) {
-                self.reportError(v.line, v.column, "TypeError: 'leave' value cannot be Void. Use bare 'leave' to exit.", .{});
-                return error.TypeError;
-            }
-            if (deliver_t) |dt| {
-                if (!self.isCompatible(dt, vt) and !self.isCompatible(vt, dt)) {
-                    self.reportError(v.line, v.column, "TypeError: 'leave' values have incompatible types {f} and {f}.", .{ dt.*, vt.* });
-                    return error.TypeError;
-                }
-            } else {
-                deliver_t = vt;
-            }
-        }
+        const walk_ctx = DeliveryWalkCtx{ .tc = self, .deliver_t = &deliver_t };
+        try walkDeliveryStatements(walk_ctx, b.lam.data.lambda_expr.body, &tmp);
         const cvt = ConvertValuedCtx{ .tc = self, .line = line, .col = col };
         for (b.lam.data.lambda_expr.body) |s| {
             _ = try core.visitEachNode(s, cvt, convertValuedEnter);
@@ -3463,6 +3641,16 @@ pub fn inferCallExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Eiwa
                     const obj_base = extractBaseType(obj_rt);
                     if (obj_base.* == .Custom and self.lib_symbols.contains(obj_base.Custom)) {
                         is_lib_call = true;
+                        if (hasNamedArgs(c.arguments)) {
+                            if (findLibFunction(self, obj_base.Custom, g.name)) |lib_fun_node| {
+                                const lib_params = lib_fun_node.data.fun_decl.params;
+                                if (lib_params.len > 0 and lib_params[lib_params.len - 1].is_varargs) {
+                                    try resolveLibVarargsCallArguments(self, node, lib_params, scope);
+                                } else {
+                                    try resolveCallArguments(self, node, lib_params, scope);
+                                }
+                            }
+                        }
                     }
                 }
                 // Infer lambda arguments:

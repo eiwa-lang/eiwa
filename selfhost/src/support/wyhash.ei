@@ -1,0 +1,103 @@
+import { NativeMemory } from "std.core"
+
+object WyhashConstants {
+    val secret0: Int = -6884282663029611473
+    val secret1: Int = -1800455987208640293
+    val secret2: Int = -8161530843051276573
+    val secret3: Int = 6384245875588680899
+    val lowMask: Int = 4294967295
+}
+
+type U128(val low: Int, val high: Int)
+
+fun unsignedShiftRight(value: Int, shift: Int): Int {
+    if (shift <= 0) {
+        return value
+    }
+    val mask = (1 << (64 - shift)) - 1
+    return (value >> shift) & mask
+}
+
+fun wyhashMum(a: Int, b: Int): U128 {
+    val a0 = a & WyhashConstants.lowMask
+    val a1 = unsignedShiftRight(a, 32)
+    val b0 = b & WyhashConstants.lowMask
+    val b1 = unsignedShiftRight(b, 32)
+    val p0 = a0 * b0
+    val p1 = a0 * b1
+    val p2 = a1 * b0
+    val p3 = a1 * b1
+    val cross = unsignedShiftRight(p0, 32) + (p1 & WyhashConstants.lowMask) + (p2 & WyhashConstants.lowMask)
+    val low = (p0 & WyhashConstants.lowMask) | ((cross & WyhashConstants.lowMask) << 32)
+    val high = p3 + unsignedShiftRight(p1, 32) + unsignedShiftRight(p2, 32) + unsignedShiftRight(cross, 32)
+    return U128(low = low, high = high)
+}
+
+fun wyhashMix(a: Int, b: Int): Int {
+    val product = wyhashMum(a, b)
+    return product.low ^ product.high
+}
+
+fun wyhashRead8(text: String, offset: Int): Int {
+    var value = 0
+    repeat(8) { i ->
+        val byteIndex = 7 - i
+        value = (value << 8) | NativeMemory.readByte(text.ptr, offset + byteIndex)
+    }
+    return value
+}
+
+fun wyhashRead4(text: String, offset: Int): Int {
+    var value = 0
+    repeat(4) { i ->
+        val byteIndex = 3 - i
+        value = (value << 8) | NativeMemory.readByte(text.ptr, offset + byteIndex)
+    }
+    return value
+}
+
+fun wyhash(text: String): Int {
+    val length = text.length
+    val initial = wyhashMix(WyhashConstants.secret0, WyhashConstants.secret1)
+    var state0 = initial
+    var state1 = initial
+    var state2 = initial
+    var a = 0
+    var b = 0
+    if (length <= 16) {
+        if (length >= 4) {
+            val end = length - 4
+            val quarter = (length >> 3) << 2
+            a = (wyhashRead4(text, 0) << 32) | wyhashRead4(text, quarter)
+            b = (wyhashRead4(text, end) << 32) | wyhashRead4(text, end - quarter)
+        } else if (length > 0) {
+            a = (NativeMemory.readByte(text.ptr, 0) << 16) | (NativeMemory.readByte(text.ptr, length >> 1) << 8) | NativeMemory.readByte(text.ptr, length - 1)
+            b = 0
+        } else {
+            a = 0
+            b = 0
+        }
+    } else {
+        var offset = 0
+        if (length >= 48) {
+            while (offset + 48 < length) {
+                state0 = wyhashMix(wyhashRead8(text, offset) ^ WyhashConstants.secret1, wyhashRead8(text, offset + 8) ^ state0)
+                state1 = wyhashMix(wyhashRead8(text, offset + 16) ^ WyhashConstants.secret2, wyhashRead8(text, offset + 24) ^ state1)
+                state2 = wyhashMix(wyhashRead8(text, offset + 32) ^ WyhashConstants.secret3, wyhashRead8(text, offset + 40) ^ state2)
+                offset = offset + 48
+            }
+            state0 = state0 ^ state1 ^ state2
+        }
+        var index = offset
+        while (index + 16 < length) {
+            state0 = wyhashMix(wyhashRead8(text, index) ^ WyhashConstants.secret1, wyhashRead8(text, index + 8) ^ state0)
+            index = index + 16
+        }
+        a = wyhashRead8(text, length - 16)
+        b = wyhashRead8(text, length - 8)
+    }
+    a = a ^ WyhashConstants.secret1
+    b = b ^ state0
+    val product = wyhashMum(a, b)
+    return wyhashMix(product.low ^ WyhashConstants.secret0 ^ length, product.high ^ WyhashConstants.secret1)
+}

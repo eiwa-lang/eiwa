@@ -11,7 +11,14 @@ lib NativeIntSignTest {
 
     @Alias("eiwa_echo_int")
     @Int32
-    fun echoInt(x: Int): Int
+    fun echoInt(@Int32 x: Int): Int
+
+    @Alias("eiwa_mix_int")
+    fun mixInt(@Int32 a: Int, b: Int, @Int32 c: Int): Int
+
+    @Alias("eiwa_gt_int_max")
+    @Int32
+    fun gtIntMax(x: Int): Int
 }
 
 test "ffi: C int -1 sign-extends to Eiwa Int -1" {
@@ -22,7 +29,15 @@ test "ffi: C int -42 sign-extends to Eiwa Int -42" {
     assert(NativeIntSignTest.negAnswer() == -42)
 }
 
-test "ffi: C int param round-trips through @Int32" {
+test "ffi: C int param round-trips through per-parameter @Int32" {
     assert(NativeIntSignTest.echoInt(-42) == -42)
     assert(NativeIntSignTest.echoInt(100000) == 100000)
+}
+
+test "ffi: per-position @Int32 with mixed int/long long params (ADR 81)" {
+    assert(NativeIntSignTest.mixInt(-2, 1000000000000, -3) == 999999999995)
+}
+
+test "ffi: function-level @Int32 applies to the return, not to parameters" {
+    assert(NativeIntSignTest.gtIntMax(5000000000) == 1)
 }

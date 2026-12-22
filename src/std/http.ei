@@ -6,7 +6,7 @@ import { slice } from "std.string"
 @Header("<curl/curl.h>")
 lib NativeHttp {
     @Alias("curl_easy_init")
-    fun curlEasyInit(): Pointer
+    fun curlEasyInit(): Pointer?
     
     @Alias("curl_easy_perform")
     fun curlEasyPerform(curl: Pointer): Int
@@ -23,12 +23,13 @@ lib NativeHttp {
 
 /// Memory view of the write-buffer slot: the curl write callback accumulates
 /// the response body into a `core_String` (layout `{ _desc, ptr, length }`).
-type CString(var ptr: Pointer, var length: Int)
+type CString(var ptr: Pointer?, var length: Int)
 
 fun writeCallback(contents: Pointer, size: Int, nmemb: Int, userp: Pointer): Int {
     val s = userp as CString
     val n = size * nmemb
-    val newData = Standard.gcRealloc(s.ptr, s.length + n + 1)
+    val current = s.ptr
+    val newData = if (current == null) Standard.gcMalloc(s.length + n + 1) else Standard.gcRealloc(current, s.length + n + 1)
     Standard.memcpy(newData + s.length, contents, n)
     s.ptr = newData
     s.length = s.length + n
@@ -136,7 +137,8 @@ type Client() {
         NativeHttp.curlEasyCleanup(curl)
         
         val bodyBuf = buffer as CString
-        val bodyStr = if (bodyBuf.ptr == null) "" else String(bodyBuf.ptr, bodyBuf.length)
+        val bodyPtr = bodyBuf.ptr
+        val bodyStr = if (bodyPtr == null) "" else String(bodyPtr, bodyBuf.length)
         return Response(status, bodyStr)
     }
 
@@ -184,7 +186,8 @@ type Client() {
         NativeHttp.curlEasyCleanup(curl)
         
         val bodyBuf = buffer as CString
-        val bodyStr = if (bodyBuf.ptr == null) "" else String(bodyBuf.ptr, bodyBuf.length)
+        val bodyPtr = bodyBuf.ptr
+        val bodyStr = if (bodyPtr == null) "" else String(bodyPtr, bodyBuf.length)
         return Response(status, bodyStr)
     }
 }

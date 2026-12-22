@@ -1,0 +1,107 @@
+import { assert } from "std.core"
+import { Llvm } from ".src.backend.llvm"
+
+test "selfhost slice 4: named recursive struct and struct GEP" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("struct", ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val ptr = Llvm.pointerType(ctx)
+
+    val node = Llvm.structCreateNamed(ctx, "Node")
+    val fields = Standard.gcMalloc(16)
+    Standard.storeInt64(fields, i64 as Int)
+    Standard.storeInt64(fields + 8, ptr as Int)
+    Llvm.setStructBody(node, fields, 2)
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, ptr as Int)
+    val fnTy = Llvm.functionType(i64, params, 1)
+    val fn = Llvm.addFunction(mod, "read_head", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+
+    val arg = Llvm.getParam(fn, 0)
+    val headPtr = Llvm.buildStructGEP(builder, node, arg, 0, "head")
+    val head = Llvm.buildLoad(builder, i64, headPtr, "h")
+    Llvm.buildRet(builder, head)
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("%Node = type { i64, ptr }") >= 0)
+    assert(ir.indexOf("getelementptr inbounds") >= 0)
+    assert(ir.indexOf("%Node, ptr %0, i32 0, i32 0") >= 0)
+    assert(ir.indexOf("load i64, ptr") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost slice 4: struct value insert/extract and const null" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("values", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val fields = Standard.gcMalloc(16)
+    Standard.storeInt64(fields, i64 as Int)
+    Standard.storeInt64(fields + 8, i64 as Int)
+    val pairTy = Llvm.structType(ctx, fields, 2)
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, pairTy as Int)
+    val fnTy = Llvm.functionType(pairTy, params, 1)
+    val fn = Llvm.addFunction(mod, "copy_first", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+
+    val arg = Llvm.getParam(fn, 0)
+    val first = Llvm.buildExtract(builder, arg, 0, "first")
+    val updated = Llvm.buildInsert(builder, arg, first, 1, "updated")
+    Llvm.buildRet(builder, updated)
+
+    val zero = Llvm.addGlobal(mod, pairTy, "zero")
+    Llvm.setInitializer(zero, Llvm.constNull(pairTy))
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("extractvalue { i64, i64 }") >= 0)
+    assert(ir.indexOf("insertvalue { i64, i64 }") >= 0)
+    assert(ir.indexOf("@zero = global { i64, i64 } zeroinitializer") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}
+
+test "selfhost slice 4: constant struct global (vtable shape)" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("vtable", ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val ptr = Llvm.pointerType(ctx)
+
+    val fnTy = Llvm.functionType(i64, null, 0)
+    val target = Llvm.addFunction(mod, "target", fnTy)
+    val entry = Llvm.appendBlock(ctx, target, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    Llvm.buildRet(builder, Llvm.constInt(i64, 0))
+
+    val fields = Standard.gcMalloc(8)
+    Standard.storeInt64(fields, ptr as Int)
+    val vtableTy = Llvm.structType(ctx, fields, 1)
+    val values = Standard.gcMalloc(8)
+    Standard.storeInt64(values, target as Int)
+    val vtable = Llvm.constStruct(ctx, values, 1)
+    val global = Llvm.addGlobal(mod, vtableTy, "vtable")
+    Llvm.setInitializer(global, vtable)
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("@vtable = global { ptr } { ptr @target }") >= 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

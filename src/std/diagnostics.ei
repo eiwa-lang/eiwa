@@ -1,0 +1,233 @@
+import { MutableList } from "std.collections"
+
+@Header("src/runtime/third_party/eiwa_diag/diag_helpers.h")
+@Source("src/runtime/third_party/eiwa_diag/diag_helpers.c")
+lib NativeDiagnostics {
+    @Alias("eiwa_diag_use_colors")
+    @Int32
+    fun useColors(): Int
+
+    @Alias("eiwa_diag_write")
+    fun write(data: Pointer, @Int32 length: Int): Void
+}
+
+enum Severity: String {
+    ERROR = "error",
+    WARNING = "warning",
+    NOTE = "note",
+    HELP = "help",
+    ICE = "internal compiler error"
+}
+
+fun ansi(code: String): String {
+    val buf = Standard.gcMallocAtomic(code.length + 2)
+    NativeMemory.writeByte(buf, 0, 27)
+    Standard.memcpy(buf + 1, code.ptr, code.length)
+    NativeMemory.writeByte(buf, code.length + 1, 0)
+    return String(buf, code.length + 1)
+}
+
+object Color {
+    val reset: String = ansi("[0m")
+    val bold: String = ansi("[1m")
+    val dim: String = ansi("[2m")
+    val red: String = ansi("[31m")
+    val green: String = ansi("[32m")
+    val yellow: String = ansi("[33m")
+    val blue: String = ansi("[34m")
+    val magenta: String = ansi("[35m")
+    val cyan: String = ansi("[36m")
+    val boldRed: String = ansi("[1;31m")
+    val boldGreen: String = ansi("[1;32m")
+    val boldYellow: String = ansi("[1;33m")
+    val boldBlue: String = ansi("[1;34m")
+    val boldMagenta: String = ansi("[1;35m")
+    val boldCyan: String = ansi("[1;36m")
+}
+
+fun useColors(): Bool = NativeDiagnostics.useColors() != 0
+
+type Span(val file: String, val line: Int, val col: Int, val length: Int = 1) {
+    fun endCol(): Int = col + length - 1
+
+    fun merge(other: Span): Span {
+        if (file != other.file || line != other.line) {
+            return this
+        }
+        val start = if (col < other.col) col else other.col
+        val end = if (endCol() > other.endCol()) endCol() else other.endCol()
+        return Span(file, line, start, end - start + 1)
+    }
+}
+
+type Diagnostic(
+    val span: Span?,
+    val message: String,
+    val severity: Severity = Severity.ERROR,
+    val hint: String = ""
+)
+
+contract Reporter {
+    fun report(d: Diagnostic)
+}
+
+fun writeStderr(text: String): Void {
+    NativeDiagnostics.write(text.ptr, text.length)
+}
+
+fun spaces(count: Int): String {
+    if (count <= 0) {
+        return ""
+    }
+    val buf = Standard.gcMallocAtomic(count + 1)
+    repeat(count) { i ->
+        NativeMemory.writeByte(buf, i, 32)
+    }
+    NativeMemory.writeByte(buf, count, 0)
+    return String(buf, count)
+}
+
+fun sourceLine(source: String, line: Int): String? {
+    if (line <= 0) {
+        return null
+    }
+    var current = 1
+    var start = 0
+    var index = 0
+    while (index < source.length) {
+        val c = NativeMemory.readByte(source.ptr, index)
+        if (c == 10) {
+            if (current == line) {
+                return source.substring(start, index)
+            }
+            current = current + 1
+            start = index + 1
+        }
+        index = index + 1
+    }
+    if (current == line && start <= source.length) {
+        return source.substring(start)
+    }
+    return null
+}
+
+fun severityColor(severity: Severity, colors: Bool): String {
+    if (!colors) {
+        return ""
+    }
+    return when (severity) {
+        Severity.ERROR -> Color.boldRed
+        Severity.WARNING -> Color.boldYellow
+        Severity.NOTE -> Color.boldCyan
+        Severity.HELP -> Color.boldGreen
+        Severity.ICE -> Color.boldMagenta
+        else -> Color.boldRed
+    }
+}
+
+fun renderDiagnostic(
+    span: Span?,
+    severity: Severity,
+    message: String,
+    source: String?,
+    hint: String,
+    colors: Bool
+): String {
+    val rst = if (colors) Color.reset else ""
+    val bold = if (colors) Color.bold else ""
+    val cyan = if (colors) Color.cyan else ""
+    val boldGreen = if (colors) Color.boldGreen else ""
+    val sevColor = severityColor(severity, colors)
+    var out = "\n${sevColor}${severity.value}:${rst} ${bold}${message}${rst}\n"
+    if (span != null) {
+        out = out + "  ${cyan}-->${rst} ${span.file}:${span.line}:${span.col}\n"
+        if (source != null && span.line > 0) {
+            val lineContent = sourceLine(source, span.line)
+            if (lineContent != null) {
+                val lineText = span.line.toString()
+                val gutterWidth = if (lineText.length > 1) lineText.length else 1
+                val gutter = spaces(gutterWidth + 2)
+                val colOffset = if (span.col > 0) span.col - 1 else 0
+                out = out + "${gutter}${cyan}|${rst}\n"
+                out = out + " ${bold}${lineText}${rst} ${cyan}|${rst} ${lineContent}\n"
+                out = out + "${gutter}${cyan}|${rst} ${spaces(colOffset)}${sevColor}^${rst}\n"
+                out = out + "${gutter}${cyan}|${rst}\n"
+            }
+        }
+    }
+    if (hint != "") {
+        out = out + "  ${cyan}=${rst} ${boldGreen}help:${rst} ${hint}\n"
+    }
+    return out + "\n"
+}
+
+fun printDiagnostic(
+    span: Span?,
+    severity: Severity,
+    message: String,
+    source: String?,
+    hint: String = ""
+): Void {
+    writeStderr(renderDiagnostic(span, severity, message, source, hint, useColors()))
+}
+
+fun renderICE(title: String, details: String?, colors: Bool): String {
+    val rst = if (colors) Color.reset else ""
+    val bold = if (colors) Color.bold else ""
+    val dim = if (colors) Color.dim else ""
+    val cyan = if (colors) Color.cyan else ""
+    val boldMagenta = if (colors) Color.boldMagenta else ""
+    var out = "\n${boldMagenta}error: internal compiler error:${rst} ${bold}${title}${rst}\n"
+    out = out + "  ${cyan}-->${rst} This is a bug in the Eiwa compiler.\n"
+    out = out + "  ${cyan}-->${rst} Please report this issue at ${bold}https://github.com/eiwa-lang/eiwa/issues${rst}\n\n"
+    if (details != null) {
+        out = out + "${dim}Compiler Diagnostic Details:${rst}\n"
+        var start = 0
+        var index = 0
+        while (index <= details.length) {
+            val atEnd = index == details.length
+            var isLineEnd = atEnd
+            if (!atEnd) {
+                isLineEnd = NativeMemory.readByte(details.ptr, index) == 10
+            }
+            if (isLineEnd) {
+                if (index > start) {
+                    out = out + "  ${details.substring(start, index)}\n"
+                }
+                start = index + 1
+            }
+            index = index + 1
+        }
+        out = out + "\n"
+    }
+    return out
+}
+
+fun printICE(title: String, details: String? = null): Void {
+    writeStderr(renderICE(title, details, useColors()))
+}
+
+type TextReporter() : Reporter {
+    implement fun report(d: Diagnostic) {
+        printDiagnostic(d.span, d.severity, d.message, null, d.hint)
+    }
+}
+
+type ListReporter(val items: MutableList<Diagnostic> = MutableList<Diagnostic>()) : Reporter {
+    implement fun report(d: Diagnostic) {
+        items.add(d)
+    }
+
+    fun count(): Int = items.size()
+
+    fun get(index: Int): Diagnostic = items.get(index)
+
+    fun hasErrors(): Bool {
+        for (items) { item ->
+            if (item.severity == Severity.ERROR) {
+                return true
+            }
+        }
+        return false
+    }
+}

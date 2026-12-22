@@ -1,72 +1,95 @@
 # Self-Hosting Readiness
 
-Status: **Stage 0 (Zig compiler) — not ready to start Stage 1; ready to start de-risking.**
-Snapshot: 2026-12-12. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
+Status: **Stage 0 (Zig compiler) — readiness gates green on macOS and Linux; ready to start Stage 1. `selfhost/` has LLVM wrapper slices + lexer/AST/parser + typechecker/lowering starter; the Stage 1 compiler still covers a subset of the language (CLI flags/passes pending).**
+Snapshot: 2026-12-22. Owner: compiler team. Companion skills: `eiwa-self-hosting`, `eiwa-llvm-c-api`.
 
 This doc records what is verified today, what blocks self-hosting, and the next concrete step. It is a living doc: update it when a gap closes or the stage label changes (same PR as the stage bump).
 
 ## Verdict
 
-The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). The **boundary is not proven**: nothing in the repo has ever called the LLVM C API from Eiwa, the standard library lacks bitwise operators, and no Eiwa program larger than ~7.8k lines (the stdlib) has ever been compiled. Determinism of emitted artifacts is unverified.
+The language surface is ready enough to *write* a compiler in Eiwa (enums, closed unions with exhaustive `when`, contracts/skills, generics, closures, FFI with struct views, exceptions, `use`, collections, fs/io/process). **Slice 0 proved the LLVM C API is callable from Eiwa on macOS (2026-12-17) and Linux (2026-12-22)**: strings, out-parameters, arrays of `LLVMTypeRef`, verification errors and linking all work. Bitwise operators shipped (ADR 82, closing G1). Determinism (G4) verified on 12 feature samples: cold `--release` and debug builds produce byte-identical cached objects and identical IR. Scale (G3) measured on a synthetic 40,603-line, 40-module project: cold default build median 0.84s, peak RSS ~430 MB. The cross-module generic-type link bug found during G3 (G8) is fixed and guarded. The diagnostics API landed in `std.diagnostics` and is now consumed by the selfhost frontend/driver (ADR 83), and the golden corpus now includes real CLI/LSP graph cases (ADR 84).
 
-So: do **not** start porting passes. Do one small, disposable experiment (Slice 0) that forces every FFI question to be answered by the compiler instead of by reading docs.
+So: the de-risking gates are green on macOS and Linux, so Stage 1 can start. `selfhost/` has experimental starter slices (LLVM C API wrappers + lexer/AST/parser + sema/IR/codegen starter) and the feature port continues incrementally. The diagnostics API landed with the first real self-hosted consumer (`std.diagnostics` + selfhost rendering), and the slice ladder still needs AST lowering and golden parity.
 
 | Gate | State | Confidence |
 |---|---|---|
 | Lexical/syntactic/semantic stability | OK | high |
-| Module/package/import behaviour | OK (`cli/src/main.ei` in Eiwa, `eiwa.yaml`) | high |
+| Module/package/import behaviour | OK (`cli/src/main.ei` in Eiwa, `eiwa.yaml`; package-aware root-relative imports, ADR 85) | high |
 | Type system + generics | OK (monomorphization in `type_checker/`) | high |
-| Diagnostics + source locations | Exists in Zig (ADR 49); **API for Eiwa code unverified** | low |
-| Stdlib primitives for a compiler | **Gap: no bitwise operators** | high |
-| Deterministic output | Cache exists (ADR 58/78); **byte-equality unverified** | none |
-| Test coverage | 1037 native tests, all green | high |
-| Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill | high |
+| Diagnostics + source locations | Zig engine (ADR 49) + Eiwa API `std.diagnostics` (ADR 83), consumed by selfhost | done |
+| Stdlib primitives for a compiler | OK: bitwise operators `& \| ^ ~ << >>` on `Int` (ADR 82) | high |
+| Deterministic output | 12 feature samples: cold `--release` and debug objects + IR byte-identical; cross targets pending | high |
+| Test coverage | 1163 native tests + 96 selfhost package tests pass on 2026-12-22 (all green; httpbin reachable — offline runs fail the 2 `http_test.ei` network tests) | high |
+| Documented LLVM boundary | ADR 46/48 + `eiwa-llvm-c-api` skill; Slice 0 green on macOS and Linux | high |
 | Reproducible Stage 0 build | `build.zig` + pinned LLVM 21 | high |
 | Stage-bump procedure | Documented in `eiwa-self-hosting` | high |
-| Scale (a compiler-sized Eiwa program) | **Unproven** | none |
-| Compile-time throughput at that scale | **Unmeasured** | none |
+| Scale (a compiler-sized Eiwa program) | Measured on synthetic 40,603-line / 40-module project (2026-12-17) | medium |
+| Compile-time throughput at that scale | Cold default build median 0.84s (0.83–0.86), RSS ~430 MB; release 1.53s / 488 MB | medium |
 
 ## Evidence (reproduce before trusting this doc)
 
 ```bash
-./bin/eiwac test                                   # 1037 tests pass, ~157s (2026-12-12)
+./bin/eiwac test                                   # ALL 1163 passed (httpbin reachable), 2026-12-22
+(cd selfhost && ../bin/eiwac test)                # selfhost package tests (96 tests, package-local imports)
+./bin/eiwac test samples/tests/fixtures/package_root/test/package_root_test.ei  # nested package root-relative imports (ADR 85)
+./bin/eiwac test selfhost/test/backend/llvm_test.ei         # self-hosted Llvm wrapper (slice 2, 3 tests)
+./bin/eiwac test selfhost/test/backend/llvm_cfg_test.ei     # self-hosted CFG wrappers (slice 3, 3 tests)
+./bin/eiwac test selfhost/test/backend/llvm_struct_test.ei  # self-hosted struct/vtable wrappers (slice 4, 3 tests)
+./bin/eiwac test selfhost/test/backend/llvm_attrs_atomics_test.ei  # attrs + atomics (slice 5, 4 tests)
+./bin/eiwac test selfhost/test/backend/llvm_target_test.ei  # target machine + object/asm emission (slice 6, 1 test)
+./bin/eiwac test selfhost/test/backend/llvm_passes_test.ei  # mem2reg + invalid pipeline (slice 7, 1 test)
+./bin/eiwac test selfhost/test/backend/llvm_jit_test.ei     # MCJIT execute + addresses (slice 8, 1 test)
+./bin/eiwac test selfhost/test/backend/link_test.ei         # link driver end-to-end (slice 6, 1 test)
+./bin/eiwac test selfhost/test/backend/llvm_calls_test.ei   # function calls + array types (2 tests)
+./bin/eiwac test selfhost/test/backend/llvm_exceptions_test.ei  # exception frame shape + setjmp/longjmp decls (1 test)
+./bin/eiwac test selfhost/test/frontend/lexer_test.ei        # Eiwa lexer (5 tests)
+./bin/eiwac test selfhost/test/frontend/parser_test.ei       # Eiwa AST/parser (23 tests)
+./bin/eiwac test selfhost/test/sema/checker_test.ei          # Eiwa typechecker starter (13 tests)
+./bin/eiwac test selfhost/test/ir/lower_test.ei             # Eiwa AST -> IR lowering (15 tests)
+./bin/eiwac test selfhost/test/backend/llvm_codegen_test.ei # IR -> LLVM codegen, arith/control_flow/when_enum/type_methods/contract_dispatch/union_anon/string_ops golden parity (17 tests)
+./bin/eiwac test selfhost/test/driver/driver_test.ei        # Eiwa driver parse->lower->codegen + file I/O (3 tests)
+./bin/eiwac test samples/tests/as_reversed_test.ei        # List/MutableList asReversed view + reverse for (5 tests)
+./bin/eiwac test samples/tests/embed_leave_local_test.ei   # @Embed valued leave with block locals regression (3 tests)
+./bin/eiwac build -o bin/eiwa cli/src/main.ei      # real CLI artifact (0.55-0.83s, ~220 MB RSS cold)
+mkdir -p lsp/bin && ./bin/eiwac build -o lsp/bin/eiwa-lsp lsp/src/main.ei  # LSP (0.80-1.03s, ~270 MB)
+sh scripts/ir-golden.sh                            # 12 golden IR cases (10 tiny + 2 CLI/LSP graph; ADR 84)
 find src -name '*.zig' -exec cat {} + | wc -l      # 41509 Zig lines; emitter subtree ~14.7k
 find src/std -name '*.ei' -exec cat {} + | wc -l   # 7800 Eiwa lines (stdlib)
 find lsp   -name '*.ei' -exec cat {} + | wc -l     # 3781 (language server, Eiwa)
 find cli   -name '*.ei' -exec cat {} + | wc -l     # 1697 (developer CLI, Eiwa)
-grep -rn "fun \(shl\|shr\|ushr\|xor\|and\|or\|inv\)" src/std   # no matches
+./bin/eiwac test samples/tests/bitwise_ops_test.ei # bitwise G1 coverage (ADR 82)
 ls samples/tests/*_test.ei | wc -l                 # 239 files -> 1037 test blocks
 ```
 
 ## Gaps (ranked)
 
-### G1 — Bitwise operators are not declared. **Blocker.**
-`src/std/` declares no `shl`/`shr`/`ushr`/`and`/`or`/`xor`/`inv`. A compiler needs them for hash mixing, alignment arithmetic, masks/flags, UTF-8 decoding, and descriptor/vtable encoding. Per AGENTS §2, an intrinsic without a declared signature is itself a violation.
-Action: prove the language supports them at all with a 3-line `.ei` test; if yes, declare the signatures in `src/std/core.ei` with `@Primitive`; if no, this is a language feature, not a port task.
+### G1 — Bitwise operators. **Resolved (ADR 82, 2026-12-17).**
+`&`, `|`, `^`, `~`, `<<`, `>>` work on `Int` only (`Double` is a `TypeError`); `>>` is arithmetic (sign-preserving); `List<List<Int>>` still parses (`>>` is recognized from two `>` tokens in expressions). Tests: `samples/tests/bitwise_ops_test.ei` and `bitwise_double_xfail_test.ei`. Pending: logical right shift (`>>>`) and custom-type overloading, neither needed for the compiler port.
 
-### G2 — LLVM C API from Eiwa is unproven. **Blocker for the port.**
-The C API surface is exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Untested from Eiwa: `LLVMTypeRef *` arrays (`LLVMFunctionType`, `LLVMStructSetBody`, `LLVMAddIncoming`), out-parameters (`&target`, `&err`), enum/integer arguments (`LLVMBool`, `LLVMVerifierFailureAction`), NUL-terminated string literals as `Pointer`, and **how to link libLLVM** (`@Link("LLVM")` will not resolve via pkg-config).
-Action: Slice 0 below. No reading, no ADR — compile something.
+### G2 — LLVM C API from Eiwa is unproven. **Resolved on macOS (2026-12-17) and Linux (2026-12-22) by Slice 0.**
+The C API surface was exercised only from Zig (`src/backend/llvm_emitter/c_bindings.zig`, LLVM 21). Slice 0 proved from Eiwa: `String` parameters pass C strings; out-parameters work with `Memory.alloc<IntVar>` + `as Pointer`; arrays of `LLVMTypeRef` work via `gcMalloc(8)` + `storeInt64(ty as Int)`; `@Int32` works per position (function = return, parameter = that param; ADR 81); `LLVMVerifyModule` error strings are readable and freed with `LLVMDisposeMessage`; linking works on macOS and Linux with `-L<llvm>/lib -lLLVM-21`; the C compile phase filters link-only CLI flags (`-L`/`-l`/`-Wl,`, 2026-12-17) so no clang "unused during compilation" warnings are printed while the link still receives them (`--help` and tour §16.2 document the split; guardrails check 8 fails on the warning). On Linux, GNU `ld` needs `-l` flags after the objects; the emitter now passes CLI link flags after objects/sources and guardrails check 8 links a local static archive to keep that order (2026-12-22). Still unproven: `LLVMBool` return values in the negative range, callbacks.
+Known traps (found by Slice 0): `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` is `LLVMAbortProcessAction` and aborts the whole process even inside the JIT host. `@Int32` used to apply to **all** `Int` parameters of a function, making `LLVMConstInt(Ty, unsigned long long, LLVMBool)` unrepresentable — fixed by ADR 81 (per-position `@Int32`).
 
-### G3 — Scale unproven. **High risk.**
-The compiler is 41.5k Zig lines; the largest Eiwa programs are stdlib (7.8k), LSP (3.8k), CLI (1.7k). Nothing demonstrates that a 20–40k-line Eiwa module graph compiles, type-checks and emits within usable time/memory.
-Action: after Slice 0, generate a synthetic 40k-line Eiwa program (concatenated modules, not one file) and record clean compile time + peak RSS. This is the number that decides whether Stage 1 is feasible, not a language feature.
+### G3 — Scale. **Measured on a 40,603-line synthetic project (2026-12-17); corpus is limited.**
+Generator: 40 modules × ~1000 lines (generic function `wrap<T>`, enum, type, chained `step_k` functions with `while`/`%`/string literals) plus a `main` calling one exported function per module. Cold-build results (`EIWA_CACHE_DIR` fresh, `--release` off): real 0.84 / 0.86 / 0.83 s (median 0.84s, spread 0.83–0.86), user ~0.84s, peak RSS 429.9 / 428.0 / 430.7 MB (≈411 MiB). `--release`: 1.53s, 488 MB. Output binary ran and printed the expected `153150`. Limits: bodies are arithmetic/while heavy — no collections, contracts/skills, unions, or generics beyond `wrap<T>`; not the real CLI/LSP codebases. Re-measure on the real CLI+LSP+stdlib graph before Stage 1.
+The generator initially exposed G8 (generic type in a module): fixed 2026-12-17. Re-run with the generic template back in every module (40,203 lines): 0.90s, 458 MB, output `176386`.
+Real Eiwa artifacts (cold cache, default build, 2026-12-18): developer CLI `cli/src/main.ei` (E + stdlib) 0.55 / 0.76 / 0.83 s (median 0.76), peak RSS 218–223 MB; language server `lsp/src/main.ei` 0.80 / 0.97 / 1.03 s (median 0.97), peak RSS 268–274 MB. Together `cli/src` + `lsp/src` are 3,800 lines. Both built and ran (`bin/eiwa --help`; `lsp/test/e2e_test.ei` passes), and cold-cache object hashes were identical across two builds for each. This closes the "re-measure on real graph" note; the synthetic 40k number remains the scale projection.
 
-### G4 — Determinism unverified. **Gate.**
-Cache keys (ADR 58/78) assume determinism, and Stage 1/Stage 2 comparison is meaningless without it. Not verified: two builds of the same source producing byte-identical `.o`; emission order independent of hash-map iteration; no addresses/UUIDs in symbols.
-Action: build the same sample twice, `cmp` the objects; then do it with `EIWA_DUMP_IR` and a normalized `.ll` diff. Any nondeterminism gets one written explanation here, not a silent skip.
+### G4 — Determinism. **Verified on a 12-sample corpus in release (2026-12-17) and debug (2026-12-21); cross targets pending.**
+Two cold-cache builds (both `--release` and debug/default) of each sample (`arrays_and_loops`, `enum_sample`, `exception_sample`, `map_sample`, `generic_methods_sample`, `lambda_sample`, `body_fields_sample`, `init_sample`, `composition`, `companion_sample`, `money_sample`, `when_sample`) with separate `EIWA_CACHE_DIR` and `EIWA_DUMP_IR` produced identical cached objects (sha256 of every object) and identical IR content. `scripts/guardrails.sh` keeps the hello deps-object check. Remaining: cross targets; dump file names include the temp PID (diagnostic artifact only, content is deterministic).
 
-### G5 — Diagnostics API for Eiwa code. **Unknown.**
-Diagnostics/ICE exist (`src/core/diagnostics.zig`, ADR 49), but a self-hosted frontend needs spans, snippets and multi-error reporting *callable from Eiwa*. Unknown whether anything beyond `Exception` is exposed.
-Action: read `src/std` for a diagnostics surface; if absent, design the minimum (span type + reporter contract) before Stage 1 lexer.
+### G5 — Diagnostics API for Eiwa code. **Deferred until the first self-hosted consumer (2026-12-17).**
+Implemented in `src/std/diagnostics.ei` with Zig parity (stderr, colors/`NO_COLOR`/TTY via `src/runtime/third_party/eiwa_diag`, snippet/gutter/caret, hints, `printICE`) and consumed by the selfhost driver/main and phase errors. Selfhost errors use a compiler-owned `CompilerError` (`selfhost/src/support/diagnostics.ei`) with `line`/`col`/`hint`/`severity`; `std.exceptions.Exception` stays `Exception(text)`.
 
-### G6 — No IR/golden conformance harness. **Unknown, likely gap.**
-The 1037 tests are behavioural (run and assert). Stage 1 needs structural comparison against Stage 0: `.ll` golden files per feature, normalized. `EIWA_DUMP_IR` exists; a corpus + diff tool does not (unverified).
-Action: after Slice 0, capture `.ll` for ~10 representative samples as the initial corpus.
+### G6 — IR/golden conformance harness. **Extended to real CLI/LSP graph (ADR 84, 2026-12-21), in guardrails.**
+`samples/golden_ir/` has 10 tiny cases prefixed `Golden` (arith, control_flow, when_enum, type_methods, string_ops, union_anon, contract_dispatch, generic_fn, lambda_closure, exception) plus 2 real graph cases: `graph_cli` (compiles `cli/src/main.ei`, extracts `helpers_parseArgs`, `helpers_stripInlineComment_String`, `__eiwa_prog_main` and `helpers_*` types/globals) and `graph_lsp` (compiles `lsp/src/main.ei`, extracts `analysis_takeName_String`, `analysis_wordAt_String_Int`, `analysis_scanImports_String`, `__eiwa_prog_main` and app module types/globals). `sh scripts/ir-golden.sh` rebuilds and diffs the extracted symbols (generated helper methods, vtables and `eiwa_symbol_table` excluded; fails if extraction is empty); `--update` regenerates; `scripts/guardrails.sh` runs it as check 7. Limits: textual diff, anonymous lambda bodies excluded, dev pipeline only (`--no-cache`, non-release), and the real graph cases use a fixed representative subset of symbols rather than the full dump.
 
-### G7 — Documentation drift. **Low, partially fixed.**
-`AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md`'s module map was not re-verified against the tree.
-Action: verify the architecture map in the next docs touch; anchor on symbols, not paths.
+### G7 — Documentation drift. **Resolved (2026-12-18).**
+`AGENTS.md` pointed at deleted paths (`src/core/types.zig`, `src/frontend/parser.zig`, `tests/`, `src/core/coroutines.zig`); fixed 2026-12-12. `docs/architecture.md` was re-verified against the tree and corrected: coroutine pass files (`coroutines_transform.zig` + `coroutine_{syntax,engine,captures,ctx}.zig`, no `coroutines.zig`), `--no-cache` single-module path, MCJIT (`LLVMCreateExecutionEngineForModule`) instead of "OrcJIT", emitter submodules, the multi-unit split (root entry unit + per-project-module `units/<hash>.o`, deps grouped ≤8 as `objects/<key>.dN.o`, parallel workers, ownership rules) and the remaining ADR 78 items.
+
+### G8 — Cross-module generic type duplicate symbol. **Fixed (2026-12-17).**
+Root cause: a generic template (`type Holder<T>`) declares its constructor symbol in every unit; the entry root unit's stub pass excluded only dep-owned names from stubbing and did not know the generic template constructor belonged to a sibling entry module. The root emitted a `stub` definition for `_m000_Holder` while the sibling unit emitted the real constructor body, so the linker saw two definitions.
+Fix (`src/backend/llvm_emitter/core.zig`, ownership sets): the template constructor name is now recorded in `owned_names`/`foreign_names` before the `is_template` skip, using the same ownership rule as non-generic types; template methods keep their previous behavior (stubbed only where missing). Guard: `scripts/guardrails.sh` builds and runs `samples/tests/fixtures/generic_module/main.ei` (generic type in `helper.ei`, expects `43`). Verified repros `g8` (Holder used by main), `g8b` (no generic), `g8c` (generic declared, not used) all link and run.
 
 ## What already works (do not rebuild)
 
@@ -76,78 +99,51 @@ Action: verify the architecture map in the next docs touch; anchor on symbols, n
 - `List`/`Map`/`Set`, string building, JSON/YAML, fs/io/process, exceptions, coroutines and a working scheduler.
 - `samples/tests` harness that already gates the compiler: keep it green during any port.
 
-## Next step — Slice 0: LLVM FFI smoke test (half a day, throwaway)
+## Next step — Slice 0: LLVM FFI smoke test (DONE 2026-12-17 macOS, 2026-12-22 Linux)
 
-Goal: make the five unknowns in G2 fail loudly now instead of inside a 5k-line emitter.
-
-Deliverable: `samples/selfhost_llvm_smoke.ei` (disposable; not part of `samples/tests`):
+Result: `samples/selfhost_llvm_smoke.ei` passes `run` (JIT) and `build` (link with `-L/opt/homebrew/opt/llvm@21/lib -lLLVM-21`). It emits `define i32 @f() { ret i32 0 }`, `declare i32 @g(i32)` (array of `LLVMTypeRef`), verifies clean, and exercises the verifier failure path (error written to the out-param, read back, disposed).
+Linux verification: `.github/workflows/ci.yml` runs the Slice 0 smoke, selfhost package tests, selfhost driver diagnostics check and `scripts/ir-golden.sh` on both Linux runners (`llvm-21-dev`, `llvm-config-21 --libdir`); both Linux runners passed on 2026-12-22. The `eiwac build -L/-l` clang warnings are fixed (compile phase drops link-only flags; verified 0 warnings on the smoke build). `@Link` still cannot discover libLLVM from pkg-config.
 
 ```kotlin
 @Header("<llvm-c/Core.h>")
 lib NativeLLVM {
-    @Alias("LLVMContextCreate") fun contextCreate(): Pointer
-    @Alias("LLVMModuleCreateWithNameInContext") fun moduleCreate(name: Pointer, ctx: Pointer): Pointer
-    @Alias("LLVMInt32TypeInContext") fun int32Type(ctx: Pointer): Pointer
-    @Alias("LLVMFunctionType")
-    @Int32
-    fun functionType(ret: Pointer, params: Pointer, count: Int, vararg: Int): Pointer
-    @Alias("LLVMAddFunction") fun addFunction(mod: Pointer, name: Pointer, fnty: Pointer): Pointer
-    @Alias("LLVMAppendBasicBlockInContext") fun appendBlock(ctx: Pointer, fn: Pointer, name: Pointer): Pointer
-    @Alias("LLVMCreateBuilderInContext") fun createBuilder(ctx: Pointer): Pointer
-    @Alias("LLVMPositionBuilderAtEnd") fun positionAtEnd(b: Pointer, bb: Pointer): Void
-    @Alias("LLVMConstInt")
-    @Int32
-    fun constInt(ty: Pointer, value: Int, signExtend: Int): Pointer
-    @Alias("LLVMBuildRet") fun buildRet(b: Pointer, v: Pointer): Pointer
-    @Alias("LLVMVerifyModule")
-    @Int32
-    fun verifyModule(mod: Pointer, action: Int, err: Pointer): Int
-    @Alias("LLVMDisposeMessage") fun disposeMessage(msg: Pointer): Void
-    @Alias("LLVMPrintModuleToFile")
-    @Int32
-    fun printToFile(mod: Pointer, path: Pointer, err: Pointer): Int
+    ... // see samples/selfhost_llvm_smoke.ei
 }
 ```
 
-The program builds `define i32 @f() { ret i32 0 }`, verifies it, and writes `/tmp/eiwa_smoke.ll`.
+Acceptance met on macOS: `run` writes `.ll` with `define i32 @f()` and `declare i32 @g(i32)`; `build` links and runs; error out-param is read and disposed with `LLVMDisposeMessage`.
+Traps found: `LLVMVerifierFailureAction` must be `2` (`LLVMReturnStatusAction`) — `0` = `LLVMAbortProcessAction` aborts the process; `eiwac run` (JIT) resolves LLVM symbols because the `eiwac` host already links libLLVM, but a `build` binary needs explicit `-L/-l`. The `@Int32`-on-all-`Int`-params trap was fixed by ADR 81 (per-position annotation).
+If a future unknown fails: array of `LLVMTypeRef` or out-params unsupported → add a tiny C wrapper (the `src/runtime/third_party/` pattern); string conversion missing → add it to `std/core.ei`; bitwise needed → close G1 first.
 
-Acceptance (all must pass, macOS + Linux):
-1. `./bin/eiwac run samples/selfhost_llvm_smoke.ei` writes the `.ll`; it contains `define i32 @f()` and `ret i32 0`.
-2. `./bin/eiwac build samples/selfhost_llvm_smoke.ei` links libLLVM and the binary runs.
-3. The C-string path is proven (`moduleCreate("f", ctx)`).
-4. The out-param + `@Int32` path is proven (`verifyModule` error string must be read and freed; note: `LLVMDisposeMessage` also needs a binding).
-5. Result recorded in this doc: exact link flags used, one line per unknown.
+## Frontend starter — lexer em Eiwa (2026-12-18)
 
-Interpretation of failures:
-- *No array of `LLVMTypeRef`* → add a tiny C wrapper (the vendored-wrapper pattern in `src/runtime/third_party/` already exists); list it as self-host infrastructure.
-- *No out-params* → same wrapper answer; do not redesign the language for it.
-- *Link fails* → fix the CLI/`@Link` path (`-L$(llvm-config --libdir) -lLLVM-21`); this must work before anything else.
-- *Strings need a cast* → add the smallest conversion to `std/core.ei` and declare it.
-- *Bitwise needed to make any of this work* → G1 confirmed as a hard blocker; stop and close G1 first.
+Layout do pacote: `selfhost/src/support/` (primitivos compartilhados, `ascii.ei`, `type_names.ei`, `wyhash.ei`), `selfhost/src/frontend/` (`token.ei` com `TokenKind`/`Token`, `lexer.ei`, `ast.ei`, `parser.ei` + `parser/{core,expression,statement,declaration}.ei`), `selfhost/src/sema/` (`types.ei`, `context.ei`, `flow.ei`, `when_rules.ei`, `infer.ei`, `calls.ei`, `checker.ei` entrada/split em módulos acyclic), `selfhost/src/ir/` (`module.ei` valores de IR, `lower.ei` + `lower/{context,expression,body}.ei` AST -> IR), `selfhost/src/backend/` (`llvm_native.ei`, `llvm.ei` + `llvm/{support,attrs,output,target}.ei`, `llvm_codegen.ei` + `llvm_codegen/{binary,calls,context,declarations,emitter}.ei`, `link.ei`) e `selfhost/src/driver/` (`driver.ei`, com `selfhost/src/main.ei` fino); testes espelham as camadas em `selfhost/test/frontend/`, `selfhost/test/sema/`, `selfhost/test/ir/`, `selfhost/test/backend/` e `selfhost/test/driver/`. Imports de `selfhost/src` usam a raiz do pacote (`".support.ascii"`, `".frontend.lexer"`); testes em `selfhost/test` usam `".src.frontend.lexer"` / `".src.backend.llvm"` e rodam dentro do pacote com `cd selfhost && ../bin/eiwac test` (a suíte da raiz também cobre via resolução package-aware; ADR 85).
+
+`selfhost/src/frontend/lexer.ei`: primeiro slice do frontend (`Lexer`, `lex`; `TokenKind`/`Token` em `selfhost/src/frontend/token.ei`). Agora cobre o conjunto completo de keywords e símbolos do lexer Stage 0 (incluindo `!is`, brackets, `?`/`?.`/`?:`, `!!`, bitwise/shift/logical, `->`, bool literal), comentários `//`, literais int/double/string com escapes e interpolação `${...}` (chaves aninhadas/strings internas como um único `StringLiteral`), usando constantes nomeadas `Ascii` em `selfhost/src/support/ascii.ei` para bytes; erros (string não terminada, caractere desconhecido) lançam `CompilerError` com posição. Testes em `selfhost/test/frontend/lexer_test.ei` (5 blocos: posições/tokens, todos os keywords, todos os símbolos, interpolação, comentários/doubles/erros). AST/parser starter em `selfhost/src/frontend/ast.ei` (`Expr`/`ExprKind` com literais int/double/string/bool, `Identifier`, `ArrayLiteral` (`elements`), `MapLiteral` (`elements`), `Member`, `Index`, `Unary`, `Binary`, `Call` (`receiver`/`index`/`args`), `For`, `Try`/`Throw`/`When` em posição de valor; `Stmt`/`StmtKind` com `Expression`, `ValDecl`, `VarDecl`, `Assign`, `Return`, `If`, `While`, `For` (`indexName`/`itemName`/iterable/body), `Try` (`catches: List<CatchClause>`), `Throw`, `When`, `Leave`, `Block`; `CatchClause` (`name`/`typeNames`/`statements`), `WhenArm` (`conditions`/`isElse`/`expr`/`statements`), `EnumDecl` (`name`/`variants`/`valueType`) e `Program.enums`, `FieldDecl` (`name`/`typeName`/`mutable`), `TypeDecl` (`name`/`fields`/`methods`) e `Program.types`; `ImportDecl`, `TestDecl`, `InitDecl`, `Param`, `FunBody`, `FunDecl`, `Program`) e `selfhost/src/frontend/parser.ei` (entrada `parse`, com `parser/{core,expression,statement,declaration}.ei`; `import { ... } from "..."`, blocos `init { ... }` e `test "..." { ... }`, `fun name(params): Type` com corpo `= expr` ou bloco `{ ... }`, `enum Name [: Type] { V1, V2 }` (vírgula final aceita; valores `= expr` rejeitados explicitamente), `type Name(val/var campo: Tipo, ...) [: Contrato, ...] { [implement] fun ... }`, tipos união `A | B` em anotações, `is Tipo` em braços de `when` e `as Tipo` em expressões (corpo e contratos opcionais; métodos parseados como funções, com flag `implemented`), `contract Name { fun m(...): Tipo }` (corpos de método rejeitados explicitamente), `val`/`var` com tipo opcional, atribuição, `return`/`leave` com limite de linha e valor opcional, `if`/`else if`/`else`, `while`, `for (iterable) { ... }` com header opcional `item ->` / `index, item: Type ->` (tipos consumidos, não armazenados; também em posição de valor em `val`/`var`, atribuição e `return` como `ExprKind.For`), literais de array `[a, b]` / `[]` e mapas `[k of v]` (operador infix `of` entre comparação e igualdade), `try { ... } catch (e: A | B) { ... }` / `catch (e) { ... }` / `catch { ... }` e `throw expr` (também `try` em posição de valor em `val`/`var`, atribuição e `return`/`leave`, e `throw` como valor de `return`/`leave`), `when` (statement, inicializador/atribuição, `return`/`leave`, corpo de função `= when`, arms de expressão/bloco, múltiplas condições por vírgula, `else`, incluindo sem sujeito), chamadas e pós-fixos encadeados (`receiver.member`, `receiver.method(args)`, `receiver[index]`), expressões com unário `-`/`!`/`~`, `* / %`, `+ -`, shifts `<<`/`>>`, bitwise `&`/`^`/`|`, comparações, `== !=`, `&&`, `||`, parênteses; nós AST com `line`/`col`; erros posicionados), com `selfhost/test/frontend/parser_test.ei` (23 blocos). Typechecker starter em `selfhost/src/sema/` (split em `types.ei`/`context.ei`/`flow.ei`/`when_rules.ei`/`infer.ei`, com `checker.ei` como entrada e checagem de funções/programa): `ValueType` (`ValueKind` + nome, com `intType`/`boolType`/`doubleType`/`stringType`/`voidType`/`enumType`/`namedType`, `builtinType` e `isNumeric`; suporta tipos enum e nomeados), `Variable`, `Scope`, `FunctionSig`, `FieldSig`, `ContractSig`, `TypeSig`, `Checker`; declara tipos (`declareType`) com campos e métodos antes dos corpos, checa construtores (`Type(...)`), campos (`p.x`) e chamadas de método (`p.m(...)`) em tipos nomeados; declara `contract` (`declareContract`) e valida em `declareType` contratos desconhecidos, métodos `implement` ausentes/duplicados, assinatura compatível e métodos `implement` órfãos (fora de qualquer contrato implementado), com conformidade (`isAssignable`) em argumentos/retornos/atribuições, tipos união `A | B` (membros validados, conformidade membro→união, exaustividade de `when` sobre união sem `else`), `is Tipo` e cast `as Tipo`; declara assinaturas de todas as funções em `MutableMap` antes dos corpos (chamadas para frente), infere literais/identificadores/chamadas (checando aridade e tipos dos argumentos), operadores unários/binários (promoção `Int`/`Double` → `Double`, `String` + escalar → `String`, comparação, igualdade, lógicos, bitwise/shift), `val`/`var` com tipo opcional e imutabilidade de `val`, escopos de bloco, `if`/`while` Bool, `when` (statement/valor, braços de expressão/bloco com último expr, `else` obrigatório em valor exceto união exaustiva, condições Bool sem sujeito ou mesmo tipo do sujeito, união numérica das armas), `return` compatível com o tipo da função, fluxo de retorno garantido conservador (`Return`/bloco/`if` com `else`/`when` com `else` e todos os braços retornando; loops não contam), `leave` só dentro de loop e blocos `init`/`test`; imports, array/map literals, for loops, try/throw e member/index/method calls (fora `Enum.Variant`) são rejeitados explicitamente enquanto o carregamento de módulos e a resolução de tipos/membros estão pendentes; erros posicionados via `CompilerError`. Testes em `selfhost/test/sema/checker_test.ei` (13 blocos). Lowering IR starter: `selfhost/src/ir/module.ei` (`IrModule`/`IrEnum`/`IrStruct`/`IrField`/`IrFunction`/`IrExpr`/`IrStmt`/`IrWhenArm`, `IrType` com `IrTypeKind.IntType`/`DoubleType`/`StringType`/`BoolType`/`EnumType`/`NamedType`/`ContractType`/`UnionType` + `intIrType`/`doubleIrType`/`stringIrType`/`boolIrType`/`enumIrType`/`namedIrType`/`contractIrType`/`unionIrType`/`label`, operadores `+ - * / % & | ^ << >> ~ == != < <= > >= && ||`, `IrContract`/`IrVtable`/`IrDescriptor`, `IrExprKind.Call`/`EnumVariant`/`FieldAccess`/`When`/`VirtualCall`/`CoerceToContract`/`IsType`/`CastUnion`/`CoerceToUnion`/`DoubleLiteral`/`DoubleToString`/`IntToDouble`/`StringLiteral`/`StringTemplate`/`StringLength`/`IntToString`/`BoolLiteral`/`BoolToString`, operadores internos `StringEq`/`StringNe`/`F*`/`Neg`, `IrStmtKind.Expression`/`When` e mangling compartilhado `irMangledFunctionName`) e `selfhost/src/ir/lower.ei` + `selfhost/src/ir/lower/{context,expression,body}.ei` (AST -> IR para funções com retorno/parâmetros `Int`/enum/tipo nomeado, declarações `type`/`contract` (structs, construtores, métodos com receiver implícito, campos via `FieldAccess`, `this`/campos nus, chamadas de construtor/método, `*`/`/`, vtables por `(type, contract)`, coerção `CoerceToContract` em argumentos/retornos/locais/atribuições e chamadas virtuais com índice de slot, tipos união `A | B` com descritores Wyhash `linkonce_odr`, coerção `CoerceToUnion`, `IsType` em `when` e `CastUnion` para `as`), `val`/`var`, atribuição, expressão descartada, `if`/`else`, `while`, `when` statement/valor com `else` obrigatório em valor, condição Bool em `when` sem sujeito, braço de bloco terminando em expressão, tipo de resultado propagado (`when` de contrato/tipo nomeado com coerção por braço), variantes `Enum.Variant`, `return`, corpo de expressão e chamadas diretas de funções do mesmo módulo com assinaturas em `MutableMap`, mangling, checagem de aridade e std calls/outros receivers rejeitados; escopos de locais/params; rejeita imports/init/test blocks e formas ainda não suportadas com `CompilerError` posicionado); `selfhost/src/backend/llvm_codegen.ei` + `selfhost/src/backend/llvm_codegen/{binary,calls,context,declarations,emitter,strings}.ei` consomem IR e emite módulo LLVM verificado via wrappers `Llvm` (structs nomeados de `type` (campos, construtor com `GC_malloc` + `LLVMSizeOf` + GEP/stores) e de `enum` (globais das variantes), pré-declaração de todas as funções, globais de vtable `constant` (`@Type_Contract_vtable = constant { ptr, ... }`), descritores `@Type_descriptor = linkonce_odr constant { i64 } { i64 <wyhash> }`, fat pointer para uniões, `is` por descritor e `as` extraindo `fat_data`, mangling `nome_ParamTypes` (métodos/construtores com símbolo direto, parâmetros contrato como fat pointer `{ ptr, ptr }`), bloco `entry`, allocas de locais/params de método/sujeito/resultado de `when` em entry block tipadas por `LLVMTypeOf`/`LLVMGetAllocatedType`, `load`/`store`, `add`/`sub`/`mul`/`sdiv`/`srem`/`and`/`or`/`xor`/`shl`/`ashr`/`not`, `icmp` eq/ne/slt/sle/sgt/sge, `fcmp` eq/ne/lt/le/gt/ge, `sitofp`/`fneg` e ops `fadd`/`fsub`/`fmul`/`fdiv`/`frem`, `getelementptr`/`prop_val` para campos, `br`/`condbr`, blocos `when.merge`/`when.body`/`when.next` com sujeito avaliado uma vez e `or i1` para múltiplas condições, `load`/`icmp eq` de ponteiros de variantes, `call` via `LLVMBuildCall2`, despacho virtual com `extractvalue`/`getelementptr`/`load`/`icmp`/`condbr`/blocos `vt_*`/`phi` e fallback `null`, coerção `insertvalue` sobre `undef` + global de vtable, fallback `ret` para blocos sem terminator, `ret`), roda o passe `mem2reg` e imprime o IR. Paridade textual com os goldens `GoldenAdd`/`GoldenBits`/`GoldenNot` de `samples/golden_ir/arith.ll`, `GoldenSumTo` de `samples/golden_ir/control_flow.ll`, `GoldenModeBonus` de `samples/golden_ir/when_enum.ll` (inicialização de runtime das variantes ainda não é emitida) `GoldenPoint`/`GoldenPoint_sum`/`GoldenPoint_scaled` de `samples/golden_ir/type_methods.ll` e `GoldenTotal_GoldenShape_GoldenShape` de `samples/golden_ir/contract_dispatch.ll` e `GoldenArea_GoldenCircle_or_GoldenSquare` de `samples/golden_ir/union_anon.ll` e `GoldenGreet`/`GoldenLength` de `samples/golden_ir/string_ops.ll` (String literals/templates e `.length`). Testes em `selfhost/test/ir/lower_test.ei` (15 blocos, incluindo resolução/mangling/aridade de chamadas, forward/recursivas/zero-args, `when` statement/valor, enum/variantes, `type`/campos/construtor/métodos, sibling calls/field assign e contratos/vtables/coerção/despacho virtual) e `selfhost/test/backend/llvm_codegen_test.ei` (17 blocos: paridade `contract_dispatch`, vtables `constant` e coerção `insertvalue`/`undef`: paridade arith com contagem exata de `define`, paridade de control flow com phis/blocos/`mem2reg`, paridade `when_enum` com `%GoldenMode`/globais/phi, paridade `type_methods` com struct/construtor/métodos, chamadas same-module `call i64 @add_Int_Int`/forward/recursiva/zero-args, `when` com blocos/phi/sujeito avaliado uma vez, máscara de shift em runtime `%shlmask = and i64 %n, 63` e descarte de handles LLVM quando a emissão lança). Pendente: gramática completa (declarações `union` nomeadas e `when` aninhado em expressões arbitrárias), tipos de array/map/for e try/throw (statements e formas de valor) no checker, typechecker completo (contratos/generics/null safety/imports/flow completo), lowering do resto do AST (std calls, `for`/`leave` com valor, `try`/`throw`, concatenação/interpolação de objetos/tipos nomeados, globais, retorno `enum`/outros tipos/operadores), expansão do driver (flags, saída objeto, passes) e pipeline de passes. Driver mínimo em `selfhost/src/driver/driver.ei` (`compileSource` roda `check` do sema antes do lowering; `compileFile` usa `File.readOrNull` para distinguir falha de leitura; `emitToFile` rejeita saída igual à entrada via realpath antes de escrever; `resolveCliArgs` valida uso `selfhost <input.ei> [output.ll]`) e `selfhost/src/main.ei` fino; testes em `selfhost/test/driver/driver_test.ei` (3 blocos: chamadas, `val` duplicado, round-trip de arquivo, entrada ausente, proteção da entrada, args/usage e fonte com contrato ponta a ponta); como o driver roda o checker starter, fontes com arrays/map/for/try continuam rejeitadas pelo checker até os slices de sema (fontes com `when`, `enum`, `type`/métodos e `contract` passam o checker e baixam para IR/LLVM); binário nativo precisa dos mesmos flags LLVM (`-L$(llvm-config --libdir) -lLLVM-21`).
 
 ## Slice ladder (after Slice 0; one PR each)
 
 1. Context/module/builder/int/ptr/function types; emit one function (§done by Slice 0).
-2. Globals, string constants, allocas/loads/stores with opaque-pointer discipline.
-3. Control flow: blocks, `br`/`condbr`/`switch`, `phi`.
-4. Structs/unions/vtables (ADR 47/73) — the hard one; needs named recursive structs.
-5. Attributes, atomics, exception frames.
-6. Target machine, object emission, link driver.
-7. Pass pipeline (`LLVMRunPasses`) + IR dumps.
-8. JIT.
+2. Globals, string constants, allocas/loads/stores with opaque-pointer discipline (§starter 2026-12-18: package `selfhost/` with `selfhost/src/backend/llvm_native.ei` (raw `NativeLLVM` lib block) and `selfhost/src/backend/llvm.ei` (`Llvm` wrappers for context/module/builder, int types, globals, string constants, `alloca`/`load`/`store`/`add`/`ret`, `verify` returning `String?` error, `printToString` copying+disposing, `printToFile` returning `String?`); `selfhost/test/backend/llvm_test.ei` covers IR text, verifier error path and printToFile — IR lowering starter + `arith`/`control_flow` golden parity + same-module calls + `when` lowering landed in `selfhost/src/ir/` + `selfhost/src/backend/llvm_codegen.ei`; lowering of method/std calls/types/remaining statements still pending).
+3. Control flow: blocks, `br`/`condbr`/`switch`, `phi` (§starter 2026-12-18: `selfhost/src/backend/llvm_native.ei` + `llvm.ei` bindings/wrappers for `int1`, `LLVMBuildICmp` with typed `enum IntPredicate: Int` (C codes via `.value`), `LLVMBuildBr`/`CondBr`, `LLVMBuildPhi`+`LLVMAddIncoming`, `LLVMBuildSwitch`+`LLVMAddCase`; `selfhost/test/backend/llvm_cfg_test.ei` covers conditional branch + phi, switch and all 10 predicate opcodes — `if`/`while` lowering via entry-block allocas + `mem2reg` and `control_flow` golden parity landed in `selfhost/src/ir/lower/` + `llvm_codegen.ei`; `switch`/`for`/`leave` lowering still pending).
+4. Structs/unions/vtables (ADR 47/73) — the hard one; needs named recursive structs (§starter 2026-12-18: `selfhost/src/backend/llvm_native.ei` + `llvm.ei` wrappers for `LLVMPointerTypeInContext`, anonymous/named structs, `LLVMStructSetBody`, `LLVMConstNull`/`LLVMConstStructInContext`, `LLVMBuildStructGEP2`, `LLVMBuildExtractValue`/`InsertValue`; `selfhost/test/backend/llvm_struct_test.ei` covers recursive `Node`, struct value ops and a constant-struct vtable global — basic `type` struct/constructor/method lowering + `type_methods` golden parity landed in `selfhost/src/ir/` + `llvm_codegen.ei`; contract vtables/fat-pointer coercion/virtual dispatch + `contract_dispatch` golden parity landed in `selfhost/src/ir/` + `llvm_codegen/{declarations,emitter}.ei`; anonymous union descriptors + `is`/`as` + `union_anon` golden parity landed in `selfhost/src/ir/` + `llvm_codegen/{declarations,emitter}.ei`; named `union` declarations and union layout/descriptor variants still pending).
+5. Attributes, atomics, exception frames (§starter 2026-12-18: attributes via `attributeReturnIndex`/`attributeFunctionIndex`, `enumAttributeKind`, `enumAttribute` (throws on kind 0 / unknown name), `stringAttribute`, `addAttributeAtIndex`, `addParamAttribute` (maps param index to C index+1), `addFunctionAttribute`; atomics via typed `enum AtomicOrdering: Int` and `enum AtomicRMWOp: Int` (codes via `.value`), `buildAtomicRMW`, `buildAtomicCmpXchg`; `selfhost/test/backend/llvm_attrs_atomics_test.ei` covers param/return/function enum/string attrs, unknown-attr rejection, all ordering/RMW enum values, 11 integer RMW IR ops and cmpxchg — exception-frame starter: `voidType` wrapper + `selfhost/test/backend/llvm_exceptions_test.ei` covers `EiwaExceptionFrame { [N x i64], ptr }` layout, `_setjmp`/`_longjmp` declarations and `returns_twice`/`noreturn` attrs; actual try/catch lowering into setjmp/longjmp control flow still pending).
+6. Target machine, object emission, link driver (§starter 2026-12-18: `initializeTargets` (AArch64/X86 per-target init symbols), `defaultTargetTriple`, `hostCPUName`/`hostCPUFeatures`, `targetFromTriple` (throws with copied LLVM error), `createTargetMachine` (`CodeGenOptLevel`/`RelocMode`/`CodeModel` enums), `createTargetDataLayout`/`copyStringRepOfTargetData`, `setTarget`/`setDataLayout`, `emitToFile` (`CodeGenFileType` ASSEMBLY/OBJECT, returns `String?` error), dispose target machine/data; `selfhost/test/backend/llvm_target_test.ei` emits `.o` and `.s` and checks the write-error path; link driver starter in `selfhost/src/backend/link.ei`: `Link.driver()` (`EIWA_CC` or `cc`) and `Link.linkObjects(objects, output, flags)` spawn+wait returning the exit code; `selfhost/test/backend/link_test.ei` links an emitted `main` object into a runnable binary and checks exit `42` — fallback `zig cc` and cross-target flags still pending).
+7. Pass pipeline (`LLVMRunPasses`) + IR dumps (§starter 2026-12-18: `Llvm.runPasses(mod, pipeline, tm)` creates/disposes `LLVMPassBuilderOptions`, returns `String?` from `LLVMGetErrorMessage` copied+disposed via `LLVMDisposeErrorMessage`; `printToString`/`printToFile` cover dumps; `selfhost/test/backend/llvm_passes_test.ei` runs `mem2reg` and asserts alloca removed + verifies, and checks invalid-pipeline error — dev/release pipeline selection (`mem2reg` vs `default<O3>`, `EIWA_OPT_PIPELINE`) still belongs to the future driver).
+8. JIT (§starter 2026-12-18: `linkInMCJIT`, `createExecutionEngine(mod)` (takes module ownership, throws `CompilerError` (ICE) with copied error), `functionAddress`, `globalValueAddress`, `addGlobalMapping`, `disposeExecutionEngine`; `selfhost/test/backend/llvm_jit_test.ei` creates MCJIT, resolves `add`/`g`, executes `add(20, 22) == 42` through a C trampoline and disposes engine+context — GC-root registration/global mapping policy and driver integration still pending).
 
 Each slice gates on: verifier-clean module, normalized `.ll` equal to Stage 0 on the fixture set, `./bin/eiwac test` still green, and no regression in clean-compile time.
 
 ## Definition of "ready to start Stage 1"
 
 All of:
-- G1 resolved (bitwise declared, or the language feature added and tested).
+- G1 resolved (bitwise operators shipped, ADR 82).
 - Slice 0 green on macOS and Linux.
-- G4 measured: two identical builds produce identical objects, or the difference is explained and documented.
-- G3 measured: 40k-line synthetic graph compiled; wall time and peak RSS recorded here.
-- G5 decided: span/reporter API named and available to Eiwa.
-- G6 started: initial `.ll` golden corpus committed.
-- `docs/architecture.md` module map verified; stage-bump checklist updated in the same PR.
+- G4 measured: two identical builds produce identical objects, or the difference is explained and documented (12 samples green in release and debug; cross targets documented as pending).
+- G3 measured: 40k-line project and real CLI/LSP artifacts compiled; wall time and peak RSS recorded here (2026-12-17/18).
+- G5 done: `std.diagnostics` implemented with Zig parity (stderr, colors/`NO_COLOR`/TTY, snippet/gutter/caret, ICE) and selfhost uses it (ADR 83).
+- G6 done: `.ll` golden corpus committed incl. 10 tiny cases + real CLI/LSP graph cases (`samples/golden_ir` + `scripts/ir-golden.sh`, ADR 84, guardrails check 7).
+- `docs/architecture.md` module map verified (done 2026-12-18); stage-bump checklist updated in the same PR.
 
 ## Non-goals
 
@@ -161,4 +157,5 @@ All of:
 
 | Date | Platform | Link flags | Arrays of refs | Out-params | Strings | Result |
 |---|---|---|---|---|---|---|
-| — | — | — | — | — | — | not run |
+| 2026-12-17 | macOS arm64, LLVM 21.1.8 (Homebrew) | `eiwac build -L/opt/homebrew/opt/llvm@21/lib -lLLVM-21` (flags reach the linker; compile-phase warnings fixed 2026-12-17 → 0) | OK: `Standard.gcMalloc(8)` + `storeInt64(i32 as Int)` → `declare i32 @g(i32)` | OK: `Memory.alloc<IntVar>`, `verifyModule` writes error, read via `as Pointer`, `LLVMDisposeMessage` | OK: `String` parameters pass `char*` | PASS; `run` (JIT) and `build` (native) green |
+| 2026-12-22 | Linux x86_64 + arm64, apt `llvm-21-dev` (CI) | `-L$(llvm-config-21 --libdir) -Wl,-rpath,... -lLLVM-21`; linker flags moved after objects for GNU `ld` (2026-12-22) | OK: same smoke on both Linux runners | OK: `verify-reject` and verifier error path green | OK: `String` parameters pass `char*` | PASS; CI `Selfhost readiness` step green on both Linux runners |

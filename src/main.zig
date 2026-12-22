@@ -718,7 +718,8 @@ fn run(init: std.process.Init) !void {
             \\  --aot                run: build a cached native binary and execute
             \\                       it instead of JIT (used by eiwa run on projects)
             \\  --no-cache           Disable the incremental build cache
-            \\  -I, -L, -l, -D       Extra flags forwarded to the C compiler
+            \\  -I, -D               Extra C compile flags (include paths, defines)
+            \\  -L, -l, -Wl,...      Extra link flags (library paths, libraries, rpath)
             \\  --print-std-dir      Print the standard library source directory
             \\                       and exit (editors resolve `std.*` against it,
             \\                       like `rustc --print sysroot`)

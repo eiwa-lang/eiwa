@@ -1,0 +1,479 @@
+import { List, MutableList, MutableMap } from "std.collections"
+import { compilerError } from ".support.diagnostics"
+import { FunBodyKind, FunDecl, Param, Program, Stmt, StmtKind } from ".frontend.ast"
+import {
+    IrContract,
+    IrContractMethod,
+    IrDescriptor,
+    IrEnum,
+    IrField,
+    IrFunction,
+    IrModule,
+    IrStmt,
+    IrStruct,
+    IrType,
+    IrVtable,
+    namedIrType
+} from ".ir.module"
+import {
+    IrLocal,
+    IrLowerer,
+    LowerFunctionSig,
+    findContract,
+    resolveIrType
+} from ".ir.lower.context"
+import { lowerFunctionBody, lowerInto } from ".ir.lower.body"
+import { isUnionTypeName, unionMembers } from ".support.type_names"
+import { wyhash } from ".support.wyhash"
+
+fun lowerParamTypes(funDecl: FunDecl, enums: List<IrEnum>, typeNames: List<String>, contracts: List<IrContract>): List<IrType> {
+    val paramTypes = MutableList<IrType>()
+    for (funDecl.params) { param ->
+        paramTypes.add(
+            resolveIrType(
+                typeName = param.typeName,
+                enums = enums,
+                typeNames = typeNames,
+                contracts = contracts,
+                line = funDecl.line,
+                col = funDecl.col
+            )
+        )
+    }
+    return paramTypes.freeze()
+}
+
+fun createLowerer(
+    params: List<Param>,
+    functions: MutableMap<String, LowerFunctionSig>,
+    enums: List<IrEnum>,
+    structs: List<IrStruct>,
+    typeNames: List<String>,
+    currentType: String,
+    contracts: List<IrContract>,
+    vtables: List<IrVtable>,
+    currentReturnType: String
+): IrLowerer {
+    return IrLowerer(
+        params = params,
+        functions = functions,
+        enums = enums,
+        structs = structs,
+        typeNames = typeNames,
+        currentType = currentType,
+        locals = MutableList<IrLocal>(),
+        depth = 0,
+        nextIndex = 0,
+        lowerBlock = { statements: List<Stmt>, inner: IrLowerer, out: MutableList<IrStmt> -> lowerInto(statements, inner, out) },
+        contracts = contracts,
+        vtables = vtables,
+        currentReturnType = currentReturnType
+    )
+}
+
+fun lowerFunction(
+    funDecl: FunDecl,
+    functions: MutableMap<String, LowerFunctionSig>,
+    enums: List<IrEnum>,
+    structs: List<IrStruct>,
+    typeNames: List<String>,
+    contracts: List<IrContract>,
+    vtables: List<IrVtable>
+): IrFunction {
+    val paramTypes = lowerParamTypes(funDecl, enums, typeNames, contracts)
+    val returnType = resolveIrType(
+        typeName = funDecl.returnType,
+        enums = enums,
+        typeNames = typeNames,
+        contracts = contracts,
+        line = funDecl.line,
+        col = funDecl.col
+    )
+    val ctx = createLowerer(
+        params = funDecl.params,
+        functions = functions,
+        enums = enums,
+        structs = structs,
+        typeNames = typeNames,
+        currentType = "",
+        contracts = contracts,
+        vtables = vtables,
+        currentReturnType = funDecl.returnType
+    )
+    val body = lowerFunctionBody(funDecl, ctx)
+    val paramNames = MutableList<String>()
+    for (funDecl.params) { param ->
+        paramNames.add(param.name)
+    }
+    return IrFunction(
+        name = funDecl.name,
+        paramTypes = paramTypes,
+        returnType = returnType,
+        body = body,
+        mangle = true,
+        paramNames = paramNames.freeze()
+    )
+}
+
+fun lowerMethod(
+    typeDeclName: String,
+    method: FunDecl,
+    functions: MutableMap<String, LowerFunctionSig>,
+    enums: List<IrEnum>,
+    structs: List<IrStruct>,
+    typeNames: List<String>,
+    contracts: List<IrContract>,
+    vtables: List<IrVtable>
+): IrFunction {
+    val paramTypes = MutableList<IrType>()
+    paramTypes.add(namedIrType(typeDeclName))
+    val params = MutableList<Param>()
+    params.add(Param("this", typeDeclName))
+    for (method.params) { param ->
+        paramTypes.add(
+            resolveIrType(
+                typeName = param.typeName,
+                enums = enums,
+                typeNames = typeNames,
+                contracts = contracts,
+                line = method.line,
+                col = method.col
+            )
+        )
+        params.add(param)
+    }
+    val returnType = resolveIrType(
+        typeName = method.returnType,
+        enums = enums,
+        typeNames = typeNames,
+        contracts = contracts,
+        line = method.line,
+        col = method.col
+    )
+    val ctx = createLowerer(
+        params = params.freeze(),
+        functions = functions,
+        enums = enums,
+        structs = structs,
+        typeNames = typeNames,
+        currentType = typeDeclName,
+        contracts = contracts,
+        vtables = vtables,
+        currentReturnType = method.returnType
+    )
+    val body = lowerFunctionBody(method, ctx)
+    val name = "${typeDeclName}_${method.name}"
+    val paramNames = MutableList<String>()
+    paramNames.add("this")
+    for (method.params) { param ->
+        paramNames.add(param.name)
+    }
+    return IrFunction(
+        name = name,
+        paramTypes = paramTypes.freeze(),
+        returnType = returnType,
+        body = body,
+        mangle = false,
+        paramNames = paramNames.freeze()
+    )
+}
+
+fun rejectUnsupportedProgramSections(program: Program): Void {
+    if (program.imports.size() > 0) {
+        val importDecl = program.imports.get(0)
+        throw compilerError("IR lowering does not support imports yet", importDecl.line, importDecl.col)
+    }
+    val initBlock = program.init
+    if (initBlock != null) {
+        throw compilerError("IR lowering does not support init blocks yet", initBlock.line, initBlock.col)
+    }
+    if (program.tests.size() > 0) {
+        val testDecl = program.tests.get(0)
+        throw compilerError("IR lowering does not support test blocks yet", testDecl.line, testDecl.col)
+    }
+}
+
+fun collectUnionMembers(typeName: String, out: MutableList<String>): Void {
+    if (isUnionTypeName(typeName)) {
+        for (unionMembers(typeName)) { member ->
+            if (!out.contains(member)) {
+                out.add(member)
+            }
+        }
+    }
+}
+
+fun collectUnionMembersFromStatements(statements: List<Stmt>, out: MutableList<String>): Void {
+    for (statements) { stmt ->
+        collectUnionMembersFromStmt(stmt, out)
+    }
+}
+
+fun collectUnionMembersFromStmt(stmt: Stmt, out: MutableList<String>): Void {
+    when (stmt.kind) {
+        StmtKind.ValDecl, StmtKind.VarDecl -> collectUnionMembers(stmt.typeName, out)
+        StmtKind.Block -> collectUnionMembersFromStatements(stmt.statements, out)
+        StmtKind.If -> {
+            collectUnionMembersFromStatements(stmt.statements, out)
+            val elseBranch = stmt.elseBranch
+            if (elseBranch != null) {
+                collectUnionMembersFromStmt(elseBranch, out)
+            }
+        }
+        StmtKind.While -> collectUnionMembersFromStatements(stmt.statements, out)
+        StmtKind.When -> {
+            for (stmt.arms) { arm ->
+                collectUnionMembersFromStatements(arm.statements, out)
+            }
+        }
+        StmtKind.Try -> {
+            collectUnionMembersFromStatements(stmt.statements, out)
+            for (stmt.catches) { catchClause ->
+                collectUnionMembersFromStatements(catchClause.statements, out)
+            }
+        }
+        else -> {}
+    }
+}
+
+fun lowerProgram(program: Program): IrModule {
+    rejectUnsupportedProgramSections(program)
+    val enums = MutableList<IrEnum>()
+    for (program.enums) { enumDecl ->
+        enums.add(IrEnum(enumDecl.name, enumDecl.variants))
+    }
+    val frozenEnums = enums.freeze()
+    val contractPlaceholders = MutableList<IrContract>()
+    for (program.contracts) { contractDecl ->
+        contractPlaceholders.add(IrContract(contractDecl.name, []))
+    }
+    val frozenContractPlaceholders = contractPlaceholders.freeze()
+    val typeNames = MutableList<String>()
+    for (program.types) { typeDecl ->
+        typeNames.add(typeDecl.name)
+    }
+    val frozenTypeNames = typeNames.freeze()
+    val contracts = MutableList<IrContract>()
+    for (program.contracts) { contractDecl ->
+        val methods = MutableList<IrContractMethod>()
+        for (contractDecl.methods) { method ->
+            val paramTypes = MutableList<IrType>()
+            for (method.params) { param ->
+                paramTypes.add(
+                    resolveIrType(
+                        typeName = param.typeName,
+                        enums = frozenEnums,
+                        typeNames = frozenTypeNames,
+                        contracts = frozenContractPlaceholders,
+                        line = method.line,
+                        col = method.col
+                    )
+                )
+            }
+            val returnType = resolveIrType(
+                typeName = method.returnType,
+                enums = frozenEnums,
+                typeNames = frozenTypeNames,
+                contracts = frozenContractPlaceholders,
+                line = method.line,
+                col = method.col
+            )
+            methods.add(IrContractMethod(method.name, paramTypes.freeze(), returnType))
+        }
+        contracts.add(IrContract(contractDecl.name, methods.freeze()))
+    }
+    val frozenContracts = contracts.freeze()
+    val structs = MutableList<IrStruct>()
+    for (program.types) { typeDecl ->
+        val fields = MutableList<IrField>()
+        for (typeDecl.fields) { field ->
+            fields.add(
+                IrField(
+                    name = field.name,
+                    ty = resolveIrType(
+                        typeName = field.typeName,
+                        enums = frozenEnums,
+                        typeNames = frozenTypeNames,
+                        contracts = frozenContracts,
+                        line = field.line,
+                        col = field.col
+                    )
+                )
+            )
+        }
+        structs.add(IrStruct(typeDecl.name, fields.freeze()))
+    }
+    val frozenStructs = structs.freeze()
+    val vtables = MutableList<IrVtable>()
+    for (program.types) { typeDecl ->
+        for (typeDecl.contracts) { contractName ->
+            val contractDecl = findContract(contractName, frozenContracts)
+            if (contractDecl == null) {
+                throw compilerError("IR lowering: unknown contract '${contractName}'", typeDecl.line, typeDecl.col)
+            }
+            val methodNames = MutableList<String>()
+            for (contractDecl.methods) { contractMethod ->
+                var found = false
+                for (typeDecl.methods) { method ->
+                    if (method.name == contractMethod.name) {
+                        found = true
+                    }
+                }
+                if (!found) {
+                    throw compilerError("IR lowering: type '${typeDecl.name}' must implement contract method '${contractName}.${contractMethod.name}'", typeDecl.line, typeDecl.col)
+                }
+                methodNames.add(contractMethod.name)
+            }
+            vtables.add(IrVtable(typeDecl.name, contractName, methodNames.freeze()))
+        }
+    }
+    val frozenVtables = vtables.freeze()
+    val signatures = MutableMap<String, LowerFunctionSig>()
+    for (frozenStructs) { structDecl ->
+        val constructorParams = MutableList<IrType>()
+        for (structDecl.fields) { field ->
+            constructorParams.add(field.ty)
+        }
+        signatures.put(
+            structDecl.name,
+            LowerFunctionSig(
+                name = structDecl.name,
+                paramTypes = constructorParams.freeze(),
+                returnType = namedIrType(structDecl.name),
+                mangle = false
+            )
+        )
+    }
+    for (program.types) { typeDecl ->
+        for (typeDecl.methods) { method ->
+            val methodParams = MutableList<IrType>()
+            methodParams.add(namedIrType(typeDecl.name))
+            for (method.params) { param ->
+                methodParams.add(
+                    resolveIrType(
+                        typeName = param.typeName,
+                        enums = frozenEnums,
+                        typeNames = frozenTypeNames,
+                        contracts = frozenContracts,
+                        line = method.line,
+                        col = method.col
+                    )
+                )
+            }
+            val methodName = "${typeDecl.name}_${method.name}"
+            val methodReturn = resolveIrType(
+                typeName = method.returnType,
+                enums = frozenEnums,
+                typeNames = frozenTypeNames,
+                contracts = frozenContracts,
+                line = method.line,
+                col = method.col
+            )
+            signatures.put(
+                methodName,
+                LowerFunctionSig(
+                    name = methodName,
+                    paramTypes = methodParams.freeze(),
+                    returnType = methodReturn,
+                    mangle = false
+                )
+            )
+        }
+    }
+    for (program.functions) { funDecl ->
+        val paramTypes = lowerParamTypes(funDecl, frozenEnums, frozenTypeNames, frozenContracts)
+        val returnType = resolveIrType(
+            typeName = funDecl.returnType,
+            enums = frozenEnums,
+            typeNames = frozenTypeNames,
+            contracts = frozenContracts,
+            line = funDecl.line,
+            col = funDecl.col
+        )
+        signatures.put(
+            funDecl.name,
+            LowerFunctionSig(
+                name = funDecl.name,
+                paramTypes = paramTypes,
+                returnType = returnType,
+                mangle = true
+            )
+        )
+    }
+    val functions = MutableList<IrFunction>()
+    for (program.types) { typeDecl ->
+        for (typeDecl.methods) { method ->
+            functions.add(
+                lowerMethod(
+                    typeDeclName = typeDecl.name,
+                    method = method,
+                    functions = signatures,
+                    enums = frozenEnums,
+                    structs = frozenStructs,
+                    typeNames = frozenTypeNames,
+                    contracts = frozenContracts,
+                    vtables = frozenVtables
+                )
+            )
+        }
+    }
+    for (program.functions) { funDecl ->
+        functions.add(
+            lowerFunction(
+                funDecl = funDecl,
+                functions = signatures,
+                enums = frozenEnums,
+                structs = frozenStructs,
+                typeNames = frozenTypeNames,
+                contracts = frozenContracts,
+                vtables = frozenVtables
+            )
+        )
+    }
+    val unionMemberNames = MutableList<String>()
+    for (program.types) { typeDecl ->
+        for (typeDecl.fields) { field ->
+            collectUnionMembers(field.typeName, unionMemberNames)
+        }
+        for (typeDecl.methods) { method ->
+            collectUnionMembers(method.returnType, unionMemberNames)
+            for (method.params) { param ->
+                collectUnionMembers(param.typeName, unionMemberNames)
+            }
+            val body = method.body
+            if (body.kind == FunBodyKind.Block) {
+                collectUnionMembersFromStatements(body.statements, unionMemberNames)
+            }
+        }
+    }
+    for (program.contracts) { contractDecl ->
+        for (contractDecl.methods) { method ->
+            collectUnionMembers(method.returnType, unionMemberNames)
+            for (method.params) { param ->
+                collectUnionMembers(param.typeName, unionMemberNames)
+            }
+        }
+    }
+    for (program.functions) { funDecl ->
+        collectUnionMembers(funDecl.returnType, unionMemberNames)
+        for (funDecl.params) { param ->
+            collectUnionMembers(param.typeName, unionMemberNames)
+        }
+        val body = funDecl.body
+        if (body.kind == FunBodyKind.Block) {
+            collectUnionMembersFromStatements(body.statements, unionMemberNames)
+        }
+    }
+    val descriptors = MutableList<IrDescriptor>()
+    for (unionMemberNames) { member ->
+        descriptors.add(IrDescriptor(typeName = member, tag = wyhash(member)))
+    }
+    return IrModule(
+        functions = functions.freeze(),
+        enums = frozenEnums,
+        structs = frozenStructs,
+        contracts = frozenContracts,
+        vtables = frozenVtables,
+        descriptors = descriptors.freeze()
+    )
+}

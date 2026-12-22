@@ -45,6 +45,8 @@ jobs:
           wget -q https://apt.llvm.org/llvm.sh
           sudo chmod +x llvm.sh
           sudo ./llvm.sh 21
+          sudo apt-get update
+          sudo apt-get install -y llvm-21-dev
 
       - name: Install deps (macOS ARM64)
         if: runner.os == 'macOS' && matrix.target != 'darwin-x86_64'
@@ -114,6 +116,40 @@ jobs:
           else
             zig build
           fi
+
+      - name: Selfhost readiness (Linux Slice 0, package tests, IR golden)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          llvm_config="$(command -v llvm-config-21 || echo /usr/lib/llvm-21/bin/llvm-config)"
+          llvm_libdir="$("$llvm_config" --libdir)"
+          llvm_include="$("$llvm_config" --includedir)"
+          llvm_flags=(-I"$llvm_include" -L"$llvm_libdir" -Wl,-rpath,"$llvm_libdir" -lLLVM-21)
+
+          ./bin/eiwac build -o "$RUNNER_TEMP/selfhost_smoke" "${llvm_flags[@]}" samples/selfhost_llvm_smoke.ei
+          smoke_out="$("$RUNNER_TEMP/selfhost_smoke")"
+          printf '%s\n' "$smoke_out"
+          printf '%s\n' "$smoke_out" | grep -q "verify-reject: OK"
+          printf '%s\n' "$smoke_out" | grep -q "smoke: OK"
+
+          ./bin/eiwac build -o "$RUNNER_TEMP/selfhost" "${llvm_flags[@]}" selfhost/src/main.ei
+          cat > "$RUNNER_TEMP/bad_selfhost.ei" <<'EOF'
+          fun bad(): Int {
+              val x = 1
+              1 = 2
+              return x
+          }
+          EOF
+          if NO_COLOR=1 "$RUNNER_TEMP/selfhost" "$RUNNER_TEMP/bad_selfhost.ei" "$RUNNER_TEMP/bad_selfhost.ll" > "$RUNNER_TEMP/selfhost.out" 2> "$RUNNER_TEMP/selfhost.err"; then
+            echo "selfhost unexpectedly compiled invalid source"
+            exit 1
+          fi
+          grep -q -- "--> .*bad_selfhost.ei:3:5" "$RUNNER_TEMP/selfhost.err"
+          grep -q "1 = 2" "$RUNNER_TEMP/selfhost.err"
+
+          (cd selfhost && ../bin/eiwac test)
+          sh scripts/ir-golden.sh
 
       - name: Build eiwa CLI
         shell: bash

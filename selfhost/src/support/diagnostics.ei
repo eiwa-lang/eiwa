@@ -1,0 +1,53 @@
+import { Throwable } from "std.exceptions"
+import { File } from "std.fs"
+import { Severity, Span, renderDiagnostic, renderICE, useColors, writeStderr } from "std.diagnostics"
+
+type CompilerError(
+    val text: String,
+    val line: Int = 0,
+    val col: Int = 0,
+    val hint: String = "",
+    val severity: String = "error"
+) : Throwable {
+    implement fun message() = this.text
+}
+
+fun compilerError(message: String, line: Int = 0, col: Int = 0, hint: String = "", severity: String = "error"): CompilerError {
+    return CompilerError(message, line, col, hint, severity)
+}
+
+fun compilerICE(message: String): CompilerError = compilerError(message = message, severity = "ice")
+
+fun severityFromName(name: String): Severity {
+    return when (name) {
+        "warning" -> Severity.WARNING
+        "note" -> Severity.NOTE
+        "help" -> Severity.HELP
+        "ice" -> Severity.ICE
+        else -> Severity.ERROR
+    }
+}
+
+fun formatCompilerError(error: CompilerError, file: String, source: String?, colors: Bool): String {
+    if (error.severity == "ice") {
+        return renderICE(error.message(), null, colors)
+    }
+    val span = if (error.line > 0) Span(file, error.line, error.col) else null
+    return renderDiagnostic(
+        span = span,
+        severity = severityFromName(error.severity),
+        message = error.message(),
+        source = source,
+        hint = error.hint,
+        colors = colors
+    )
+}
+
+fun formatCompilerErrorForFile(error: CompilerError, file: String, colors: Bool): String {
+    val source = if (file != "") File.readOrNull(file) else null
+    return formatCompilerError(error, file, source, colors)
+}
+
+fun reportCompilerErrorForFile(error: CompilerError, file: String): Void {
+    writeStderr(formatCompilerErrorForFile(error, file, useColors()))
+}

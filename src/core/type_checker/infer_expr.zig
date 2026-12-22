@@ -300,6 +300,12 @@ pub fn inferUnaryExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Eiw
             return error.TypeError;
         }
         t.* = op_type.*;
+    } else if (u.operator == .tilde) {
+        if (op_type.* != .Int) {
+            self.reportError(node.line, node.column, "TypeError: Operator '~' requires an Int operand, but got {f}.", .{op_type.*});
+            return error.TypeError;
+        }
+        t.* = .Int;
     } else {
         self.reportError(node.line, node.column, "TypeError: Unknown unary operator.", .{});
         return error.TypeError;
@@ -427,7 +433,26 @@ pub fn inferBinaryExpr(self: *TypeChecker, node: *ASTNode, scope: *Scope, t: *Ei
             }
         },
         .eq_eq, .bang_eq, .less, .greater, .less_eq, .greater_eq => {
+            if ((b.op == .eq_eq or b.op == .bang_eq) and (left_type.* == .Null) != (right_type.* == .Null)) {
+                const other_type = if (left_type.* == .Null) right_type else left_type;
+                if (!isNullable(other_type)) {
+                    if (b.op == .eq_eq) {
+                        self.reportError(node.line, node.column, "TypeError: Cannot compare non-nullable type {f} with null; use {f}? or {f} | Null.", .{ other_type.*, other_type.*, other_type.* });
+                        return error.TypeError;
+                    }
+                    if (node.line != 0) {
+                        self.reportWarning(node.line, node.column, "Redundant '!= null' check: type {f} is not nullable.", .{other_type.*});
+                    }
+                }
+            }
             t.* = .Bool;
+        },
+        .amp, .pipe, .caret, .shift_left, .shift_right => {
+            if (left_type.* != .Int or right_type.* != .Int) {
+                self.reportError(node.line, node.column, "TypeError: Bitwise operators require Int operands, but got {f} and {f}.", .{ left_type.*, right_type.* });
+                return error.TypeError;
+            }
+            t.* = .Int;
         },
         .kw_of => {
             const node_ident = try self.allocator.create(ASTNode);

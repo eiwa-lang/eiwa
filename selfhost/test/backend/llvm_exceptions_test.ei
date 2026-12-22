@@ -1,0 +1,50 @@
+import { assert } from "std.core"
+import { Llvm } from ".src.backend.llvm"
+
+test "selfhost slice 5: exception frame layout and setjmp/longjmp declarations" {
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("exceptions", ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val i64 = Llvm.int64Type(ctx)
+    val ptr = Llvm.pointerType(ctx)
+    val voidTy = Llvm.voidType(ctx)
+
+    val buf = Llvm.arrayType(i64, 32)
+    val frame = Llvm.structCreateNamed(ctx, "EiwaExceptionFrame")
+    val fields = Standard.gcMalloc(16)
+    Standard.storeInt64(fields, buf as Int)
+    Standard.storeInt64(fields + 8, ptr as Int)
+    Llvm.setStructBody(frame, fields, 2)
+
+    val setjmpParams = Standard.gcMalloc(8)
+    Standard.storeInt64(setjmpParams, ptr as Int)
+    val setjmpTy = Llvm.functionType(i32, setjmpParams, 1)
+    val setjmpFn = Llvm.addFunction(mod, "_setjmp", setjmpTy)
+    val rtKind = Llvm.enumAttributeKind("returns_twice")
+    assert(rtKind > 0)
+    Llvm.addFunctionAttribute(setjmpFn, Llvm.enumAttribute(ctx, rtKind))
+
+    val longjmpParams = Standard.gcMalloc(16)
+    Standard.storeInt64(longjmpParams, ptr as Int)
+    Standard.storeInt64(longjmpParams + 8, i32 as Int)
+    val longjmpTy = Llvm.functionType(voidTy, longjmpParams, 2)
+    val longjmpFn = Llvm.addFunction(mod, "_longjmp", longjmpTy)
+    val nrKind = Llvm.enumAttributeKind("noreturn")
+    assert(nrKind > 0)
+    Llvm.addFunctionAttribute(longjmpFn, Llvm.enumAttribute(ctx, nrKind))
+
+    val g = Llvm.addGlobal(mod, frame, "eiwa_exc_frame")
+    Llvm.setInitializer(g, Llvm.constNull(frame))
+
+    assert(Llvm.verify(mod) == null)
+    val ir = Llvm.printToString(mod)
+    assert(ir.indexOf("%EiwaExceptionFrame = type { [32 x i64], ptr }") >= 0)
+    assert(ir.indexOf("@eiwa_exc_frame = global %EiwaExceptionFrame zeroinitializer") >= 0)
+    assert(ir.indexOf("declare i32 @_setjmp(ptr)") >= 0)
+    assert(ir.indexOf("declare void @_longjmp(ptr, i32)") >= 0)
+    assert(ir.indexOf("returns_twice") >= 0)
+    assert(ir.indexOf("noreturn") >= 0)
+
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+}

@@ -1,0 +1,51 @@
+import { List } from "std.collections"
+import { ExprKind, Stmt, StmtKind } from ".frontend.ast"
+
+fun blockGuaranteesReturn(statements: List<Stmt>): Bool {
+    if (statements.size() == 0) {
+        return false
+    }
+    return guaranteesReturn(statements.get(statements.size() - 1))
+}
+
+fun guaranteesReturn(stmt: Stmt): Bool {
+    return when (stmt.kind) {
+        StmtKind.Return -> true
+        StmtKind.Block -> blockGuaranteesReturn(stmt.statements)
+        StmtKind.If -> {
+            val elseBranch = stmt.elseBranch
+            if (elseBranch == null) {
+                false
+            } else {
+                blockGuaranteesReturn(stmt.statements) && guaranteesReturn(elseBranch)
+            }
+        }
+        StmtKind.When -> {
+            if (stmt.arms.size() == 0) {
+                false
+            } else {
+                var hasElse = false
+                var allIsType = true
+                var valid = true
+                for (stmt.arms) { arm ->
+                    if (arm.isElse) {
+                        hasElse = true
+                    }
+                    for (arm.conditions) { condition ->
+                        if (condition.kind != ExprKind.IsType || condition.negated) {
+                            allIsType = false
+                        }
+                    }
+                    if (arm.expr != null) {
+                        valid = false
+                    }
+                    if (!blockGuaranteesReturn(arm.statements)) {
+                        valid = false
+                    }
+                }
+                valid && (hasElse || allIsType)
+            }
+        }
+        else -> false
+    }
+}

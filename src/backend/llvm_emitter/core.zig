@@ -787,9 +787,9 @@ pub const LLVMEmitter = struct {
         defer type_owner.deinit();
         var func_owner = std.StringHashMap(*ast.ASTNode).init(self.allocator);
         defer func_owner.deinit();
-        if (split) {
-            for (modules.items) |m| {
-                if (m.data != .program) continue;
+        for (modules.items) |m| {
+            if (m.data != .program) continue;
+            if (split) {
                 const in_dep = if (self.unit_dep_modules) |deps| deps.contains(m) else (if (is_entry) !self.unitOwns(m) else self.unitOwns(m));
                 const candidate = if (is_entry) !in_dep else in_dep;
                 for (m.data.program.statements) |stmt| {
@@ -824,6 +824,15 @@ pub const LLVMEmitter = struct {
                             const gop = try func_owner.getOrPut(fnm);
                             if (!gop.found_existing) gop.value_ptr.* = m;
                         }
+                    }
+                }
+            } else {
+                for (m.data.program.statements) |stmt| {
+                    if (stmt.data == .type_decl) {
+                        const t = stmt.data.type_decl;
+                        const nm = t.resolved_c_name orelse t.name;
+                        try module_type_names.put(nm, {});
+                        try module_type_names.put(t.name, {});
                     }
                 }
             }
@@ -1468,19 +1477,15 @@ pub const LLVMEmitter = struct {
                         try self.recordSymbolName(fname, stmt);
                     }
                 } else if (stmt.data == .type_decl) {
-                    // Generic templates are not emitted directly; only monomorphized
-                    // instances (which have generic_params empty) produce code.
                     const is_template = stmt.data.type_decl.generic_params.len > 0 and (stmt.data.type_decl.methods.len == 0 or stmt.data.type_decl.methods[0].data.fun_decl.resolved_c_name == null);
-                    if (is_template) continue;
                     const t_name = stmt.data.type_decl.resolved_c_name orelse stmt.data.type_decl.name;
-                    // Dep-owned type (entry unit): the deps object holds the
-                    // ctor, methods and vtables — reference them extern.
                     const skip_dep_owned = split and is_entry and dep_owned_types.contains(t_name);
                     const own_type = own_body and !skip_dep_owned and (!split or (type_owner.get(t_name) orelse m) == m);
 
                     if (split) {
                         if (own_type) try owned_names.put(t_name, {}) else try foreign_names.put(t_name, {});
                     }
+                    if (is_template) continue;
 
                     for (stmt.data.type_decl.methods) |m_node| {
                         if (m_node.data != .fun_decl) continue;
@@ -4293,26 +4298,32 @@ pub const LLVMEmitter = struct {
         if (has_int32 and returns_int) {
             ret_type = llvm.LLVMInt32TypeInContext(self.context);
         }
-        if (has_int32) {
-            for (0..fixed_count) |i| {
-                var is_int = false;
-                if (func_node.resolved_type) |rt| {
-                    if (rt.* == .Function and i < rt.Function.params.len) {
-                        is_int = rt.Function.params[i].* == .Int;
+        for (0..fixed_count) |i| {
+            var param_int32 = false;
+            for (f.params[i].annotations) |ann| {
+                if (std.mem.eql(u8, ann.name, "Int32")) {
+                    param_int32 = true;
+                    break;
+                }
+            }
+            if (!param_int32) continue;
+            var is_int = false;
+            if (func_node.resolved_type) |rt| {
+                if (rt.* == .Function and i < rt.Function.params.len) {
+                    is_int = rt.Function.params[i].* == .Int;
+                }
+            }
+            if (!is_int and i < f.params.len) {
+                if (f.params[i].type_ref) |ptr| {
+                    if (ptr.resolved_type) |prt| {
+                        is_int = prt.* == .Int;
+                    } else {
+                        is_int = std.mem.eql(u8, ptr.name, "Int");
                     }
                 }
-                if (!is_int and i < f.params.len) {
-                    if (f.params[i].type_ref) |ptr| {
-                        if (ptr.resolved_type) |prt| {
-                            is_int = prt.* == .Int;
-                        } else {
-                            is_int = std.mem.eql(u8, ptr.name, "Int");
-                        }
-                    }
-                }
-                if (is_int) {
-                    param_types[i] = llvm.LLVMInt32TypeInContext(self.context);
-                }
+            }
+            if (is_int) {
+                param_types[i] = llvm.LLVMInt32TypeInContext(self.context);
             }
         }
 
@@ -5205,7 +5216,18 @@ pub const LLVMEmitter = struct {
         }
         const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
         if (os_tag == .linux) try argv.append("-D_GNU_SOURCE");
-        for (self.cli_c_flags) |flag| try argv.append(flag);
+        if (!for_link) {
+            var i: usize = 0;
+            while (i < self.cli_c_flags.len) : (i += 1) {
+                const flag = self.cli_c_flags[i];
+                if (std.mem.eql(u8, flag, "-L") or std.mem.eql(u8, flag, "-l")) {
+                    i += 1;
+                    continue;
+                }
+                if (std.mem.startsWith(u8, flag, "-L") or std.mem.startsWith(u8, flag, "-l") or std.mem.startsWith(u8, flag, "-Wl,")) continue;
+                try argv.append(flag);
+            }
+        }
     }
 
     fn appendLibCompileFlags(self: *LLVMEmitter, argv: *ArrayList([]const u8)) !void {
@@ -5513,6 +5535,7 @@ pub const LLVMEmitter = struct {
         try self.prepareCObjects(io, link_driver, driver_path, opt_flag, &c_objs, &c_sources);
         for (c_sources.items) |src| try cc_argv.append(src);
         for (c_objs.items) |o| try cc_argv.append(o);
+        for (self.cli_c_flags) |flag| try cc_argv.append(flag);
         try self.appendLinkLibraryFlags(&cc_argv);
 
         var child = try std.process.spawn(io, .{
@@ -5619,7 +5642,6 @@ pub const LLVMEmitter = struct {
                 try self.appendHostMacOSDepFlags(&cc_argv, true);
             }
             try cc_argv.appendSlice(&[_][]const u8{ "-o", work_filename });
-            for (self.cli_c_flags) |flag| try cc_argv.append(flag);
 
             const src_dir = eiwa_home.resolve(self.allocator);
             const repo_root = std.fs.path.dirname(src_dir) orelse ".";
@@ -5662,6 +5684,7 @@ pub const LLVMEmitter = struct {
                     try cc_argv.appendSlice(&[_][]const u8{ "-x", "c", "/dev/null" });
                 }
             }
+            for (self.cli_c_flags) |flag| try cc_argv.append(flag);
 
             try cc_argv.append("-lgc");
             if (builtin.target.os.tag == .windows) {

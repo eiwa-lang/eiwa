@@ -1,0 +1,128 @@
+@Header("<llvm-c/Core.h>")
+lib NativeLLVM {
+    @Alias("LLVMContextCreate")
+    fun contextCreate(): Pointer
+
+    @Alias("LLVMModuleCreateWithNameInContext")
+    fun moduleCreate(name: String, ctx: Pointer): Pointer
+
+    @Alias("LLVMInt32TypeInContext")
+    fun int32Type(ctx: Pointer): Pointer
+
+    @Alias("LLVMFunctionType")
+    fun functionType(ret: Pointer, params: Pointer, @Int32 count: Int, @Int32 vararg: Int): Pointer
+
+    @Alias("LLVMAddFunction")
+    fun addFunction(mod: Pointer, name: String, fnTy: Pointer): Pointer
+
+    @Alias("LLVMAppendBasicBlockInContext")
+    fun appendBlock(ctx: Pointer, fn: Pointer, name: String): Pointer
+
+    @Alias("LLVMCreateBuilderInContext")
+    fun createBuilder(ctx: Pointer): Pointer
+
+    @Alias("LLVMPositionBuilderAtEnd")
+    fun positionAtEnd(builder: Pointer, block: Pointer): Void
+
+    @Alias("LLVMConstInt")
+    fun constInt(ty: Pointer, value: Int, @Int32 signExtend: Int): Pointer
+
+    @Alias("LLVMBuildRet")
+    fun buildRet(builder: Pointer, value: Pointer): Pointer
+
+    // function @Int32 = C int return; parameter @Int32 = that argument is C int;
+    // action must be 2 (LLVMReturnStatusAction) — 0 aborts the process
+    @Alias("LLVMVerifyModule")
+    @Int32
+    fun verifyModule(mod: Pointer, @Int32 action: Int, errSlot: Pointer): Int
+
+    @Alias("LLVMDisposeMessage")
+    fun disposeMessage(msg: Pointer): Void
+
+    @Alias("LLVMPrintModuleToFile")
+    @Int32
+    fun printModuleToFile(mod: Pointer, path: String, errSlot: Pointer): Int
+}
+
+fun smoke(): Bool {
+    val ctx = NativeLLVM.contextCreate()
+    val mod = NativeLLVM.moduleCreate("smoke", ctx)
+    val i32 = NativeLLVM.int32Type(ctx)
+    val fnTy = NativeLLVM.functionType(i32, null, 0, 0)
+    val fn = NativeLLVM.addFunction(mod, "f", fnTy)
+    val entry = NativeLLVM.appendBlock(ctx, fn, "entry")
+    val builder = NativeLLVM.createBuilder(ctx)
+    NativeLLVM.positionAtEnd(builder, entry)
+    NativeLLVM.buildRet(builder, NativeLLVM.constInt(i32, 0, 0))
+
+    val params = Standard.gcMalloc(8)
+    Standard.storeInt64(params, i32 as Int)
+    val gTy = NativeLLVM.functionType(i32, params, 1, 0)
+    NativeLLVM.addFunction(mod, "g", gTy)
+
+    val verifyErr = Memory.alloc<IntVar> {
+        it.set(0)
+    }
+    val verifyRc = NativeLLVM.verifyModule(mod, 2, verifyErr.ptr)
+    if (verifyRc != 0) {
+        val msg = verifyErr.get() as Pointer
+        println("verify failed: " + String(msg))
+        NativeLLVM.disposeMessage(msg)
+        return false
+    }
+
+    val printErr = Memory.alloc<IntVar> {
+        it.set(0)
+    }
+    val printRc = NativeLLVM.printModuleToFile(mod, "/tmp/eiwa_smoke.ll", printErr.ptr)
+    if (printRc != 0) {
+        val msg = printErr.get() as Pointer
+        println("print failed: " + String(msg))
+        NativeLLVM.disposeMessage(msg)
+        return false
+    }
+    return true
+}
+
+fun smokeReject(): Bool {
+    val ctx = NativeLLVM.contextCreate()
+    val mod = NativeLLVM.moduleCreate("invalid", ctx)
+    val i32 = NativeLLVM.int32Type(ctx)
+    val fnTy = NativeLLVM.functionType(i32, null, 0, 0)
+    val fn = NativeLLVM.addFunction(mod, "bad", fnTy)
+    NativeLLVM.appendBlock(ctx, fn, "entry")
+
+    val err = Memory.alloc<IntVar> {
+        it.set(0)
+    }
+    val rc = NativeLLVM.verifyModule(mod, 2, err.ptr)
+    if (rc == 0) {
+        println("verify-reject: unexpected success")
+        return false
+    }
+    val rawMsg = err.get()
+    if (rawMsg == 0) {
+        println("verify-reject: no error message")
+        return false
+    }
+    val msgPtr = rawMsg as Pointer
+    val msg = String(msgPtr)
+    NativeLLVM.disposeMessage(msgPtr)
+    if (msg.length == 0) {
+        println("verify-reject: empty error message")
+        return false
+    }
+    return true
+}
+
+if (smokeReject()) {
+    println("verify-reject: OK")
+} else {
+    println("verify-reject: FAILED")
+}
+
+if (smoke()) {
+    println("smoke: OK")
+} else {
+    println("smoke: FAILED")
+}

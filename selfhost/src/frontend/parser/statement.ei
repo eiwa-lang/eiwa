@@ -1,0 +1,330 @@
+import { List, MutableList } from "std.collections"
+import { compilerError } from ".support.diagnostics"
+import { TokenKind } from ".frontend.token"
+import {
+    CatchClause,
+    Expr,
+    ExprKind,
+    Stmt,
+    StmtKind,
+    WhenArm,
+    assignStmt,
+    blockStmt,
+    exprStmt,
+    forExpr,
+    forStmt,
+    ifStmt,
+    isTypeExpr,
+    leaveStmt,
+    returnStmt,
+    throwExpr,
+    throwStmt,
+    tryExpr,
+    tryStmt,
+    valDeclStmt,
+    varDeclStmt,
+    whenExpr,
+    whenStmt,
+    whileStmt
+} from ".frontend.ast"
+import { Parser, parseTypeName } from ".frontend.parser.core"
+import { parseExpression } from ".frontend.parser.expression"
+
+fun parseBlock(p: Parser): List<Stmt> {
+    p.expect(TokenKind.LBrace, "'{'")
+    val statements = MutableList<Stmt>()
+    while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+        statements.add(parseStatement(p))
+    }
+    p.expect(TokenKind.RBrace, "'}'")
+    return statements.freeze()
+}
+
+fun parseVarDecl(p: Parser, kind: StmtKind): Stmt {
+    val token = p.advance()
+    val name = p.expect(TokenKind.Identifier, "variable name").lexeme
+    var typeName = ""
+    if (p.match(TokenKind.Colon)) {
+        typeName = parseTypeName(p)
+    }
+    p.expect(TokenKind.Eq, "'=' after variable name")
+    val value = parseValueExpression(p)
+    if (kind == StmtKind.ValDecl) {
+        return valDeclStmt(name, typeName, value, token.line, token.col)
+    }
+    return varDeclStmt(name, typeName, value, token.line, token.col)
+}
+
+fun parseOptionalValueOnLine(p: Parser, line: Int, allowFor: Bool): Expr? {
+    if (!p.check(TokenKind.RBrace) && !p.atEnd() && !p.check(TokenKind.Else) && p.peek().line == line) {
+        if (allowFor && p.check(TokenKind.For)) {
+            return parseValueFor(p)
+        }
+        if (p.check(TokenKind.Try)) {
+            return parseValueTry(p)
+        }
+        if (p.check(TokenKind.When)) {
+            return parseValueWhen(p)
+        }
+        if (p.check(TokenKind.Throw)) {
+            val token = p.advance()
+            val value = parseExpression(p)
+            return throwExpr(value, token.line, token.col)
+        }
+        return parseExpression(p)
+    }
+    return null
+}
+
+fun parseReturn(p: Parser): Stmt {
+    val token = p.advance()
+    return returnStmt(parseOptionalValueOnLine(p, token.line, true), token.line, token.col)
+}
+
+fun parseLeave(p: Parser): Stmt {
+    val token = p.advance()
+    return leaveStmt(parseOptionalValueOnLine(p, token.line, false), token.line, token.col)
+}
+
+fun parseIf(p: Parser): Stmt {
+    val token = p.expect(TokenKind.If, "'if'")
+    p.expect(TokenKind.LParen, "'(' after 'if'")
+    val condition = parseExpression(p)
+    p.expect(TokenKind.RParen, "')' after if condition")
+    val statements = parseBlock(p)
+    var elseBranch: Stmt? = null
+    if (p.match(TokenKind.Else)) {
+        if (p.check(TokenKind.If)) {
+            elseBranch = parseIf(p)
+        } else {
+            val brace = p.peek()
+            elseBranch = blockStmt(parseBlock(p), brace.line, brace.col)
+        }
+    }
+    return ifStmt(condition, statements, elseBranch, token.line, token.col)
+}
+
+fun parseWhile(p: Parser): Stmt {
+    val token = p.expect(TokenKind.While, "'while'")
+    p.expect(TokenKind.LParen, "'(' after 'while'")
+    val condition = parseExpression(p)
+    p.expect(TokenKind.RParen, "')' after while condition")
+    return whileStmt(condition, parseBlock(p), token.line, token.col)
+}
+
+fun hasForHeader(p: Parser): Bool {
+    if (!p.check(TokenKind.Identifier)) {
+        return false
+    }
+    var offset = 1
+    if (p.peekAt(offset).kind == TokenKind.Colon) {
+        offset = offset + 2
+    }
+    if (p.peekAt(offset).kind == TokenKind.Arrow) {
+        return true
+    }
+    if (p.peekAt(offset).kind == TokenKind.Comma) {
+        offset = offset + 1
+        if (p.peekAt(offset).kind != TokenKind.Identifier) {
+            return false
+        }
+        offset = offset + 1
+        if (p.peekAt(offset).kind == TokenKind.Colon) {
+            offset = offset + 2
+        }
+        return p.peekAt(offset).kind == TokenKind.Arrow
+    }
+    return false
+}
+
+fun parseFor(p: Parser): Stmt {
+    val token = p.expect(TokenKind.For, "'for'")
+    p.expect(TokenKind.LParen, "'(' after 'for'")
+    val iterable = parseExpression(p)
+    p.expect(TokenKind.RParen, "')' after for iterable")
+    p.expect(TokenKind.LBrace, "'{' for for loop body")
+    var indexName = ""
+    var itemName = "it"
+    if (hasForHeader(p)) {
+        val first = p.expect(TokenKind.Identifier, "loop parameter name").lexeme
+        if (p.match(TokenKind.Colon)) {
+            p.expect(TokenKind.Identifier, "loop parameter type")
+        }
+        if (p.match(TokenKind.Comma)) {
+            indexName = first
+            itemName = p.expect(TokenKind.Identifier, "item parameter name").lexeme
+            if (p.match(TokenKind.Colon)) {
+                p.expect(TokenKind.Identifier, "loop parameter type")
+            }
+        } else {
+            itemName = first
+        }
+        p.expect(TokenKind.Arrow, "'->' after for loop parameters")
+    }
+    val statements = MutableList<Stmt>()
+    while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+        statements.add(parseStatement(p))
+    }
+    p.expect(TokenKind.RBrace, "'}' after for loop body")
+    return forStmt(iterable, indexName, itemName, statements.freeze(), token.line, token.col)
+}
+
+fun parseValueFor(p: Parser): Expr {
+    val loop = parseFor(p)
+    val iterable = loop.expr
+    if (iterable == null) {
+        throw compilerError("Malformed 'for' loop", loop.line, loop.col)
+    }
+    return forExpr(iterable, loop.indexName, loop.itemName, loop.statements, loop.line, loop.col)
+}
+
+fun parseValueExpression(p: Parser): Expr {
+    if (p.check(TokenKind.For)) {
+        return parseValueFor(p)
+    }
+    if (p.check(TokenKind.Try)) {
+        return parseValueTry(p)
+    }
+    if (p.check(TokenKind.When)) {
+        return parseValueWhen(p)
+    }
+    return parseExpression(p)
+}
+
+fun parseTry(p: Parser): Stmt {
+    val token = p.expect(TokenKind.Try, "'try'")
+    val body = parseBlock(p)
+    val catches = MutableList<CatchClause>()
+    while (p.match(TokenKind.Catch)) {
+        var name = ""
+        val typeNames = MutableList<String>()
+        if (p.match(TokenKind.LParen)) {
+            name = p.expect(TokenKind.Identifier, "exception variable name").lexeme
+            if (p.match(TokenKind.Colon)) {
+                loop {
+                    typeNames.add(p.expect(TokenKind.Identifier, "exception type name").lexeme)
+                    if (!p.match(TokenKind.Pipe)) {
+                        leave
+                    }
+                }
+            } else {
+                typeNames.add("Throwable")
+            }
+            p.expect(TokenKind.RParen, "')' after catch parameter")
+        }
+        val statements = parseBlock(p)
+        catches.add(CatchClause(name = name, typeNames = typeNames.freeze(), statements = statements))
+    }
+    return tryStmt(body, catches.freeze(), token.line, token.col)
+}
+
+fun parseValueTry(p: Parser): Expr {
+    val node = parseTry(p)
+    return tryExpr(node.statements, node.catches, node.line, node.col)
+}
+
+fun parseWhen(p: Parser): Stmt {
+    val token = p.expect(TokenKind.When, "'when'")
+    var subject: Expr? = null
+    if (p.match(TokenKind.LParen)) {
+        subject = parseExpression(p)
+        p.expect(TokenKind.RParen, "')' after when subject")
+    }
+    p.expect(TokenKind.LBrace, "'{' after when")
+    val arms = MutableList<WhenArm>()
+    while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+        var isElse = false
+        val conditions = MutableList<Expr>()
+        if (p.match(TokenKind.Else)) {
+            isElse = true
+        } else {
+            loop {
+                if (p.check(TokenKind.Is) || p.check(TokenKind.NotIs)) {
+                    val isToken = p.advance()
+                    val targetType = parseTypeName(p)
+                    conditions.add(isTypeExpr(targetType, isToken.line, isToken.col, isToken.kind == TokenKind.NotIs))
+                } else {
+                    conditions.add(parseExpression(p))
+                }
+                if (!p.match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        p.expect(TokenKind.Arrow, "'->' after when condition")
+        var armExpr: Expr? = null
+        val armStatements = MutableList<Stmt>()
+        if (p.match(TokenKind.LBrace)) {
+            while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+                armStatements.add(parseStatement(p))
+            }
+            p.expect(TokenKind.RBrace, "'}' after when arm block")
+        } else {
+            armExpr = parseExpression(p)
+        }
+        arms.add(
+            WhenArm(
+                conditions = conditions.freeze(),
+                isElse = isElse,
+                expr = armExpr,
+                statements = armStatements.freeze()
+            )
+        )
+    }
+    p.expect(TokenKind.RBrace, "'}' after when arms")
+    return whenStmt(subject, arms.freeze(), token.line, token.col)
+}
+
+fun parseValueWhen(p: Parser): Expr {
+    val node = parseWhen(p)
+    return whenExpr(node.expr, node.arms, node.line, node.col)
+}
+
+fun parseThrow(p: Parser): Stmt {
+    val token = p.expect(TokenKind.Throw, "'throw'")
+    val value = parseExpression(p)
+    return throwStmt(value, token.line, token.col)
+}
+
+fun parseStatement(p: Parser): Stmt {
+    if (p.check(TokenKind.Val)) {
+        return parseVarDecl(p, StmtKind.ValDecl)
+    }
+    if (p.check(TokenKind.Var)) {
+        return parseVarDecl(p, StmtKind.VarDecl)
+    }
+    if (p.check(TokenKind.Return)) {
+        return parseReturn(p)
+    }
+    if (p.check(TokenKind.If)) {
+        return parseIf(p)
+    }
+    if (p.check(TokenKind.While)) {
+        return parseWhile(p)
+    }
+    if (p.check(TokenKind.For)) {
+        return parseFor(p)
+    }
+    if (p.check(TokenKind.Try)) {
+        return parseTry(p)
+    }
+    if (p.check(TokenKind.Throw)) {
+        return parseThrow(p)
+    }
+    if (p.check(TokenKind.When)) {
+        return parseWhen(p)
+    }
+    if (p.check(TokenKind.Leave)) {
+        return parseLeave(p)
+    }
+    val start = p.peek()
+    val target = parseExpression(p)
+    if (p.match(TokenKind.Eq)) {
+        if (target.kind != ExprKind.Identifier) {
+            throw compilerError("Invalid assignment target", start.line, start.col)
+        }
+        val value = parseValueExpression(p)
+        return assignStmt(target.name, value, start.line, start.col)
+    }
+    return exprStmt(target, start.line, start.col)
+}

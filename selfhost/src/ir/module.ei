@@ -1,0 +1,393 @@
+import { List } from "std.collections"
+import { unionTypeLabel } from ".support.type_names"
+
+enum IrTypeKind: String {
+    IntType = "Int",
+    DoubleType = "Double",
+    StringType = "String",
+    BoolType = "Bool",
+    EnumType = "Enum",
+    NamedType = "Named",
+    ContractType = "Contract",
+    UnionType = "Union"
+}
+
+type IrType(val kind: IrTypeKind, val name: String = "") {
+    fun label(): String {
+        if (kind == IrTypeKind.UnionType) {
+            return unionTypeLabel(name)
+        }
+        if (kind == IrTypeKind.EnumType || kind == IrTypeKind.NamedType || kind == IrTypeKind.ContractType) {
+            return name
+        }
+        return kind.value
+    }
+}
+
+fun intIrType(): IrType = IrType(IrTypeKind.IntType)
+
+fun doubleIrType(): IrType = IrType(IrTypeKind.DoubleType)
+
+fun stringIrType(): IrType = IrType(IrTypeKind.StringType)
+
+fun boolIrType(): IrType = IrType(IrTypeKind.BoolType)
+
+fun enumIrType(name: String): IrType = IrType(IrTypeKind.EnumType, name)
+
+fun namedIrType(name: String): IrType = IrType(IrTypeKind.NamedType, name)
+
+fun contractIrType(name: String): IrType = IrType(IrTypeKind.ContractType, name)
+
+fun unionIrType(name: String): IrType = IrType(IrTypeKind.UnionType, name)
+
+enum IrExprKind {
+    IntLiteral,
+    DoubleLiteral,
+    StringLiteral,
+    StringTemplate,
+    StringLength,
+    IntToString,
+    DoubleToString,
+    IntToDouble,
+    BoolLiteral,
+    BoolToString,
+    Param,
+    Local,
+    Unary,
+    Binary,
+    Call,
+    EnumVariant,
+    FieldAccess,
+    When,
+    VirtualCall,
+    CoerceToContract,
+    IsType,
+    NotIsType,
+    CastUnion,
+    CoerceToUnion
+}
+
+enum IrOperator {
+    Add,
+    Sub,
+    Mul,
+    SDiv,
+    SRem,
+    BitAnd,
+    BitOr,
+    BitXor,
+    ShiftLeft,
+    ShiftRight,
+    BitNot,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    And,
+    Or,
+    Neg,
+    FAdd,
+    FSub,
+    FMul,
+    FDiv,
+    FRem,
+    FEq,
+    FNe,
+    StringEq,
+    StringNe,
+    FLt,
+    FLe,
+    FGt,
+    FGe
+}
+
+type IrExpr(
+    val kind: IrExprKind,
+    val intValue: Int = 0,
+    val text: String = "",
+    val paramIndex: Int = 0,
+    val localIndex: Int = 0,
+    val op: IrOperator = IrOperator.Add,
+    val operand: IrExpr? = null,
+    val left: IrExpr? = null,
+    val right: IrExpr? = null,
+    val callName: String = "",
+    val args: List<IrExpr> = [],
+    val enumName: String = "",
+    val variantName: String = "",
+    val receiver: IrExpr? = null,
+    val structName: String = "",
+    val fieldName: String = "",
+    val fieldIndex: Int = 0,
+    val fieldType: IrType = intIrType(),
+    val subject: IrExpr? = null,
+    val arms: List<IrWhenArm> = [],
+    val contractName: String = "",
+    val methodName: String = "",
+    val methodIndex: Int = 0,
+    val returnType: IrType = intIrType(),
+    val concreteTypeName: String = "",
+    val typeName: String = "",
+    val subjectTypeName: String = ""
+)
+
+fun irInt(value: Int): IrExpr = IrExpr(kind = IrExprKind.IntLiteral, intValue = value)
+
+fun irDouble(text: String): IrExpr = IrExpr(kind = IrExprKind.DoubleLiteral, text = text)
+
+fun irStringLiteral(text: String): IrExpr = IrExpr(kind = IrExprKind.StringLiteral, text = text)
+
+fun irStringTemplate(parts: List<IrExpr>): IrExpr = IrExpr(kind = IrExprKind.StringTemplate, args = parts)
+
+fun irStringLength(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.StringLength, operand = operand)
+
+fun irIntToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.IntToString, operand = operand)
+
+fun irDoubleToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.DoubleToString, operand = operand)
+
+fun irIntToDouble(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.IntToDouble, operand = operand)
+
+fun irBool(value: Bool): IrExpr = IrExpr(kind = IrExprKind.BoolLiteral, intValue = if (value) 1 else 0)
+
+fun irBoolToString(operand: IrExpr): IrExpr = IrExpr(kind = IrExprKind.BoolToString, operand = operand)
+
+fun irParam(index: Int): IrExpr = IrExpr(kind = IrExprKind.Param, paramIndex = index)
+
+fun irLocal(index: Int): IrExpr = IrExpr(kind = IrExprKind.Local, localIndex = index)
+
+fun irUnary(op: IrOperator, operand: IrExpr): IrExpr = IrExpr(
+    kind = IrExprKind.Unary,
+    op = op,
+    operand = operand
+)
+
+fun irBinary(op: IrOperator, left: IrExpr, right: IrExpr): IrExpr = IrExpr(
+    kind = IrExprKind.Binary,
+    op = op,
+    left = left,
+    right = right
+)
+
+fun irCall(callName: String, args: List<IrExpr>): IrExpr = IrExpr(
+    kind = IrExprKind.Call,
+    callName = callName,
+    args = args
+)
+
+fun irEnumVariant(enumName: String, variantName: String): IrExpr = IrExpr(
+    kind = IrExprKind.EnumVariant,
+    enumName = enumName,
+    variantName = variantName
+)
+
+fun irFieldAccess(
+    receiver: IrExpr,
+    structName: String,
+    fieldName: String,
+    fieldIndex: Int,
+    fieldType: IrType
+): IrExpr = IrExpr(
+    kind = IrExprKind.FieldAccess,
+    receiver = receiver,
+    structName = structName,
+    fieldName = fieldName,
+    fieldIndex = fieldIndex,
+    fieldType = fieldType
+)
+
+fun irWhenExpr(subject: IrExpr?, arms: List<IrWhenArm>, returnType: IrType = intIrType(), subjectTypeName: String = ""): IrExpr = IrExpr(
+    kind = IrExprKind.When,
+    subject = subject,
+    arms = arms,
+    returnType = returnType,
+    subjectTypeName = subjectTypeName
+)
+
+fun irVirtualCall(
+    receiver: IrExpr,
+    contractName: String,
+    methodName: String,
+    methodIndex: Int,
+    args: List<IrExpr>,
+    returnType: IrType
+): IrExpr = IrExpr(
+    kind = IrExprKind.VirtualCall,
+    receiver = receiver,
+    args = args,
+    contractName = contractName,
+    methodName = methodName,
+    methodIndex = methodIndex,
+    returnType = returnType
+)
+
+fun irCoerceToContract(operand: IrExpr, concreteTypeName: String, contractName: String): IrExpr = IrExpr(
+    kind = IrExprKind.CoerceToContract,
+    operand = operand,
+    concreteTypeName = concreteTypeName,
+    contractName = contractName
+)
+
+fun irIsType(typeName: String): IrExpr = IrExpr(
+    kind = IrExprKind.IsType,
+    typeName = typeName
+)
+
+fun irNotIsType(typeName: String): IrExpr = IrExpr(
+    kind = IrExprKind.NotIsType,
+    typeName = typeName
+)
+
+fun irCastUnion(operand: IrExpr, typeName: String): IrExpr = IrExpr(
+    kind = IrExprKind.CastUnion,
+    operand = operand,
+    typeName = typeName
+)
+
+fun irCoerceToUnion(operand: IrExpr, concreteTypeName: String, unionName: String): IrExpr = IrExpr(
+    kind = IrExprKind.CoerceToUnion,
+    operand = operand,
+    concreteTypeName = concreteTypeName,
+    typeName = unionName
+)
+
+enum IrStmtKind {
+    VarDecl,
+    Assign,
+    FieldAssign,
+    Expression,
+    If,
+    While,
+    When,
+    Return,
+    Leave
+}
+
+type IrStmt(
+    val kind: IrStmtKind,
+    val localIndex: Int = 0,
+    val name: String = "",
+    val value: IrExpr? = null,
+    val condition: IrExpr? = null,
+    val body: List<IrStmt> = [],
+    val elseBody: List<IrStmt> = [],
+    val subject: IrExpr? = null,
+    val arms: List<IrWhenArm> = [],
+    val receiver: IrExpr? = null,
+    val structName: String = "",
+    val fieldName: String = "",
+    val fieldIndex: Int = 0,
+    val fieldType: IrType = intIrType(),
+    val subjectTypeName: String = ""
+)
+
+fun irVarDecl(index: Int, name: String, value: IrExpr): IrStmt = IrStmt(
+    kind = IrStmtKind.VarDecl,
+    localIndex = index,
+    name = name,
+    value = value
+)
+
+fun irAssign(index: Int, value: IrExpr): IrStmt = IrStmt(
+    kind = IrStmtKind.Assign,
+    localIndex = index,
+    value = value
+)
+
+fun irFieldAssign(
+    receiver: IrExpr,
+    structName: String,
+    fieldName: String,
+    fieldIndex: Int,
+    fieldType: IrType,
+    value: IrExpr
+): IrStmt = IrStmt(
+    kind = IrStmtKind.FieldAssign,
+    value = value,
+    receiver = receiver,
+    structName = structName,
+    fieldName = fieldName,
+    fieldIndex = fieldIndex,
+    fieldType = fieldType
+)
+
+fun irIf(condition: IrExpr, body: List<IrStmt>, elseBody: List<IrStmt>): IrStmt = IrStmt(
+    kind = IrStmtKind.If,
+    condition = condition,
+    body = body,
+    elseBody = elseBody
+)
+
+fun irWhile(condition: IrExpr, body: List<IrStmt>): IrStmt = IrStmt(
+    kind = IrStmtKind.While,
+    condition = condition,
+    body = body
+)
+
+fun irReturn(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Return, value = value)
+
+fun irLeave(): IrStmt = IrStmt(kind = IrStmtKind.Leave)
+
+fun irExprStmt(value: IrExpr): IrStmt = IrStmt(kind = IrStmtKind.Expression, value = value)
+
+fun irWhenStmt(subject: IrExpr?, arms: List<IrWhenArm>, subjectTypeName: String = ""): IrStmt = IrStmt(
+    kind = IrStmtKind.When,
+    subject = subject,
+    arms = arms,
+    subjectTypeName = subjectTypeName
+)
+
+type IrWhenArm(
+    val conditions: List<IrExpr> = [],
+    val isElse: Bool = false,
+    val body: List<IrStmt> = [],
+    val result: IrExpr? = null
+)
+
+fun irWhenArm(conditions: List<IrExpr>, isElse: Bool, body: List<IrStmt>, result: IrExpr?): IrWhenArm = IrWhenArm(
+    conditions = conditions,
+    isElse = isElse,
+    body = body,
+    result = result
+)
+
+type IrFunction(
+    val name: String,
+    val paramTypes: List<IrType>,
+    val returnType: IrType,
+    val body: List<IrStmt>,
+    val mangle: Bool = true,
+    val paramNames: List<String> = []
+)
+
+fun irMangledFunctionName(name: String, paramTypes: List<IrType>): String {
+    var mangled = name
+    for (paramTypes) { paramType ->
+        mangled = "${mangled}_${paramType.label()}"
+    }
+    return mangled
+}
+
+type IrEnum(val name: String, val variants: List<String>)
+
+type IrField(val name: String, val ty: IrType)
+
+type IrStruct(val name: String, val fields: List<IrField>)
+
+type IrContractMethod(val name: String, val paramTypes: List<IrType>, val returnType: IrType)
+
+type IrContract(val name: String, val methods: List<IrContractMethod>)
+
+type IrVtable(val typeName: String, val contractName: String, val methodNames: List<String>)
+
+type IrDescriptor(val typeName: String, val tag: Int)
+
+type IrModule(
+    val functions: List<IrFunction>,
+    val enums: List<IrEnum> = [],
+    val structs: List<IrStruct> = [],
+    val contracts: List<IrContract> = [],
+    val vtables: List<IrVtable> = [],
+    val descriptors: List<IrDescriptor> = []
+)

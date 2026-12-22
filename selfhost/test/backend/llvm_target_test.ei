@@ -1,0 +1,51 @@
+import { assert } from "std.core"
+import { File } from "std.fs"
+import { Llvm, CodeGenOptLevel, RelocMode, CodeModel, CodeGenFileType } from ".src.backend.llvm"
+
+test "selfhost slice 6: target machine emits object and assembly" {
+    Llvm.initializeTargets()
+    val triple = Llvm.defaultTargetTriple()
+    assert(triple.length > 0)
+    val target = Llvm.targetFromTriple(triple)
+    val tm = Llvm.createTargetMachine(target, triple, "", "", CodeGenOptLevel.NONE, RelocMode.PIC, CodeModel.DEFAULT)
+    val td = Llvm.createTargetDataLayout(tm)
+    val layout = Llvm.copyStringRepOfTargetData(td)
+    assert(layout.length > 0)
+
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("target", ctx)
+    val i32 = Llvm.int32Type(ctx)
+    val fnTy = Llvm.functionType(i32, null, 0)
+    val fn = Llvm.addFunction(mod, "answer", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    Llvm.buildRet(builder, Llvm.constInt(i32, 42))
+
+    Llvm.setTarget(mod, triple)
+    Llvm.setDataLayout(mod, layout)
+    assert(Llvm.verify(mod) == null)
+
+    val objPath = "eiwa_selfhost_slice6.o"
+    assert(Llvm.emitToFile(tm, mod, objPath, CodeGenFileType.OBJECT) == null)
+    assert(File.exists(objPath))
+    val obj = File.read(objPath)
+    assert(obj.length > 0)
+    assert(File.delete(objPath))
+
+    val asmPath = "eiwa_selfhost_slice6.s"
+    assert(Llvm.emitToFile(tm, mod, asmPath, CodeGenFileType.ASSEMBLY) == null)
+    val asm = File.read(asmPath)
+    assert(asm.indexOf("answer") >= 0)
+    assert(File.delete(asmPath))
+
+    val bad = Llvm.emitToFile(tm, mod, "eiwa_selfhost_missing_dir/out.o", CodeGenFileType.OBJECT)
+    assert(bad != null)
+    assert(bad!!.length > 0)
+
+    Llvm.disposeBuilder(builder)
+    Llvm.disposeModule(mod)
+    Llvm.contextDispose(ctx)
+    Llvm.disposeTargetData(td)
+    Llvm.disposeTargetMachine(tm)
+}

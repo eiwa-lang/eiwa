@@ -1,0 +1,44 @@
+import { assert } from "std.core"
+import { Llvm } from ".src.backend.llvm"
+
+@Source("./call_ptr.c")
+lib NativeCallPtr {
+    @Alias("eiwa_call_i64_2")
+    fun callI64(fn: Pointer, a: Int, b: Int): Int
+}
+
+test "selfhost slice 8: MCJIT executes function and resolves globals" {
+    Llvm.linkInMCJIT()
+    Llvm.initializeTargets()
+
+    val ctx = Llvm.contextCreate()
+    val mod = Llvm.moduleCreate("jit", ctx)
+    val i64 = Llvm.int64Type(ctx)
+
+    val params = Standard.gcMalloc(16)
+    Standard.storeInt64(params, i64 as Int)
+    Standard.storeInt64(params + 8, i64 as Int)
+    val fnTy = Llvm.functionType(i64, params, 2)
+    val fn = Llvm.addFunction(mod, "add", fnTy)
+    val entry = Llvm.appendBlock(ctx, fn, "entry")
+    val builder = Llvm.createBuilder(ctx)
+    Llvm.positionAtEnd(builder, entry)
+    val a = Llvm.getParam(fn, 0)
+    val b = Llvm.getParam(fn, 1)
+    val sum = Llvm.buildAdd(builder, a, b, "sum")
+    Llvm.buildRet(builder, sum)
+
+    val g = Llvm.addGlobal(mod, i64, "g")
+    Llvm.setInitializer(g, Llvm.constInt(i64, 7))
+
+    assert(Llvm.verify(mod) == null)
+    val ee = Llvm.createExecutionEngine(mod)
+    val addr = Llvm.functionAddress(ee, "add")
+    assert(addr != 0)
+    assert(NativeCallPtr.callI64(addr as Pointer, 20, 22) == 42)
+    assert(Llvm.functionAddress(ee, "missing_function") == 0)
+    assert(Llvm.globalValueAddress(ee, "g") != 0)
+
+    Llvm.disposeExecutionEngine(ee)
+    Llvm.contextDispose(ctx)
+}

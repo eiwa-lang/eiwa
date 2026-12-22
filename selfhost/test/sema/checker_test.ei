@@ -1,0 +1,165 @@
+import { CompilerError } from ".src.support.diagnostics"
+import { assert } from "std.core"
+import { parse } from ".src.frontend.parser"
+import { check } from ".src.sema.checker"
+
+fun checkSource(source: String): Void {
+    check(parse(source))
+}
+
+fun expectTypeError(source: String, expectedFragment: String): Void {
+    var caught = false
+    var message = ""
+    try {
+        checkSource(source)
+    } catch (e: CompilerError) {
+        caught = true
+        message = e.message()
+    }
+    assert(caught)
+    assert(message.indexOf(expectedFragment) >= 0)
+}
+
+test "selfhost checker: functions, forward calls, init and test blocks" {
+    checkSource("fun calc(a: Int, b: Int): Int = add(a, b * 2)\nfun add(x: Int, y: Int): Int = x + y\ninit {\nvar total = 0\ntotal = total + 1\n}\ntest \"ok\" {\nval flag: Bool = true\nflag\n}")
+}
+
+test "selfhost checker: control flow, block scopes and leave" {
+    checkSource("fun sum(n: Int): Int {\nvar total: Int = 0\nvar i: Int = 0\nwhile (i < n) {\nif (i == 0) {\nleave\n} else {\ntotal = total + i\n}\ni = i + 1\n}\nreturn total\n}")
+    checkSource("fun choose(flag: Bool): Int {\nif (flag) {\nreturn 1\n} else {\nreturn 0\n}\n}")
+}
+
+test "selfhost checker: rejects return and operand type mismatches" {
+    expectTypeError("fun bad(): Int = true", "return type mismatch")
+    expectTypeError("fun bad(a: Int, b: Bool): Int = a + b", "invalid operands for '+'")
+    expectTypeError("fun bad(): Int = -true", "unary '-' requires Int or Double")
+    expectTypeError("fun bad(a: Bool): Bool = !a && 1", "logical operators require Bool")
+}
+
+test "selfhost checker: rejects undeclared names, unknown functions and wrong arity" {
+    expectTypeError("fun bad(): Int = missing", "undeclared identifier 'missing'")
+    expectTypeError("fun bad(): Int = foo(1)", "unknown function 'foo'")
+    expectTypeError("fun f(a: Int): Int = a\nfun bad(): Int = f(1, 2)", "expects 1 argument(s), got 2")
+    expectTypeError("fun f(a: Int): Int = a\nfun bad(): Int = f(true)", "expects Int, got Bool")
+    expectTypeError("fun bad(a: Int): Int = a.toString()", "method calls are not supported")
+    expectTypeError("fun bad(a: Int): Int = a.value", "member access is not supported")
+    expectTypeError("fun bad(a: Int): Int = a[0]", "indexing is not supported")
+}
+
+test "selfhost checker: enforces val immutability, block scope and loop-only leave" {
+    expectTypeError("fun bad(): Int {\nval x = 1\nx = 2\nreturn x\n}", "cannot assign to val 'x'")
+    expectTypeError("fun bad(): Int {\nif (true) {\nval x = 1\n}\nreturn x\n}", "undeclared identifier 'x'")
+    expectTypeError("fun bad(): Void {\nleave\n}", "'leave' outside loop")
+    expectTypeError("fun bad(): Int {\nreturn\n}", "return value of type Int required")
+    expectTypeError("fun bad(): Int {\nval x = 1\n}", "must return a value")
+    expectTypeError("fun bad(flag: Bool): Int {\nif (flag) {\nreturn 1\n}\n}", "must return a value")
+}
+
+test "selfhost checker: numeric promotion and String concatenation follow Stage 0" {
+    checkSource("fun f(): Double = 1 + 2.0\nfun g(x: Int, y: Double): Bool = x < y\nfun h(): String = \"x\" + 1\nfun k(): String = \"flag: \" + true\nfun ok(): String = \"a\" + \"b\"")
+    expectTypeError("fun bad(): String = 1 + \"x\"", "invalid operands for '+'")
+}
+
+test "selfhost checker: rejects array literals and for loops explicitly" {
+    expectTypeError("fun bad(): Int = [1, 2]", "array literals are not supported")
+    expectTypeError("fun bad(): Int = [\"a\" of 1]", "map literals are not supported")
+    expectTypeError("fun bad(items: Int): Void { for (items) { it } }", "for loops are not supported")
+    expectTypeError("fun bad(): Int {\nval xs = for ([1]) { it }\nreturn 1\n}", "for loops are not supported")
+    expectTypeError("fun bad(): Void {\ntry {\n1\n}\n}", "try statements are not supported")
+    expectTypeError("fun bad(): Void {\nthrow 1\n}", "throw statements are not supported")
+    expectTypeError("fun bad(): Void {\nval x = try {\n1\n} catch {\n2\n}\n}", "try expressions are not supported")
+    expectTypeError("fun bad(): Int {\nreturn throw 1\n}", "throw expressions are not supported")
+}
+
+test "selfhost checker: when statements and expressions types" {
+    checkSource("fun choose(x: Int): Int = when (x) {\n1, 2 -> x + 1\nelse -> {\nval y = x - 1\ny\n}\n}\nfun classify(n: Int): Int {\nvar out = 0\nwhen {\nn < 0 -> {\nout = n - 1\n}\nelse -> {\nout = n\n}\n}\nreturn out\n}\nfun label(s: String): Int {\nval x = when (s) {\n\"a\" -> 1\nelse -> 2\n}\nreturn x\n}\nfun number(x: Int): Double = when (x) {\n1 -> 1.0\nelse -> 2\n}")
+
+    checkSource("fun pick(x: Int): Int {\nwhen (x) {\n1 -> {\nreturn 10\n}\nelse -> {\nreturn 20\n}\n}\n}")
+    expectTypeError("fun bad(x: Int): Int {\nwhen (x) {\n1 -> {\nreturn 10\n}\n}\n}", "must return a value")
+    expectTypeError("fun bad(): Int = when (1) {\n\"a\" -> 1\nelse -> 2\n}", "when condition type mismatch")
+    expectTypeError("fun bad(x: Int): Int {\nwhen {\nx -> {\nx = 1\n}\n}\nreturn 0\n}", "when condition must be Bool")
+    expectTypeError("fun bad(x: Int): Int {\nval y = when (x) {\n1 -> 1\nelse -> true\n}\nreturn 1\n}", "when arm type mismatch")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\n1 -> 1\n}", "requires an else arm")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\nelse -> 1\n1 -> 2\n}", "else arm must be last")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\n}", "at least one arm")
+    expectTypeError("fun bad(x: Int): Int = when (x) {\nelse -> {\nval y = 1\ny = 2\ny\n}\n}", "cannot assign to val 'y'")
+    expectTypeError("fun bad(x: Int): Int {\nwhen (x) {\nelse -> {\nval y = 1\n}\n}\nreturn y\n}", "undeclared identifier 'y'")
+    expectTypeError("fun bad(x: Int): Int {\nval v = when (x) {\nelse -> {\nval y = 1\ny\n}\n}\nreturn y\n}", "undeclared identifier 'y'")
+}
+
+test "selfhost checker: type declarations, fields, constructors and methods" {
+    checkSource("type GoldenPoint(val x: Int, val y: Int) {\nfun sum(): Int = x + y\nfun scaled(k: Int): GoldenPoint = GoldenPoint(x * k, y * k)\n}\nfun total(p: GoldenPoint): Int = p.sum()\nfun make(): GoldenPoint = GoldenPoint(1, 2)\nfun chain(): Int = GoldenPoint(1, 2).scaled(3).sum()")
+
+    expectTypeError("type Bad(val x: Missing)\nfun f(): Int = 1", "unknown type 'Missing'")
+    expectTypeError("type A(val x: Int)\ntype A(val y: Int)\nfun f(): Int = 1", "duplicate type 'A'")
+    expectTypeError("type A(val x: Int, val x: Int)\nfun f(): Int = 1", "duplicate field 'x'")
+    expectTypeError("type P(val x: Int)\nfun f(): P = P(true)", "argument 1 of 'P' expects Int, got Bool")
+    expectTypeError("type P(val x: Int)\nfun f(): P = P(1, 2)", "constructor 'P' expects 1 argument(s), got 2")
+    expectTypeError("type P(val x: Int)\nfun f(p: P): Int = p.y", "unknown field 'y' on 'P'")
+    expectTypeError("type P(val x: Int) {\nfun sum(): Int = x\n}\nfun f(p: P): Int = p.missing()", "unknown method 'missing' on 'P'")
+    expectTypeError("type P(val x: Int) {\nfun add(k: Int): Int = x + k\n}\nfun f(p: P): Int = p.add(true)", "argument 1 of 'P.add' expects Int, got Bool")
+    expectTypeError("type P(val x: Int) {\nfun add(k: Int): Int = x + k\n}\nfun f(p: P): Int = p.add(1, 2)", "method 'P.add' expects 1 argument(s), got 2")
+    expectTypeError("type P(val x: Int) {\nfun sum(): Int = x + true\n}\nfun f(): Int = 1", "invalid operands for '+'")
+    expectTypeError("type P(val x: Int) {\nfun sum(): Int = x\nfun sum(): Int = x\n}\nfun f(): Int = 1", "duplicate method 'sum'")
+    checkSource("type P(val x: Int) {\nfun get(): Int = this.x\n}\ntype Point(val x: Int, val y: Int) {\nfun add(x: Int): Int = x + y\n}\ntype Q(val x: Int) {\nfun a(): Int = x\nfun b(): Int = a()\n}\ntype Node(val next: Other)\ntype Other(val x: Int)\ntype Counter(var n: Int) {\nfun inc(): Int {\nn = n + 1\nreturn n\n}\n}")
+    expectTypeError("type P(val x: Int) {\nfun bad(): Int {\nx = 1\nreturn x\n}\n}\nfun f(): Int = 1", "cannot assign to val 'x'")
+}
+
+test "selfhost checker: enum declarations and variants" {
+    checkSource("enum Mode { FAST, SAFE, OFF }\nfun bonus(mode: Mode): Int = when (mode) {\nMode.FAST -> 3\nMode.SAFE -> 2\nMode.OFF -> 0\nelse -> 1\n}\nfun pick(): Int {\nval m = Mode.SAFE\nreturn when (m) {\nMode.FAST -> 1\nelse -> 2\n}\n}\nfun same(m: Mode): Mode = m")
+
+    expectTypeError("enum Mode { A, B }\nfun f(m: Mode): Int = when (m) {\nMode.NOPE -> 1\nelse -> 2\n}", "unknown enum variant 'Mode.NOPE'")
+    expectTypeError("enum Mode { A, A }\nfun f(): Int = 1", "duplicate enum variant 'Mode.A'")
+    expectTypeError("enum Mode { A }\nenum Mode { B }\nfun f(): Int = 1", "duplicate enum 'Mode'")
+    expectTypeError("enum A { X }\nenum B { Y }\nfun f(a: A): B = a", "return type mismatch")
+    expectTypeError("enum Mode { A }\nfun f(m: Mode): Int = when (m) {\n\"A\" -> 1\nelse -> 2\n}", "when condition type mismatch")
+    expectTypeError("enum Mode { A }\nfun f(): Int = Mode.B", "unknown enum variant 'Mode.B'")
+    expectTypeError("enum Mode { A }\nfun f(): Mode = 1", "return type mismatch")
+    expectTypeError("enum Bad: Missing { A }\nfun f(): Int = 1", "Unknown or unsupported value type 'Missing' for enum 'Bad'")
+    expectTypeError("enum Status: Int { OK, ERR }\nfun f(): Int = 1", "Enum variant 'OK' requires a value of type Int")
+    expectTypeError("enum Bad: Void { }\nfun f(): Int = 1", "Unsupported value type for enum 'Bad'")
+    checkSource("enum Empty: Int { }\nfun f(): Int = 1")
+}
+
+test "selfhost checker: contracts, conformance and virtual dispatch" {
+    checkSource("contract GoldenShape {\nfun goldenArea(): Int\n}\ntype GoldenRect(val w: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = w * h\n}\ntype GoldenTri(val b: Int, val h: Int) : GoldenShape {\nimplement fun goldenArea(): Int = (b * h) / 2\n}\nfun GoldenTotal(a: GoldenShape, b: GoldenShape): Int = a.goldenArea() + b.goldenArea()\nfun call(): Int = GoldenTotal(GoldenRect(2, 3), GoldenTri(4, 5))\nfun direct(r: GoldenRect): Int = r.goldenArea()")
+
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Missing {\nimplement fun area(): Int = x\n}\nfun f(): Int = 1", "unknown contract 'Missing'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun other(): Int = x\n}\nfun f(): Int = 1", "must implement contract method 'Shape.area'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nfun area(): Int = x\n}\nfun f(): Int = 1", "must be marked 'implement'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun area(k: Int): Int = x + k\n}\nfun f(): Int = 1", "does not match contract method 'Shape.area'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Bad(val x: Int) : Shape {\nimplement fun area(): String = \"x\"\n}\nfun f(): Int = 1", "does not match contract method 'Shape.area'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\ntype Other(val x: Int)\nfun f(s: Shape): Int = s.area()\nfun g(o: Other): Int = f(o)", "argument 1 of 'f' expects Shape, got Other")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.missing()", "unknown method 'missing' on 'Shape'")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\nfun f(s: Shape): Int = s.area(1)", "method 'Shape.area' expects 0 argument(s), got 1")
+    expectTypeError("contract Shape {\nfun area(): Int\n}\nfun f(): Shape = Shape()", "unknown function 'Shape'")
+    checkSource("contract Shape {\nfun area(): Int\n}\ntype P(val x: Int) : Shape {\nimplement fun area(): Int = x\n}\nfun f(p: P): Shape = p\nfun g(s: Shape): Int = s.area()")
+    expectTypeError("type T(val x: Int) {\nimplement fun foo(): Int = x\n}\nfun f(): Int = 1", "not declared in any contract")
+}
+
+
+test "selfhost checker: union types, is patterns and as casts" {
+    checkSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\nis A -> (v as A).x\nis B -> (v as B).y\n}\nfun g(): Int = f(A(1))")
+    checkSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int {\nwhen (v) {\nis A -> {\nreturn (v as A).x\n}\nis B -> {\nreturn (v as B).y\n}\n}\n}")
+
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\nis A -> 1\n}", "when expression requires an else arm")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = 1\nfun g(v: A | B): Void {\nwhen (v) {\nis A -> {\n1\n}\n}\n}", "requires all members or an else arm")
+    expectTypeError("type A(val x: Int)\nfun f(v: Int | A): Int = 1", "unsupported union member type 'Int'")
+    expectTypeError("contract C {\nfun area(): Int\n}\ntype A(val x: Int)\nfun f(v: A | C): Int = 1\nfun g(): Int = 1", "contract 'C' cannot be a union member")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun pick(v: A | B, w: A | B): Int = when (v) {\nw -> 1\nelse -> 2\n}", "requires is patterns or an else arm")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B, w: A | B): Int {\nif (v == w) {\nreturn 1\n}\nreturn 2\n}", "union equality is not supported")
+    checkSource("enum E { A }\ntype T(val x: Int)\nfun f(v: E | T): Int = 1\nfun g(): Int = f(E.A)")
+    expectTypeError("type A(val x: Int)\nfun f(v: A): Int = when (v) {\nis A -> 1\nelse -> 0\n}", "is pattern requires a union subject")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\ntype C(val z: Int)\nfun f(v: A | B): Int = when (v) {\nis C -> 1\nis A -> 2\nis B -> 3\n}", "unknown union member 'C'")
+    expectTypeError("type A(val x: Int)\nfun f(v: A): Int = (v as A).x", "as cast requires a union value")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\ntype C(val z: Int)\nfun f(v: A | B): Int = (v as C).z", "cannot cast A_or_B to 'C'")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = (v as A).x + (v as B).y\nfun g(): Int = 1\ntype X(val a: Missing | Int)\nfun h(): Int = 1", "unknown union member type 'Missing'")
+    checkSource("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\nelse -> 2\n}")
+    expectTypeError("type A(val x: Int)\ntype B(val y: Int)\nfun f(v: A | B): Int = when (v) {\n!is A -> 1\n}", "when expression requires an else arm")
+}
+
+test "selfhost checker: string templates and length" {
+    checkSource("fun greet(name: String): String {\nval prefix = \"hi \"\nreturn \"\$prefix-\${name}!\"\n}\nfun size(s: String): Int = s.length\nfun size2(s: String): Int = s.len")
+    expectTypeError("fun bad(): String = \"\$missing\"", "undeclared identifier 'missing'")
+    expectTypeError("fun bad(s: String): Int = s.unknown", "member access is not supported")
+}

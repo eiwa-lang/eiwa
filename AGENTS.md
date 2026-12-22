@@ -62,20 +62,45 @@ zig build test
 * [src/core/diagnostics.zig](src/core/diagnostics.zig): Centralized diagnostics and ICE rendering (ADR 49).
 * [src/backend/llvm_emitter/](src/backend/llvm_emitter/): The LLVM IR backend (core.zig, expression.zig, statement.zig, types.zig, c_bindings.zig) — the **only** backend, LLVM 21 through the C API.
 * [src/runtime/third_party/](src/runtime/third_party/): Vendored C libraries and Eiwa C wrappers. Each library's `lib` block points `@Header` directly at its own wrapper.
-* [src/std/](src/std/): The Eiwa Standard Library package (written in Eiwa). Includes `std/core.ei`, `std/coroutines.ei` (Scheduler + StackTask), `std/time.ei`.
+* [src/std/](src/std/): The Eiwa Standard Library package (written in Eiwa). Includes `std/core.ei`, `std/diagnostics.ei` (diagnostics/ICE), `std/coroutines.ei` (Scheduler + StackTask), `std/time.ei`.
 * [samples/](samples/): Example scripts and syntax tests.
 * [samples/tests/](samples/tests/): Automated toolchain test cases (`*_test.ei`, run by `./bin/eiwac test`).
 * [cli/src/](cli/src/) and [lsp/src/](lsp/src/): The developer CLI and the language server — both written in Eiwa.
+* [selfhost/](selfhost/): Stage 1 self-hosted compiler package (Eiwa) — layered as `src/support/` (`ascii.ei`, `type_names.ei`, `wyhash.ei`), `src/frontend/` (`token.ei`, `lexer.ei`, `ast.ei`, `parser.ei` + `parser/{core,expression,statement,declaration}.ei`), `src/sema/` (`types.ei`, `context.ei`, `flow.ei`, `when_rules.ei`, `infer.ei`, `calls.ei`, `checker.ei` entry), `src/ir/` (`module.ei`, `lower.ei` + `lower/{context,expression,body}.ei`), `src/backend/` (`llvm_native.ei`, `llvm.ei` + `llvm/{support,attrs,output,target}.ei`, `llvm_codegen.ei` + `llvm_codegen/{binary,calls,context,declarations,emitter}.ei`, `link.ei`) and `src/driver/` (`driver.ei` + thin `src/main.ei`); tests mirror layers in `test/frontend/`, `test/sema/`, `test/ir/`, `test/backend/` and `test/driver/`.
+
+### Self-Hosted Package Layout & Rules (`selfhost/`)
+
+`selfhost/` is a self-contained Eiwa package (`eiwa.yaml`, `src/`, `test/`) that will grow into the full compiler. Organize by **compiler phase and dependency direction**, borrowing from Go's compiler (`cmd/compile/internal/{syntax,types,ir,ssa,...}`, `go/token`, `base`) and Rust's compiler query-independent crates (`rustc_span`, `rustc_lexer`, `rustc_ast`, `rustc_parse`, `rustc_typeck`, `rustc_codegen_llvm`, `rustc_driver`): one module owns one concept, exposes a narrow API, and only imports layers below it.
+
+Target tree — create a folder/file only when its first real module lands (no empty placeholders):
+
+- `src/support/`: dependency-free primitives shared across phases (`ascii.ei`, `type_names.ei`, `wyhash.ei`; later `span.ei`, `source.ei`). Never a utilities dump; it imports nothing from other compiler layers.
+- `src/frontend/`: syntax phase — `token.ei` (`TokenKind`/`Token`), `lexer.ei` (`Lexer`/`lex`), `ast.ei` (AST value types + constructors only), `parser.ei` (tokens -> AST). No I/O, CLI flags, diagnostic formatting, or LLVM/backend types.
+- `src/sema/`: symbols, scopes, types, contracts and typechecking; consumes frontend AST/values and `support`; never imports backend/LLVM. Current starter split acyclically: `types.ei` (`ValueType`/`Variable`/`Scope`/`FunctionSig`/`ContractSig`/`TypeSig`), `context.ei` (`Checker` state/symbol ops incl. enum/contract/type tables, union conformance and contract conformance), `flow.ei` (guaranteed-return), `when_rules.ei` (when arm validation/type merge), `infer.ei` (expression/statement inference incl. `when`/enum variants, `is`/`as` union patterns), `calls.ei` (call/constructor/method/virtual dispatch inference with `infer` callback), `checker.ei` (entry `check` + function/program checks; rejects arrays/maps/for/try/index/imports).
+- `src/ir/`: lowered IR + AST -> IR lowering; must not expose LLVM types; backend consumes IR, not frontend AST. Current starter: `module.ei` (typed Int/enum/named/contract/union IR values + structs/contracts/vtables/descriptors + statements + call/enum/field/when/virtual-call/coercion/is/as nodes) and `lower.ei` + `lower/{context,expression,body}.ei` (AST -> IR for Int/enum/type/contract expressions, locals, `if`/`while`/`when`/`return`, enum variants, `type` constructors/methods/fields, contract implementations/coercion/virtual calls, union descriptors/coercion/`is`/`as` and same-module calls).
+- `src/backend/`: codegen and linking — `llvm_native.ei` is the **only** raw FFI (`@Header`/`lib` + `@Alias` bindings); `llvm.ei` wraps it with safe APIs (explicit create/dispose lifetime, no leaking handles); `link.ei` is the allowed process-spawning module. LLVM wrappers are split under `src/backend/llvm/` (`support.ei`, `attrs.ei`, `output.ei`, `target.ei`; `llvm.ei` is the facade) rather than growing a monolith.
+- `src/driver/` + thin `src/main.ei`: CLI flags, file loading, phase ordering, cache/target options; only the driver wires phases together. `main.ei` stays argument parsing + delegating to the driver. Current starter: `driver.ei` (`compileSource` with sema check, `compileFile`/`emitToFile` with same-path guard, `resolveCliArgs`).
+
+Dependency and boundary rules:
+
+- Dependencies point only toward lower layers: `support` <- `frontend` <- `sema` <- `ir` <- `backend`; `driver`/`main` may import any phase. Never import upward or backward, and do not introduce cycles between layers. `backend` must not reach into `frontend`/`sema` (only the `ir` contract once it exists).
+- `frontend/token.ei` is the shared syntax vocabulary. `ast.ei` imports `token` and never `lexer`; `parser.ei` imports token/ast/lexer only; `lexer.ei` imports support/std only. Keep parser/scanner state out of AST nodes; if `TokenKind` starts leaking lexer details into AST as expressions grow, add AST-specific operator enums.
+- Separate data model from behavior: `token.ei`/`ast.ei` define values and constructors; `lexer.ei`/`parser.ei` implement algorithms. Pass source text, options, and context explicitly instead of hidden mutable globals. Pure phase modules must not spawn processes, read files, or write stdout/stderr: frontend/sema/ir operate on values; `link.ei`/driver own OS/process boundaries; `llvm_native.ei` owns raw C/LLVM boundaries.
+- One module per concept, `snake_case` matching its primary export (`ascii.ei` -> `Ascii`, `token.ei` -> `Token`/`TokenKind`, `llvm.ei` -> `Llvm`). Never add catch-all `utils.ei`/`helpers.ei`/`misc.ei`; a shared value type gets its own named module in `support/` (e.g. `span.ei`). Use package-root imports inside `selfhost/src` (`".support.ascii"`, `".frontend.token"`, `".backend.llvm"`).
+- Cohesion before fragmentation: keep small related types together in one module. Split a module when it exceeds roughly 400-500 lines or mixes distinct node/grammar categories; planned splits follow acyclic order, e.g. `frontend/parser/{core,declaration,statement,expression}.ei` and `frontend/ast/{expr,decl,stmt}.ei`. Never pre-create empty files.
+- Tests mirror layers: `selfhost/test/<layer>/<module>_test.ei` (currently `frontend/`, `sema/`, `ir/`, `backend/`, `driver/`), importing `.src.<layer>.<module>`. Unit-test each module there; C fixtures stay beside the declaring test (`@Source("./call_ptr.c")` -> `test/backend/call_ptr.c`). Run package tests inside `cd selfhost && ../bin/eiwac test`; repo-root `./bin/eiwac test` also runs them via package-aware root-relative resolution (nearest ancestor `eiwa.yaml`, with `src/` fallback; ADR 85).
+- Add `std.*` imports only where the module needs them; keep dependencies one-way and minimal. Follow the Eiwa MCP rules when writing selfhost code: `get_syntax_rules` for strict syntax and `get_doc_topic("idioms")` for non-normative style suggestions (string templates, implicit `this.`, no magic numbers).
 
 ---
 
 ## 📚 Documentation Index
-> Consult these files **on-demand**, not necessarily at the start of every session.
+> Consult these files **on-demand**, not necessarily at the start of every session. Language syntax rules live in the Eiwa MCP (`get_syntax_rules`, `get_doc_topic`, `get_tour_section`) and style suggestions in `get_doc_topic("idioms")`; read them before writing Eiwa code.
 
 * [docs/architecture.md](docs/architecture.md): Compiler module layout and architectural decisions. Read when understanding the compilation pipeline or reorganizing modules.
 * [docs/decisions.md](docs/decisions.md): ADRs (Architecture Decision Records). **Read before introducing new patterns or changing existing decisions** to avoid rework.
 * [docs/language_tour.md](docs/language_tour.md): Full Eiwa syntax reference. Use when writing samples, tests, or `.ei` code examples.
 * [docs/roadmap.md](docs/roadmap.md): Phase history, completed tasks, and pending features. Read to identify the current project state.
+* [docs/self-hosting-readiness.md](docs/self-hosting-readiness.md): Stage 0 readiness gaps, verdict, and Slice 0 result before Stage 1. Read before any self-hosting work.
 * [docs/setup.md](docs/setup.md): Dependency installation and environment setup. Only needed during initial setup.
 
 ---
@@ -110,6 +135,16 @@ Eiwa has **NO implementation inheritance** (`class`, `open`, `abstract`, and `ov
 5. **No Placeholders:** When writing Eiwa examples or test cases, write complete, working assertions.
 6. **Task Status Tracking:** Refer to [docs/roadmap.md](docs/roadmap.md) for the historic roadmap, completed phases, and pending features.
 7. **Composition Type System:** NEVER use `class`, `open`, `abstract`, or `override`. Always use `type`, `contract`, `skill`, `object`, and `implement`.
+8. **No Comments by Default:** Do not write comments in code. Keep a comment only when its absence would cause real confusion (e.g. an ABI quirk, a magic constant with non-obvious meaning) or the code is genuinely complex — one short line explaining why, not what.
+9. **Idiomatic Eiwa First:** Prefer elvis `?:`, smart casts and `when` over manual null/empty checks; use typed enum values (`enum E: Int { V = ... }` + `.value`) instead of `when`/`ordinal` mapping helpers for external codes; never use `!!` when the compiler already narrowed; spawn processes with argument lists (`Process.spawn(exe, args)`), not shell strings; reuse existing helpers before duplicating; in compiler hot paths measure before trading clarity for micro-optimization.
+10. **Long Calls Use Named Arguments on Separate Lines:** Calls to constructors, methods, or functions with many arguments (4+ that exceed a readable line, roughly >120 columns, or hard-to-read positional lists) must use named arguments (`name = value`), one per line, with the closing `)` on its own line. Short calls (1–3 arguments) may stay inline. Example:
+```kotlin
+val checker = Checker(
+    scopes = MutableList<Scope>(),
+    functions = MutableMap<String, FunctionSig>(),
+    enums = MutableMap<String, List<String>>()
+)
+```
 
 ---
 

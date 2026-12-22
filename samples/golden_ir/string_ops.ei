@@ -1,0 +1,10 @@
+fun GoldenGreet(name: String): String {
+    val prefix = "hi "
+    return "$prefix${name}!"
+}
+
+fun GoldenLength(s: String): Int = s.length
+
+init {
+    println(GoldenGreet("eiwa") + GoldenLength("abc").toString())
+}

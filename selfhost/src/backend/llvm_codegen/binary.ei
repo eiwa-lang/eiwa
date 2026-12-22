@@ -1,0 +1,45 @@
+import { IntPredicate, Llvm, RealPredicate } from ".backend.llvm"
+import { IrOperator } from ".ir.module"
+import { compilerICE } from ".support.diagnostics"
+
+fun emitIrBinary(builder: Pointer, i64: Pointer, lhs: Pointer, rhs: Pointer, op: IrOperator): Pointer {
+    val shiftMask: Int = 63
+    return when (op) {
+        IrOperator.Add -> Llvm.buildAdd(builder, lhs, rhs, "addtmp")
+        IrOperator.Sub -> Llvm.buildSub(builder, lhs, rhs, "subtmp")
+        IrOperator.Mul -> Llvm.buildMul(builder, lhs, rhs, "multmp")
+        IrOperator.SDiv -> Llvm.buildSDiv(builder, lhs, rhs, "divtmp")
+        IrOperator.SRem -> Llvm.buildSRem(builder, lhs, rhs, "remtmp")
+        IrOperator.BitAnd -> Llvm.buildAnd(builder, lhs, rhs, "bitandtmp")
+        IrOperator.BitOr -> Llvm.buildOr(builder, lhs, rhs, "bitortmp")
+        IrOperator.BitXor -> Llvm.buildXor(builder, lhs, rhs, "bitxortmp")
+        IrOperator.ShiftLeft -> {
+            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "shlmask")
+            Llvm.buildShl(builder, lhs, count, "shltmp")
+        }
+        IrOperator.ShiftRight -> {
+            val count = Llvm.buildAnd(builder, rhs, Llvm.constInt(i64, shiftMask), "ashrmask")
+            Llvm.buildAShr(builder, lhs, count, "ashrtmp")
+        }
+        IrOperator.Eq -> Llvm.buildICmp(builder, IntPredicate.EQ, lhs, rhs, "eqtmp")
+        IrOperator.Ne -> Llvm.buildICmp(builder, IntPredicate.NE, lhs, rhs, "netmp")
+        IrOperator.Lt -> Llvm.buildICmp(builder, IntPredicate.SLT, lhs, rhs, "lttmp")
+        IrOperator.Le -> Llvm.buildICmp(builder, IntPredicate.SLE, lhs, rhs, "letmp")
+        IrOperator.Gt -> Llvm.buildICmp(builder, IntPredicate.SGT, lhs, rhs, "gttmp")
+        IrOperator.Ge -> Llvm.buildICmp(builder, IntPredicate.SGE, lhs, rhs, "getmp")
+        IrOperator.FAdd -> Llvm.buildFAdd(builder, lhs, rhs, "faddtmp")
+        IrOperator.FSub -> Llvm.buildFSub(builder, lhs, rhs, "fsubtmp")
+        IrOperator.FMul -> Llvm.buildFMul(builder, lhs, rhs, "fmultmp")
+        IrOperator.FDiv -> Llvm.buildFDiv(builder, lhs, rhs, "fdivtmp")
+        IrOperator.FRem -> Llvm.buildFRem(builder, lhs, rhs, "fremtmp")
+        IrOperator.FEq -> Llvm.buildFCmp(builder, RealPredicate.OEQ, lhs, rhs, "feqtmp")
+        IrOperator.FNe -> Llvm.buildFCmp(builder, RealPredicate.ONE, lhs, rhs, "fnetmp")
+        IrOperator.FLt -> Llvm.buildFCmp(builder, RealPredicate.OLT, lhs, rhs, "flttmp")
+        IrOperator.FLe -> Llvm.buildFCmp(builder, RealPredicate.OLE, lhs, rhs, "fletmp")
+        IrOperator.FGt -> Llvm.buildFCmp(builder, RealPredicate.OGT, lhs, rhs, "fgttmp")
+        IrOperator.FGe -> Llvm.buildFCmp(builder, RealPredicate.OGE, lhs, rhs, "fgetmp")
+        else -> {
+            throw compilerICE("IR codegen: unsupported binary operator")
+        }
+    }
+}

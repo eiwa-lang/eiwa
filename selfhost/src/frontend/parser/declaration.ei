@@ -1,0 +1,320 @@
+import { MutableList } from "std.collections"
+import { compilerError } from ".support.diagnostics"
+import { TokenKind } from ".frontend.token"
+import {
+    ContractDecl,
+    ContractMethod,
+    FunBody,
+    FunBodyKind,
+    EnumDecl,
+    FieldDecl,
+    FunDecl,
+    ImportDecl,
+    InitDecl,
+    Param,
+    Program,
+    TestDecl,
+    TypeDecl
+} from ".frontend.ast"
+import { Parser, parseTypeName } from ".frontend.parser.core"
+import { parseExpression } from ".frontend.parser.expression"
+import { parseBlock, parseValueWhen } from ".frontend.parser.statement"
+
+fun parseParam(p: Parser): Param {
+    val name = p.expect(TokenKind.Identifier, "parameter name").lexeme
+    p.expect(TokenKind.Colon, "':' after parameter name")
+    val typeName = parseTypeName(p)
+    return Param(name, typeName)
+}
+
+fun parseFun(p: Parser, implemented: Bool = false): FunDecl {
+    val funToken = p.expect(TokenKind.Fun, "'fun'")
+    val name = p.expect(TokenKind.Identifier, "function name").lexeme
+    p.expect(TokenKind.LParen, "'('")
+    val params = MutableList<Param>()
+    if (!p.check(TokenKind.RParen)) {
+        loop {
+            params.add(parseParam(p))
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+        }
+    }
+    p.expect(TokenKind.RParen, "')'")
+    p.expect(TokenKind.Colon, "':' before return type")
+    val returnType = parseTypeName(p)
+    var body: FunBody
+    if (p.check(TokenKind.Eq)) {
+        val eqToken = p.advance()
+        var expr: Expr
+        if (p.check(TokenKind.When)) {
+            expr = parseValueWhen(p)
+        } else {
+            expr = parseExpression(p)
+        }
+        body = FunBody(
+            kind = FunBodyKind.Expression,
+            expr = expr,
+            line = eqToken.line,
+            col = eqToken.col
+        )
+    } else if (p.check(TokenKind.LBrace)) {
+        val brace = p.peek()
+        val statements = parseBlock(p)
+        body = FunBody(
+            kind = FunBodyKind.Block,
+            statements = statements,
+            line = brace.line,
+            col = brace.col
+        )
+    } else {
+        val token = p.peek()
+        throw compilerError("Expected '=' or '{' after return type", token.line, token.col)
+    }
+    return FunDecl(
+        name = name,
+        params = params.freeze(),
+        returnType = returnType,
+        body = body,
+        line = funToken.line,
+        col = funToken.col,
+        implemented = implemented
+    )
+}
+
+fun parseContract(p: Parser): ContractDecl {
+    val token = p.expect(TokenKind.Contract, "'contract'")
+    val name = p.expect(TokenKind.Identifier, "contract name").lexeme
+    p.expect(TokenKind.LBrace, "'{' after contract name")
+    val methods = MutableList<ContractMethod>()
+    while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+        val funToken = p.expect(TokenKind.Fun, "contract method")
+        val methodName = p.expect(TokenKind.Identifier, "contract method name").lexeme
+        p.expect(TokenKind.LParen, "'('")
+        val params = MutableList<Param>()
+        if (!p.check(TokenKind.RParen)) {
+            loop {
+                params.add(parseParam(p))
+                if (!p.match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        p.expect(TokenKind.RParen, "')'")
+        p.expect(TokenKind.Colon, "':' before return type")
+        val returnType = parseTypeName(p)
+        if (p.check(TokenKind.Eq) || p.check(TokenKind.LBrace)) {
+            val bad = p.peek()
+            throw compilerError("Contract method '${name}.${methodName}' cannot have a body", bad.line, bad.col)
+        }
+        methods.add(
+            ContractMethod(
+                name = methodName,
+                params = params.freeze(),
+                returnType = returnType,
+                line = funToken.line,
+                col = funToken.col
+            )
+        )
+    }
+    p.expect(TokenKind.RBrace, "'}' after contract methods")
+    return ContractDecl(
+        name = name,
+        methods = methods.freeze(),
+        line = token.line,
+        col = token.col
+    )
+}
+
+fun parseEnum(p: Parser): EnumDecl {
+    val token = p.expect(TokenKind.Enum, "'enum'")
+    val name = p.expect(TokenKind.Identifier, "enum name").lexeme
+    var valueType = ""
+    if (p.match(TokenKind.Colon)) {
+        valueType = p.expect(TokenKind.Identifier, "enum value type").lexeme
+    }
+    p.expect(TokenKind.LBrace, "'{' after enum name")
+    val variants = MutableList<String>()
+    if (!p.check(TokenKind.RBrace)) {
+        loop {
+            val variant = p.expect(TokenKind.Identifier, "enum variant name")
+            if (p.check(TokenKind.Eq)) {
+                throw compilerError("Enum variant values are not supported by the selfhost parser yet", variant.line, variant.col)
+            }
+            variants.add(variant.lexeme)
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+            if (p.check(TokenKind.RBrace)) {
+                leave
+            }
+        }
+    }
+    p.expect(TokenKind.RBrace, "'}' after enum variants")
+    return EnumDecl(
+        name = name,
+        variants = variants.freeze(),
+        valueType = valueType,
+        line = token.line,
+        col = token.col
+    )
+}
+
+fun parseField(p: Parser): FieldDecl {
+    val token = p.peek()
+    var mutable = false
+    if (p.match(TokenKind.Val)) {
+        mutable = false
+    } else if (p.match(TokenKind.Var)) {
+        mutable = true
+    } else {
+        throw compilerError("Expected 'val' or 'var' before field name", token.line, token.col)
+    }
+    val name = p.expect(TokenKind.Identifier, "field name").lexeme
+    p.expect(TokenKind.Colon, "':' after field name")
+    val typeName = parseTypeName(p)
+    return FieldDecl(
+        name = name,
+        typeName = typeName,
+        mutable = mutable,
+        line = token.line,
+        col = token.col
+    )
+}
+
+fun parseType(p: Parser): TypeDecl {
+    val token = p.expect(TokenKind.Type, "'type'")
+    val name = p.expect(TokenKind.Identifier, "type name").lexeme
+    val fields = MutableList<FieldDecl>()
+    if (p.match(TokenKind.LParen)) {
+        if (!p.check(TokenKind.RParen)) {
+            loop {
+                fields.add(parseField(p))
+                if (!p.match(TokenKind.Comma)) {
+                    leave
+                }
+            }
+        }
+        p.expect(TokenKind.RParen, "')' after type fields")
+    }
+    val contracts = MutableList<String>()
+    if (p.match(TokenKind.Colon)) {
+        loop {
+            contracts.add(p.expect(TokenKind.Identifier, "contract name").lexeme)
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+        }
+    }
+    val methods = MutableList<FunDecl>()
+    if (p.match(TokenKind.LBrace)) {
+        while (!p.check(TokenKind.RBrace) && !p.atEnd()) {
+            var implemented = false
+            if (p.match(TokenKind.Implement)) {
+                implemented = true
+            }
+            if (!p.check(TokenKind.Fun)) {
+                val bad = p.peek()
+                throw compilerError("Expected method declaration", bad.line, bad.col)
+            }
+            methods.add(parseFun(p, implemented))
+        }
+        p.expect(TokenKind.RBrace, "'}' after type body")
+    }
+    return TypeDecl(
+        name = name,
+        fields = fields.freeze(),
+        methods = methods.freeze(),
+        contracts = contracts.freeze(),
+        line = token.line,
+        col = token.col
+    )
+}
+
+fun parseImport(p: Parser): ImportDecl {
+    val token = p.expect(TokenKind.Import, "'import'")
+    p.expect(TokenKind.LBrace, "'{' after 'import'")
+    val symbols = MutableList<String>()
+    if (!p.check(TokenKind.RBrace)) {
+        loop {
+            symbols.add(p.expect(TokenKind.Identifier, "imported symbol name").lexeme)
+            if (!p.match(TokenKind.Comma)) {
+                leave
+            }
+        }
+    }
+    p.expect(TokenKind.RBrace, "'}' after import symbols")
+    p.expect(TokenKind.From, "'from' after import symbols")
+    val pathToken = p.expect(TokenKind.StringLiteral, "module path string")
+    val modulePath = pathToken.lexeme.substring(1, pathToken.lexeme.length - 1)
+    return ImportDecl(
+        symbols = symbols.freeze(),
+        modulePath = modulePath,
+        line = token.line,
+        col = token.col
+    )
+}
+
+fun parseTest(p: Parser): TestDecl {
+    val token = p.expect(TokenKind.Test, "'test'")
+    val nameToken = p.expect(TokenKind.StringLiteral, "test description string")
+    val name = nameToken.lexeme.substring(1, nameToken.lexeme.length - 1)
+    val statements = parseBlock(p)
+    return TestDecl(
+        name = name,
+        statements = statements,
+        line = token.line,
+        col = token.col
+    )
+}
+
+fun parseInit(p: Parser): InitDecl {
+    val token = p.advance()
+    val statements = parseBlock(p)
+    return InitDecl(statements = statements, line = token.line, col = token.col)
+}
+
+fun isInitStart(p: Parser): Bool = p.check(TokenKind.Identifier) && p.peek().lexeme == "init" && p.peekNext().kind == TokenKind.LBrace
+
+fun parseProgram(p: Parser): Program {
+    val functions = MutableList<FunDecl>()
+    val imports = MutableList<ImportDecl>()
+    val tests = MutableList<TestDecl>()
+    val enums = MutableList<EnumDecl>()
+    val types = MutableList<TypeDecl>()
+    val contracts = MutableList<ContractDecl>()
+    var initDecl: InitDecl? = null
+    while (!p.atEnd()) {
+        if (p.check(TokenKind.Fun)) {
+            functions.add(parseFun(p))
+        } else if (p.check(TokenKind.Enum)) {
+            enums.add(parseEnum(p))
+        } else if (p.check(TokenKind.Type)) {
+            types.add(parseType(p))
+        } else if (p.check(TokenKind.Contract)) {
+            contracts.add(parseContract(p))
+        } else if (p.check(TokenKind.Import)) {
+            imports.add(parseImport(p))
+        } else if (p.check(TokenKind.Test)) {
+            tests.add(parseTest(p))
+        } else if (isInitStart(p)) {
+            if (initDecl != null) {
+                val token = p.peek()
+                throw compilerError("Duplicate init block", token.line, token.col)
+            }
+            initDecl = parseInit(p)
+        } else {
+            val token = p.peek()
+            throw compilerError("Expected top-level declaration", token.line, token.col)
+        }
+    }
+    return Program(
+        functions = functions.freeze(),
+        imports = imports.freeze(),
+        tests = tests.freeze(),
+        init = initDecl,
+        enums = enums.freeze(),
+        types = types.freeze(),
+        contracts = contracts.freeze()
+    )
+}
