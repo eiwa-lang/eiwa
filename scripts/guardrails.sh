@@ -136,6 +136,29 @@ else
     fail "link-only flags filtered from compile phase"
     tail -8 "$work/linkflags.log" | sed 's/^/    /'
 fi
+printf 'int eiwa_order_probe(void);\n' > "$work/order_probe.h"
+printf 'int eiwa_order_probe(void) { return 42; }\n' > "$work/order_probe.c"
+cc -c -o "$work/order_probe.o" "$work/order_probe.c"
+ar rcs "$work/libeiwa_order_probe.a" "$work/order_probe.o"
+cat > "$work/order_probe.ei" <<EOF
+@Header("$work/order_probe.h")
+lib OrderProbe {
+    @Alias("eiwa_order_probe")
+    fun probe(): Int
+}
+init {
+    assert(OrderProbe.probe() == 42)
+}
+EOF
+cache="$work/cache.linkorder"
+if ( cd "$root" && EIWA_CACHE_DIR="$cache" "$eiwac" build -L "$work" -l eiwa_order_probe \
+        -o "$work/order_probe.bin" "$work/order_probe.ei" > "$work/linkorder.log" 2>&1 ) && \
+   "$work/order_probe.bin" > /dev/null 2>&1; then
+    pass "link libraries resolved after objects"
+else
+    fail "link library flags ordered after objects"
+    tail -8 "$work/linkorder.log" | sed 's/^/    /'
+fi
 
 if [ -n "${EIWA_GUARD_PROJECT:-}" ]; then
     printf '== guard project (build): %s\n' "$EIWA_GUARD_PROJECT"

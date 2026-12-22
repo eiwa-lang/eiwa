@@ -5216,9 +5216,7 @@ pub const LLVMEmitter = struct {
         }
         const os_tag = if (self.target_info) |ti| ti.os_tag else builtin.target.os.tag;
         if (os_tag == .linux) try argv.append("-D_GNU_SOURCE");
-        if (for_link) {
-            for (self.cli_c_flags) |flag| try argv.append(flag);
-        } else {
+        if (!for_link) {
             var i: usize = 0;
             while (i < self.cli_c_flags.len) : (i += 1) {
                 const flag = self.cli_c_flags[i];
@@ -5537,6 +5535,7 @@ pub const LLVMEmitter = struct {
         try self.prepareCObjects(io, link_driver, driver_path, opt_flag, &c_objs, &c_sources);
         for (c_sources.items) |src| try cc_argv.append(src);
         for (c_objs.items) |o| try cc_argv.append(o);
+        for (self.cli_c_flags) |flag| try cc_argv.append(flag);
         try self.appendLinkLibraryFlags(&cc_argv);
 
         var child = try std.process.spawn(io, .{
@@ -5643,7 +5642,6 @@ pub const LLVMEmitter = struct {
                 try self.appendHostMacOSDepFlags(&cc_argv, true);
             }
             try cc_argv.appendSlice(&[_][]const u8{ "-o", work_filename });
-            for (self.cli_c_flags) |flag| try cc_argv.append(flag);
 
             const src_dir = eiwa_home.resolve(self.allocator);
             const repo_root = std.fs.path.dirname(src_dir) orelse ".";
@@ -5686,6 +5684,7 @@ pub const LLVMEmitter = struct {
                     try cc_argv.appendSlice(&[_][]const u8{ "-x", "c", "/dev/null" });
                 }
             }
+            for (self.cli_c_flags) |flag| try cc_argv.append(flag);
 
             try cc_argv.append("-lgc");
             if (builtin.target.os.tag == .windows) {
