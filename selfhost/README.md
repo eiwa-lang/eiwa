@@ -3,8 +3,10 @@
 Este diretório contém o pacote `selfhost/`, onde o compilador Eiwa está sendo
 reescrito na própria linguagem Eiwa para chegar ao **Stage 1** (compilador
 hospedado em si mesmo). Hoje o compilador oficial ainda é o Zig (`eiwac`); o
-selfhost está em fase de **readiness do Stage 0**, com slices experimentais
-que já lexam, parseiam, checam tipos, baixam para IR e emitem IR LLVM.
+selfhost concluiu o **readiness do Stage 0** (gates verdes em macOS e Linux,
+2026-12-22) e está em desenvolvimento incremental rumo ao Stage 1, com slices
+experimentais que já lexam, parseiam, checam tipos, baixam para IR e emitem
+IR LLVM.
 
 > Estado atual: `lexer`, `parser`, `checker` primitivo, `ir` starter, codegen
 > LLVM com paridade nos goldens `arith`, `control_flow`, `when_enum`,
